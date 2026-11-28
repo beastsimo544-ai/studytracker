@@ -13,16 +13,21 @@ export const OPERATOR_NAME =
 export const LEGAL_LAST_UPDATED = "November 28, 2026";
 
 export const PADDLE_ENV =
-  process.env.NEXT_PUBLIC_PADDLE_ENV === "sandbox" ? "sandbox" : "production";
+  (process.env.NEXT_PUBLIC_PADDLE_ENV || "").trim() === "sandbox"
+    ? "sandbox"
+    : "production";
 
-export const PADDLE_CLIENT_TOKEN =
-  process.env.NEXT_PUBLIC_PADDLE_CLIENT_TOKEN || "";
+export const PADDLE_CLIENT_TOKEN = (
+  process.env.NEXT_PUBLIC_PADDLE_CLIENT_TOKEN || ""
+).trim();
 
-export const PADDLE_PRICE_MONTHLY =
-  process.env.NEXT_PUBLIC_PADDLE_PRICE_MONTHLY || "";
+export const PADDLE_PRICE_MONTHLY = (
+  process.env.NEXT_PUBLIC_PADDLE_PRICE_MONTHLY || ""
+).trim();
 
-export const PADDLE_PRICE_YEARLY =
-  process.env.NEXT_PUBLIC_PADDLE_PRICE_YEARLY || "";
+export const PADDLE_PRICE_YEARLY = (
+  process.env.NEXT_PUBLIC_PADDLE_PRICE_YEARLY || ""
+).trim();
 
 export const PRICING = {
   currency: "USD",

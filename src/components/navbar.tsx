@@ -406,7 +406,7 @@ export default function Navbar() {
                 <Link
                   key={link.href}
                   href={link.href}
-                  className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
+                  className={`whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs font-medium transition lg:px-3.5 ${
                     active
                       ? "bg-white text-black shadow-sm"
                       : "text-white/65 hover:text-white"
@@ -419,14 +419,14 @@ export default function Navbar() {
           </div>
 
           {/* Desktop Right Actions */}
-          <div className="hidden items-center gap-2.5 md:flex">
+          <div className="hidden shrink-0 items-center gap-2 md:flex lg:gap-2.5">
             {isLoggedIn ? (
               <>
                 {renderBellButton()}
 
                 <Link
                   href="/settings"
-                  className={`flex h-8 items-center gap-2 rounded-full border px-2.5 text-xs font-medium transition ${
+                  className={`flex h-8 shrink-0 items-center gap-2 whitespace-nowrap rounded-full border px-2.5 text-xs font-medium transition ${
                     isActive("/settings")
                       ? "border-white/30 bg-white/10 text-white"
                       : "border-white/12 bg-white/[0.03] text-white/80 hover:bg-white/[0.08] hover:text-white"
@@ -444,7 +444,7 @@ export default function Navbar() {
 
                 <button
                   onClick={handleLogout}
-                  className="h-8 rounded-full border border-white/12 px-3.5 text-xs font-medium text-white/70 transition hover:border-white/25 hover:text-white"
+                  className="h-8 shrink-0 whitespace-nowrap rounded-full border border-white/12 px-3.5 text-xs font-medium text-white/70 transition hover:border-white/25 hover:text-white"
                 >
                   Sign Out
                 </button>

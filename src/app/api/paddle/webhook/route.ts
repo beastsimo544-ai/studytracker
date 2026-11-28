@@ -107,11 +107,33 @@ export async function GET() {
   return NextResponse.json({
     ok: true,
     service: "studytracker-paddle-webhook",
+    configured: {
+      env: (
+        process.env.PADDLE_ENV ||
+        process.env.NEXT_PUBLIC_PADDLE_ENV ||
+        "production"
+      ).trim(),
+      clientToken: Boolean(
+        (process.env.NEXT_PUBLIC_PADDLE_CLIENT_TOKEN || "").trim()
+      ),
+      monthlyPrice: Boolean(
+        (process.env.NEXT_PUBLIC_PADDLE_PRICE_MONTHLY || "").trim()
+      ),
+      yearlyPrice: Boolean(
+        (process.env.NEXT_PUBLIC_PADDLE_PRICE_YEARLY || "").trim()
+      ),
+      apiKey: Boolean((process.env.PADDLE_API_KEY || "").trim()),
+      webhookSecret: Boolean((process.env.PADDLE_WEBHOOK_SECRET || "").trim()),
+      supabaseAdmin: Boolean(
+        (process.env.NEXT_PUBLIC_SUPABASE_URL || "").trim() &&
+          (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim()
+      ),
+    },
   });
 }
 
 export async function POST(req: Request) {
-  const webhookSecret = process.env.PADDLE_WEBHOOK_SECRET;
+  const webhookSecret = (process.env.PADDLE_WEBHOOK_SECRET || "").trim();
   if (!webhookSecret) {
     return NextResponse.json(
       { error: "PADDLE_WEBHOOK_SECRET is not configured." },
