@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useEffectsDisabled } from "@/components/use-effects-disabled";
+import { sanitizeMediaUrl } from "@/lib/sanitize";
 
 type CustomGifBannerProps = {
   gifUrl: string | null | undefined;
@@ -18,6 +19,7 @@ export default function CustomGifBanner({
 }: CustomGifBannerProps) {
   const effectsDisabled = useEffectsDisabled();
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const safeGifUrl = sanitizeMediaUrl(gifUrl);
 
   useEffect(() => {
     if (!lightboxOpen) return;
@@ -30,7 +32,7 @@ export default function CustomGifBanner({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [lightboxOpen]);
 
-  if (!gifUrl || (effectsDisabled && !ignoreGlobalDisable)) {
+  if (!safeGifUrl || (effectsDisabled && !ignoreGlobalDisable)) {
     return null;
   }
 
@@ -47,7 +49,7 @@ export default function CustomGifBanner({
         {/* Ambient blurred fill using the GIF's own palette */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
-          src={gifUrl}
+          src={safeGifUrl}
           alt=""
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-40 blur-lg"
@@ -56,7 +58,7 @@ export default function CustomGifBanner({
         {/* Full uncropped GIF */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
-          src={gifUrl}
+          src={safeGifUrl}
           alt={`@${cleanName} animated GIF`}
           className="relative z-10 h-full w-full object-contain"
         />
@@ -81,7 +83,7 @@ export default function CustomGifBanner({
             <div className="bg-[#09090b] p-3">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src={gifUrl}
+                src={safeGifUrl}
                 alt={`@${cleanName} full GIF`}
                 className="mx-auto max-h-[75vh] w-full rounded-xl object-contain"
               />

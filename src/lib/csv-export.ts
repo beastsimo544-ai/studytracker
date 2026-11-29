@@ -8,7 +8,9 @@ export type CsvSessionRow = {
 };
 
 function escapeCsvCell(value: string | number | null | undefined): string {
-  const str = value === null || value === undefined ? "" : String(value);
+  const raw = value === null || value === undefined ? "" : String(value);
+  // Neutralize spreadsheet formula injection (=, +, -, @, tab, CR)
+  const str = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
   if (/[",\r\n]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }

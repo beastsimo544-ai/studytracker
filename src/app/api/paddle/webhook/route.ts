@@ -5,7 +5,10 @@ import {
   type PaddleWebhookEvent,
   type PaddleWebhookEventData,
 } from "@/lib/paddle-server";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
+
+const MAX_WEBHOOK_BODY_BYTES = 512 * 1024;
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -103,36 +106,42 @@ async function upsertProfileBilling(
   }
 }
 
-export async function GET() {
+export async function GET(req: Request) {
+  const ipLimit = checkRateLimit(`paddle:webhook:get:${getClientIp(req)}`, {
+    limit: 20,
+    windowMs: 60_000,
+  });
+  if (!ipLimit.allowed) {
+    return NextResponse.json(
+      { error: "Too many requests." },
+      {
+        status: 429,
+        headers: { "Retry-After": String(ipLimit.retryAfterSeconds) },
+      }
+    );
+  }
+
   return NextResponse.json({
     ok: true,
     service: "studytracker-paddle-webhook",
-    configured: {
-      env: (
-        process.env.PADDLE_ENV ||
-        process.env.NEXT_PUBLIC_PADDLE_ENV ||
-        "production"
-      ).trim(),
-      clientToken: Boolean(
-        (process.env.NEXT_PUBLIC_PADDLE_CLIENT_TOKEN || "").trim()
-      ),
-      monthlyPrice: Boolean(
-        (process.env.NEXT_PUBLIC_PADDLE_PRICE_MONTHLY || "").trim()
-      ),
-      yearlyPrice: Boolean(
-        (process.env.NEXT_PUBLIC_PADDLE_PRICE_YEARLY || "").trim()
-      ),
-      apiKey: Boolean((process.env.PADDLE_API_KEY || "").trim()),
-      webhookSecret: Boolean((process.env.PADDLE_WEBHOOK_SECRET || "").trim()),
-      supabaseAdmin: Boolean(
-        (process.env.NEXT_PUBLIC_SUPABASE_URL || "").trim() &&
-          (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim()
-      ),
-    },
   });
 }
 
 export async function POST(req: Request) {
+  const ipLimit = checkRateLimit(`paddle:webhook:post:${getClientIp(req)}`, {
+    limit: 120,
+    windowMs: 60_000,
+  });
+  if (!ipLimit.allowed) {
+    return NextResponse.json(
+      { error: "Too many webhook requests." },
+      {
+        status: 429,
+        headers: { "Retry-After": String(ipLimit.retryAfterSeconds) },
+      }
+    );
+  }
+
   const webhookSecret = (process.env.PADDLE_WEBHOOK_SECRET || "").trim();
   if (!webhookSecret) {
     return NextResponse.json(
@@ -141,7 +150,25 @@ export async function POST(req: Request) {
     );
   }
 
+  const contentLengthHeader = req.headers.get("content-length");
+  if (contentLengthHeader) {
+    const contentLength = Number(contentLengthHeader);
+    if (Number.isFinite(contentLength) && contentLength > MAX_WEBHOOK_BODY_BYTES) {
+      return NextResponse.json(
+        { error: "Webhook payload too large." },
+        { status: 413 }
+      );
+    }
+  }
+
   const rawBody = await req.text();
+  if (rawBody.length > MAX_WEBHOOK_BODY_BYTES) {
+    return NextResponse.json(
+      { error: "Webhook payload too large." },
+      { status: 413 }
+    );
+  }
+
   const signatureHeader = req.headers.get("paddle-signature");
 
   if (!verifyPaddleWebhookSignature(rawBody, signatureHeader, webhookSecret)) {

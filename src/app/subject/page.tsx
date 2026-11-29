@@ -7,6 +7,7 @@ import {
   SUBJECT_COLOR_OPTIONS,
   resolveSubjectColor,
 } from "@/lib/subject-colors";
+import { sanitizeText } from "@/lib/sanitize";
 import { supabase } from "@/lib/supabase";
 
 type Subject = {
@@ -78,7 +79,7 @@ export default function SubjectPage() {
   }, [router]);
 
   const addSubject = async () => {
-    const trimmedSubject = newSubject.trim();
+    const trimmedSubject = sanitizeText(newSubject, 60);
 
     if (!trimmedSubject) return;
 
@@ -122,7 +123,7 @@ export default function SubjectPage() {
 
       if (fallbackInsert.error) {
         console.error("Add subject failed:", fallbackInsert.error);
-        alert("Could not add subject.");
+        toast.error("Could not add subject", fallbackInsert.error.message);
         return;
       }
 
@@ -136,7 +137,7 @@ export default function SubjectPage() {
 
     if (fullInsert.error) {
       console.error("Add subject failed:", fullInsert.error);
-      alert("Could not add subject.");
+      toast.error("Could not add subject", fullInsert.error.message);
       return;
     }
 
@@ -197,10 +198,10 @@ export default function SubjectPage() {
   };
 
   const saveSubjectEdit = async (subjectId: number) => {
-    const trimmedName = editingName.trim();
+    const trimmedName = sanitizeText(editingName, 60);
 
     if (!trimmedName) {
-      alert("Subject name cannot be empty.");
+      toast.error("Subject name cannot be empty.");
       return;
     }
 

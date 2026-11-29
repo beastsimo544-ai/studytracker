@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { FeedbackTriggerLink } from "@/components/feedback-modal";
 import { SITE_NAME, SUPPORT_EMAIL } from "@/lib/site-config";
 
 export default function SiteFooter() {
@@ -64,6 +65,9 @@ export default function SiteFooter() {
                 <Link href="/download" className="hover:text-white">
                   Android App
                 </Link>
+              </li>
+              <li>
+                <FeedbackTriggerLink />
               </li>
             </ul>
           </div>

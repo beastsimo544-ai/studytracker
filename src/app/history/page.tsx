@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
 import { exportSessionsToCsv } from "@/lib/csv-export";
+import { sanitizeMultilineText, sanitizeText } from "@/lib/sanitize";
 import { resolveSubjectColor } from "@/lib/subject-colors";
 import { supabase } from "@/lib/supabase";
 
@@ -155,7 +156,7 @@ export default function HistoryPage() {
     e.preventDefault();
     if (isSavingManual) return;
 
-    const cleanedSubject = manualSubject.trim();
+    const cleanedSubject = sanitizeText(manualSubject, 80);
     if (!cleanedSubject) {
       toast.error("Please choose or enter a subject.");
       return;
@@ -188,7 +189,7 @@ export default function HistoryPage() {
       return;
     }
 
-    const cleanedNote = manualNote.trim() || null;
+    const cleanedNote = sanitizeMultilineText(manualNote, 500) || null;
 
     const fullInsert = await supabase
       .from("study_sessions")

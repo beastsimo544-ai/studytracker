@@ -5,6 +5,7 @@ import {
   getProfileEffectById,
   type ProfileEffectId,
 } from "@/lib/profile-effects";
+import { sanitizeMediaUrl } from "@/lib/sanitize";
 
 type AvatarSize = "xs" | "sm" | "md" | "lg";
 
@@ -62,10 +63,11 @@ export default function UserAvatar({
     ? "ring-2 ring-[#111113]"
     : "border border-white/15";
 
-  const avatarNode = avatarUrl ? (
+  const safeAvatarUrl = sanitizeMediaUrl(avatarUrl);
+  const avatarNode = safeAvatarUrl ? (
     // eslint-disable-next-line @next/next/no-img-element
     <img
-      src={avatarUrl}
+      src={safeAvatarUrl}
       alt={cleanName ? `${cleanName} avatar` : "User avatar"}
       className={`${sizeClass} relative z-10 shrink-0 rounded-full object-cover ${innerBorderClass} ${className}`}
     />

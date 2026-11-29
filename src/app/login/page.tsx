@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 
 export default function Login() {
@@ -10,23 +10,44 @@ export default function Login() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [message, setMessage] = useState("");
+  const [isUnverifiedEmail, setIsUnverifiedEmail] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isResending, setIsResending] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
   const [isResetMode, setIsResetMode] = useState(false);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [resendCooldown]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmitting) return;
 
+    const normalizedEmail = email.trim().toLowerCase();
     setIsSubmitting(true);
+    setIsUnverifiedEmail(false);
     setMessage("Logging in...");
 
     const { error } = await supabase.auth.signInWithPassword({
-      email,
+      email: normalizedEmail,
       password,
     });
 
     if (error) {
-      setMessage(error.message);
+      const lower = error.message.toLowerCase();
+      if (lower.includes("email not confirmed")) {
+        setIsUnverifiedEmail(true);
+        setMessage(
+          "Your email is not verified yet. Confirm the link in your inbox before signing in."
+        );
+      } else {
+        setMessage(error.message);
+      }
       setIsSubmitting(false);
       return;
     }
@@ -37,11 +58,40 @@ export default function Login() {
     router.refresh();
   };
 
+  const handleResendVerification = async () => {
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedEmail || isResending || resendCooldown > 0) return;
+
+    setIsResending(true);
+    const redirectUrl =
+      typeof window !== "undefined" && window.location.protocol.startsWith("http")
+        ? `${window.location.origin}/login`
+        : undefined;
+
+    const { error } = await supabase.auth.resend({
+      type: "signup",
+      email: normalizedEmail,
+      options: redirectUrl ? { emailRedirectTo: redirectUrl } : undefined,
+    });
+
+    setIsResending(false);
+
+    if (error) {
+      setMessage(error.message);
+      return;
+    }
+
+    setResendCooldown(60);
+    setMessage(
+      `Verification link resent to ${normalizedEmail}. Check your inbox and spam folder.`
+    );
+  };
+
   const handleForgotPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmitting) return;
 
-    const trimmedEmail = email.trim();
+    const trimmedEmail = email.trim().toLowerCase();
     if (!trimmedEmail) {
       setMessage("Please enter your email address.");
       return;
@@ -51,7 +101,7 @@ export default function Login() {
     setMessage("Sending reset link...");
 
     const redirectUrl =
-      typeof window !== "undefined"
+      typeof window !== "undefined" && window.location.protocol.startsWith("http")
         ? `${window.location.origin}/reset-password`
         : undefined;
 
@@ -95,6 +145,7 @@ export default function Login() {
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
+                  autoComplete="email"
                   required
                   className="mt-1.5 h-10 w-full rounded-xl border border-white/10 bg-[#09090b] px-3.5 text-sm outline-none focus:border-white/25"
                   placeholder="you@example.com"
@@ -118,6 +169,7 @@ export default function Login() {
               type="button"
               onClick={() => {
                 setIsResetMode(false);
+                setIsUnverifiedEmail(false);
                 setMessage("");
               }}
               className="mt-5 text-xs font-medium text-white/65 hover:text-white"
@@ -143,6 +195,7 @@ export default function Login() {
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
+                  autoComplete="email"
                   required
                   className="mt-1.5 h-10 w-full rounded-xl border border-white/10 bg-[#09090b] px-3.5 text-sm outline-none focus:border-white/25"
                   placeholder="you@example.com"
@@ -159,6 +212,7 @@ export default function Login() {
                     type="button"
                     onClick={() => {
                       setIsResetMode(true);
+                      setIsUnverifiedEmail(false);
                       setMessage("");
                     }}
                     className="text-xs text-white/55 hover:text-white"
@@ -171,6 +225,7 @@ export default function Login() {
                   type="password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="current-password"
                   required
                   className="mt-1.5 h-10 w-full rounded-xl border border-white/10 bg-[#09090b] px-3.5 text-sm outline-none focus:border-white/25"
                   placeholder="Your password"
@@ -186,7 +241,30 @@ export default function Login() {
               </button>
             </form>
 
-            {message && (
+            {isUnverifiedEmail && (
+              <div className="mt-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5 text-xs text-amber-100">
+                <p className="font-semibold text-amber-300">
+                  Confirm your email address
+                </p>
+                <p className="mt-1 leading-relaxed text-amber-100/80">
+                  {message}
+                </p>
+                <button
+                  type="button"
+                  onClick={handleResendVerification}
+                  disabled={isResending || resendCooldown > 0}
+                  className="mt-2.5 inline-flex h-8 items-center rounded-lg border border-amber-400/35 bg-amber-400/15 px-3 text-[11px] font-semibold text-amber-200 transition hover:bg-amber-400/25 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {isResending
+                    ? "Sending..."
+                    : resendCooldown > 0
+                      ? `Resend verification (${resendCooldown}s)`
+                      : "Resend verification email"}
+                </button>
+              </div>
+            )}
+
+            {message && !isUnverifiedEmail && (
               <p className="mt-4 text-xs text-white/75 sm:text-sm">{message}</p>
             )}
 

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createPaddlePortalSession } from "@/lib/paddle-server";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import {
   getSupabaseAdmin,
   verifySupabaseAccessToken,
@@ -9,6 +10,21 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function POST(req: Request) {
+  const ip = getClientIp(req);
+  const ipLimit = checkRateLimit(`paddle:portal:ip:${ip}`, {
+    limit: 10,
+    windowMs: 60_000,
+  });
+  if (!ipLimit.allowed) {
+    return NextResponse.json(
+      { error: "Too many requests. Please wait a moment and try again." },
+      {
+        status: 429,
+        headers: { "Retry-After": String(ipLimit.retryAfterSeconds) },
+      }
+    );
+  }
+
   const authHeader = req.headers.get("authorization") || "";
   const match = authHeader.match(/^Bearer\s+(.+)$/i);
   const token = match?.[1]?.trim() || "";
@@ -25,6 +41,20 @@ export async function POST(req: Request) {
     return NextResponse.json(
       { error: "Invalid or expired session." },
       { status: 401 }
+    );
+  }
+
+  const userLimit = checkRateLimit(`paddle:portal:user:${user.id}`, {
+    limit: 6,
+    windowMs: 60_000,
+  });
+  if (!userLimit.allowed) {
+    return NextResponse.json(
+      { error: "Too many portal requests. Please wait a minute." },
+      {
+        status: 429,
+        headers: { "Retry-After": String(userLimit.retryAfterSeconds) },
+      }
     );
   }
 

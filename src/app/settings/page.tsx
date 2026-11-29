@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useId, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
 import BillingSettingsCard from "@/components/billing-settings-card";
+import { openFeedbackModal } from "@/components/feedback-modal";
 import ProfileEffectPicker from "@/components/profile-effect-picker";
 import { useEffectsDisabled } from "@/components/use-effects-disabled";
 import UserAvatar from "@/components/user-avatar";
@@ -872,6 +873,26 @@ export default function SettingsPage() {
             <p className="text-xs text-white/70">{passwordMessage}</p>
           )}
         </form>
+      </section>
+
+      {/* BUG REPORTS & BETA FEEDBACK */}
+      <section className="mt-4 rounded-2xl border border-emerald-500/20 bg-[#111113] p-4 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold">Report a Bug / Give Feedback</h2>
+            <p className="mt-0.5 text-xs text-white/50">
+              Spotted a bug or have an idea? Send feedback directly in seconds.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={openFeedbackModal}
+            className="h-9 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-3.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/25"
+          >
+            Send Feedback
+          </button>
+        </div>
       </section>
 
       {/* PRIVACY POLICY & CSV EXPORT */}

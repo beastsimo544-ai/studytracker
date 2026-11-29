@@ -5,6 +5,7 @@ import { StatusBar, Style } from "@capacitor/status-bar";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import FeedbackModal from "@/components/feedback-modal";
 import { useNotifications } from "@/components/notification-provider";
 import UserAvatar from "@/components/user-avatar";
 import {
@@ -44,6 +45,7 @@ export default function Navbar() {
   const [effectId, setEffectId] = useState<ProfileEffectId | null>(null);
   const [displayName, setDisplayName] = useState<string>("?");
   const [bellOpen, setBellOpen] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const bellContainerRef = useRef<HTMLDivElement | null>(null);
 
   const normalizedPath =
@@ -125,10 +127,17 @@ export default function Navbar() {
     window.addEventListener("profile-avatar-updated", handleAvatarUpdated);
     window.addEventListener("profile-effect-updated", handleEffectUpdated);
 
+    const handleOpenFeedback = () => {
+      setBellOpen(false);
+      setFeedbackOpen(true);
+    };
+    window.addEventListener("open-studytracker-feedback", handleOpenFeedback);
+
     return () => {
       subscription.unsubscribe();
       window.removeEventListener("profile-avatar-updated", handleAvatarUpdated);
       window.removeEventListener("profile-effect-updated", handleEffectUpdated);
+      window.removeEventListener("open-studytracker-feedback", handleOpenFeedback);
     };
   }, []);
 
@@ -340,6 +349,31 @@ export default function Navbar() {
         },
       ];
 
+  const renderFeedbackButton = () => (
+    <button
+      type="button"
+      onClick={() => {
+        setBellOpen(false);
+        setFeedbackOpen(true);
+      }}
+      aria-label="Report a bug or give feedback"
+      title="Report a Bug / Give Feedback"
+      className="flex h-8 w-8 items-center justify-center rounded-full border border-white/12 bg-white/[0.03] text-white/75 transition hover:border-emerald-400/40 hover:bg-emerald-500/10 hover:text-emerald-300"
+    >
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className="h-4 w-4"
+      >
+        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+      </svg>
+    </button>
+  );
+
   const renderBellButton = () => (
     <button
       type="button"
@@ -420,6 +454,7 @@ export default function Navbar() {
 
           {/* Desktop Right Actions */}
           <div className="hidden shrink-0 items-center gap-2 md:flex lg:gap-2.5">
+            {renderFeedbackButton()}
             {isLoggedIn ? (
               <>
                 {renderBellButton()}
@@ -470,6 +505,7 @@ export default function Navbar() {
 
           {/* Mobile Top Right Actions (Clean & Uncluttered) */}
           <div className="flex items-center gap-2 md:hidden">
+            {renderFeedbackButton()}
             {!isNativeApp && !isLoggedIn && (
               <Link
                 href="/pricing"
@@ -638,6 +674,11 @@ export default function Navbar() {
           })}
         </div>
       </nav>
+
+      <FeedbackModal
+        open={feedbackOpen}
+        onClose={() => setFeedbackOpen(false)}
+      />
     </>
   );
 }

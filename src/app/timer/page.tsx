@@ -29,6 +29,7 @@ import {
   type SessionReportData,
 } from "@/lib/session-report";
 import { resolveSubjectColor } from "@/lib/subject-colors";
+import { sanitizeMultilineText, sanitizeText } from "@/lib/sanitize";
 import { supabase } from "@/lib/supabase";
 import {
   broadcastTimerStatusToExtension,
@@ -815,11 +816,13 @@ export default function TimerPage() {
       if (autoCompletingRef.current) return;
       autoCompletingRef.current = true;
 
-      const finishedSubject = selectedSubject;
+      const finishedSubject = sanitizeText(selectedSubject, 80);
       const finishedColor = finishedSubject
         ? resolveSubjectColor(finishedSubject, colorBySubject)
         : "#10b981";
-      const finishedNote = activeTask?.text.trim() || null;
+      const finishedNote = activeTask
+        ? sanitizeMultilineText(activeTask.text, 500) || null
+        : null;
 
       setStartedAt(null);
       setAccumulatedMs(0);
@@ -1195,9 +1198,12 @@ export default function TimerPage() {
         return;
       }
 
-      const cleanedNote = activeTask?.text.trim() || null;
+      const cleanedSubject = sanitizeText(finishedSubject, 80);
+      const cleanedNote = activeTask
+        ? sanitizeMultilineText(activeTask.text, 500) || null
+        : null;
       const { error } = await insertSessionWithOptionalNote({
-        subject: finishedSubject,
+        subject: cleanedSubject,
         duration: finalSeconds,
         user_id: user.id,
         note: cleanedNote,

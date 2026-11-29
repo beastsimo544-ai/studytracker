@@ -7,6 +7,14 @@ export const SITE_URL = (
 export const SUPPORT_EMAIL =
   process.env.NEXT_PUBLIC_SUPPORT_EMAIL || "beastsimo544@gmail.com";
 
+export const FEEDBACK_FORM_URL = (
+  process.env.NEXT_PUBLIC_FEEDBACK_FORM_URL || ""
+).trim();
+
+export const DISCORD_INVITE_URL = (
+  process.env.NEXT_PUBLIC_DISCORD_INVITE_URL || ""
+).trim();
+
 export const OPERATOR_NAME =
   process.env.NEXT_PUBLIC_BUSINESS_NAME || "StudyTracker";
 
