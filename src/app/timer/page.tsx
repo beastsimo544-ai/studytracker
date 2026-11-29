@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
+import SessionReportModal from "@/components/session-report-modal";
 import {
   isAndroidNative,
   syncAndroidUsageToSupabase,
@@ -16,6 +17,17 @@ import {
   sendInstantSystemNotification,
   showOngoingTimerNotification,
 } from "@/lib/notifications";
+import type { TrackedAppEntry } from "@/lib/screen-time";
+import {
+  buildSessionReport,
+  captureScreenTimeSnapshot,
+  clearSessionBaseline,
+  formatReportDuration,
+  loadSessionBaseline,
+  saveSessionBaseline,
+  type ScreenTimeBaseline,
+  type SessionReportData,
+} from "@/lib/session-report";
 import { resolveSubjectColor } from "@/lib/subject-colors";
 import { supabase } from "@/lib/supabase";
 import {
@@ -210,6 +222,9 @@ export default function TimerPage() {
   const [hasHydrated, setHasHydrated] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
+  const [sessionReport, setSessionReport] = useState<SessionReportData | null>(
+    null
+  );
 
   const isSavingRef = useRef(false);
   const autoCompletingRef = useRef(false);
@@ -222,6 +237,44 @@ export default function TimerPage() {
   const pendingCloudPayloadRef = useRef<StoredTaskState | null>(null);
   const lastPullAtRef = useRef<number>(0);
   const wasFocusRunningRef = useRef(false);
+  const liveExtAppsRef = useRef<TrackedAppEntry[]>([]);
+  const sessionBaselineRef = useRef<ScreenTimeBaseline | null>(null);
+
+  useEffect(() => {
+    sessionBaselineRef.current = loadSessionBaseline();
+    if (typeof window === "undefined") return;
+
+    const handleExtensionState = (event: MessageEvent) => {
+      if (event.source !== window) return;
+      const msg = event.data as {
+        type?: string;
+        payload?: {
+          ok?: boolean;
+          summary?: { apps?: TrackedAppEntry[] };
+        };
+      };
+      if (!msg || msg.type !== "STUDYTRACKER_EXT_STATE" || !msg.payload?.ok) {
+        return;
+      }
+      const apps = msg.payload.summary?.apps;
+      if (Array.isArray(apps)) {
+        liveExtAppsRef.current = apps.map((item) => ({
+          ...item,
+          source: "extension" as const,
+        }));
+      }
+    };
+
+    window.addEventListener("message", handleExtensionState);
+    window.postMessage(
+      { type: "STUDYTRACKER_EXT_PING" },
+      window.location.origin
+    );
+
+    return () => {
+      window.removeEventListener("message", handleExtensionState);
+    };
+  }, []);
 
   const activeTask =
     tasks.find((task) => task.id === activeTaskId && !task.done) ??
@@ -762,6 +815,12 @@ export default function TimerPage() {
       if (autoCompletingRef.current) return;
       autoCompletingRef.current = true;
 
+      const finishedSubject = selectedSubject;
+      const finishedColor = finishedSubject
+        ? resolveSubjectColor(finishedSubject, colorBySubject)
+        : "#10b981";
+      const finishedNote = activeTask?.text.trim() || null;
+
       setStartedAt(null);
       setAccumulatedMs(0);
       setSeconds(0);
@@ -774,33 +833,79 @@ export default function TimerPage() {
         setCompletedPomodoros((prev) => prev + 1);
         setPomodoroPhase("break");
 
-        if (typeof document !== "undefined" && document.hidden) {
-          sendInstantSystemNotification({
-            title: `Focus Complete (${focusMinutes}m)! 🍅`,
-            body: `Time for a ${breakMinutes}m break.`,
-          });
-        }
-
         const {
           data: { user },
         } = await supabase.auth.getUser();
 
-        if (user && selectedSubject && completedDurationSeconds > 0) {
-          const cleanedNote = activeTask?.text.trim() || null;
+        if (user && finishedSubject && completedDurationSeconds > 0) {
           const { error } = await insertSessionWithOptionalNote({
-            subject: selectedSubject,
+            subject: finishedSubject,
             duration: completedDurationSeconds,
             user_id: user.id,
-            note: cleanedNote,
+            note: finishedNote,
           });
 
           if (!error) {
+            const finishedAt = Date.now();
+            closeTimerWindow(finishedAt);
+            if (typeof window !== "undefined") {
+              window.postMessage(
+                { type: "STUDYTRACKER_EXT_PING" },
+                window.location.origin
+              );
+            }
+
+            let report: SessionReportData | null = null;
+            try {
+              report = await buildSessionReport({
+                userId: user.id,
+                subject: finishedSubject,
+                subjectColor: finishedColor,
+                durationSeconds: completedDurationSeconds,
+                mode: "pomodoro",
+                pomodoroMinutes: focusMinutes,
+                note: finishedNote,
+                baseline: sessionBaselineRef.current,
+                liveExtApps: liveExtAppsRef.current,
+                isPomodoroBreakNext: true,
+                breakMinutes,
+              });
+            } catch (reportErr) {
+              console.warn("Could not build session report:", reportErr);
+            }
+
+            sessionBaselineRef.current = null;
+            clearSessionBaseline();
+
             const msg = `Focus block complete (${focusMinutes}m saved)! Time for a ${breakMinutes}m break.`;
             setStatusBanner(msg);
-            toast.success(
-              "🍅 Focus Block Saved!",
-              `Take a ${breakMinutes}m break.`
-            );
+
+            if (report) {
+              setSessionReport(report);
+            } else {
+              toast.success(
+                "🍅 Focus Block Saved!",
+                `Take a ${breakMinutes}m break.`
+              );
+            }
+
+            if (typeof document !== "undefined" && document.hidden) {
+              if (report) {
+                const distractPart = report.distractionTracked
+                  ? `Distracted ${formatReportDuration(report.sessionDistractingSeconds)}`
+                  : "Guard inactive";
+                sendInstantSystemNotification({
+                  title: `Session Rapport · ${report.subject}`,
+                  body: `Studied ${formatReportDuration(report.durationSeconds)} · Goal ${report.goalPercentAfter}% · ${distractPart}`,
+                });
+              } else {
+                sendInstantSystemNotification({
+                  title: `Focus Complete (${focusMinutes}m)! 🍅`,
+                  body: `Time for a ${breakMinutes}m break.`,
+                });
+              }
+            }
+
             await checkNewAchievements();
           } else {
             setStatusBanner(
@@ -809,6 +914,12 @@ export default function TimerPage() {
             toast.error("Could not auto-save session", error.message);
           }
         } else {
+          if (typeof document !== "undefined" && document.hidden) {
+            sendInstantSystemNotification({
+              title: `Focus Complete (${focusMinutes}m)! 🍅`,
+              body: `Time for a ${breakMinutes}m break.`,
+            });
+          }
           setStatusBanner(
             `Focus block complete! Sign in to save sessions to your history.`
           );
@@ -830,6 +941,7 @@ export default function TimerPage() {
     [
       pomodoroPhase,
       selectedSubject,
+      colorBySubject,
       activeTask,
       focusMinutes,
       breakMinutes,
@@ -925,7 +1037,26 @@ export default function TimerPage() {
 
     setStatusBanner("");
     const now = Date.now();
+    const isFreshFocusStart =
+      accumulatedMs === 0 &&
+      (timerMode === "stopwatch" || pomodoroPhase === "focus");
     setStartedAt(now);
+
+    if (isFreshFocusStart) {
+      if (typeof window !== "undefined") {
+        window.postMessage(
+          { type: "STUDYTRACKER_EXT_PING" },
+          window.location.origin
+        );
+      }
+      const baselineUserId = currentUserIdRef.current;
+      void captureScreenTimeSnapshot(baselineUserId, liveExtAppsRef.current)
+        .then((snapshot) => {
+          sessionBaselineRef.current = snapshot;
+          saveSessionBaseline(snapshot);
+        })
+        .catch(() => {});
+    }
 
     requestNotificationPermissions().then(() => {
       const isStudyingFocus =
@@ -975,6 +1106,8 @@ export default function TimerPage() {
     setSeconds(0);
     setStatusBanner("");
     setIsResetConfirmOpen(false);
+    sessionBaselineRef.current = null;
+    clearSessionBaseline();
     if (timerMode === "stopwatch") {
       localStorage.removeItem("studyTimer");
     }
@@ -1033,6 +1166,12 @@ export default function TimerPage() {
     isSavingRef.current = true;
     setIsSaving(true);
 
+    const finishedSubject = selectedSubject;
+    const finishedColor = resolveSubjectColor(finishedSubject, colorBySubject);
+    const finishedMode = isMinimalFocus ? "focus" : timerMode;
+    const finishedPomodoroMinutes =
+      timerMode === "pomodoro" ? focusMinutes : undefined;
+
     setAccumulatedMs(totalMs);
     setStartedAt(null);
     setSeconds(finalSeconds);
@@ -1058,7 +1197,7 @@ export default function TimerPage() {
 
       const cleanedNote = activeTask?.text.trim() || null;
       const { error } = await insertSessionWithOptionalNote({
-        subject: selectedSubject,
+        subject: finishedSubject,
         duration: finalSeconds,
         user_id: user.id,
         note: cleanedNote,
@@ -1073,6 +1212,15 @@ export default function TimerPage() {
         return;
       }
 
+      const finishedAt = Date.now();
+      closeTimerWindow(finishedAt);
+      if (typeof window !== "undefined") {
+        window.postMessage(
+          { type: "STUDYTRACKER_EXT_PING" },
+          window.location.origin
+        );
+      }
+
       setStartedAt(null);
       setAccumulatedMs(0);
       setSeconds(0);
@@ -1081,10 +1229,36 @@ export default function TimerPage() {
       }
 
       setStatusBanner("Study session saved!");
-      toast.success(
-        "Study session saved!",
-        `${selectedSubject} · ${formatTime(finalSeconds)}`
-      );
+
+      let report: SessionReportData | null = null;
+      try {
+        report = await buildSessionReport({
+          userId: user.id,
+          subject: finishedSubject,
+          subjectColor: finishedColor,
+          durationSeconds: finalSeconds,
+          mode: finishedMode,
+          pomodoroMinutes: finishedPomodoroMinutes,
+          note: cleanedNote,
+          baseline: sessionBaselineRef.current,
+          liveExtApps: liveExtAppsRef.current,
+        });
+      } catch (reportErr) {
+        console.warn("Could not build session report:", reportErr);
+      }
+
+      sessionBaselineRef.current = null;
+      clearSessionBaseline();
+
+      if (report) {
+        setSessionReport(report);
+      } else {
+        toast.success(
+          "Study session saved!",
+          `${finishedSubject} · ${formatTime(finalSeconds)}`
+        );
+      }
+
       await checkNewAchievements();
     } finally {
       isSavingRef.current = false;
@@ -1415,6 +1589,10 @@ export default function TimerPage() {
           </div>
         </div>
         {resetConfirmModal}
+      <SessionReportModal
+        report={sessionReport}
+        onClose={() => setSessionReport(null)}
+      />
       </main>
     );
   }
@@ -2035,6 +2213,10 @@ export default function TimerPage() {
         </div>
       </div>
       {resetConfirmModal}
+      <SessionReportModal
+        report={sessionReport}
+        onClose={() => setSessionReport(null)}
+      />
     </main>
   );
 }

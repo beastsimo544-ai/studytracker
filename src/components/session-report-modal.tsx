@@ -1,0 +1,402 @@
+"use client";
+
+import { Capacitor } from "@capacitor/core";
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import {
+  formatCompactTime,
+  formatReportDuration,
+  type SessionReportData,
+} from "@/lib/session-report";
+
+export default function SessionReportModal({
+  report,
+  onClose,
+}: {
+  report: SessionReportData | null;
+  onClose: () => void;
+}) {
+  const [isNativeApp, setIsNativeApp] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const detectPlatform = async () => {
+      await Promise.resolve();
+      if (active) {
+        setIsNativeApp(Capacitor.isNativePlatform());
+      }
+    };
+    void detectPlatform();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!report) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [report, onClose]);
+
+  if (!report) return null;
+
+  const ringRadius = 21;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const ringDashOffset =
+    ringCircumference * (1 - Math.max(0, Math.min(100, report.focusPurityPercent)) / 100);
+
+  const modeLabel =
+    report.mode === "pomodoro"
+      ? `Pomodoro${report.pomodoroMinutes ? ` · ${report.pomodoroMinutes}m` : ""}`
+      : report.mode === "focus"
+        ? "Focus Mode"
+        : "Stopwatch";
+
+  const beforeWidth = Math.max(0, Math.min(100, report.goalPercentBefore));
+  const deltaWidth = Math.max(
+    0,
+    Math.min(100 - beforeWidth, report.goalPercentAfter - beforeWidth)
+  );
+
+  return (
+    <div
+      onClick={onClose}
+      style={{ animation: "st-backdrop-in 180ms ease-out forwards" }}
+      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 p-3.5 backdrop-blur-md sm:p-5"
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="session-rapport-title"
+        onClick={(e) => e.stopPropagation()}
+        style={{ animation: "st-report-in 240ms cubic-bezier(0.16, 1, 0.3, 1) forwards" }}
+        className="relative max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-3xl border border-white/[0.12] bg-[#0e0e11] shadow-[0_28px_90px_-20px_rgba(0,0,0,0.95)]"
+      >
+        {/* Top subject-tinted ambient glow */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-36 opacity-25"
+          style={{
+            background: `radial-gradient(ellipse at 50% 0%, ${report.subjectColor}, transparent 72%)`,
+          }}
+        />
+        {/* Crisp 2px top accent line */}
+        <div
+          aria-hidden="true"
+          className="h-[2px] w-full"
+          style={{
+            background: `linear-gradient(90deg, transparent, ${report.subjectColor}, ${report.grade.accentColor}, transparent)`,
+          }}
+        />
+
+        <div className="relative p-5 sm:p-6">
+          {/* Eyebrow + Close */}
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-white/50">
+              <span className="text-emerald-300">Session Rapport</span>
+              <span aria-hidden="true">&middot;</span>
+              <span>{formatCompactTime(report.completedAtIso)}</span>
+              <span aria-hidden="true">&middot;</span>
+              <span>Session #{report.sessionsTodayCount} today</span>
+            </div>
+
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close session report"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/[0.04] text-sm text-white/60 transition hover:border-white/25 hover:text-white"
+            >
+              &times;
+            </button>
+          </div>
+
+          {/* Subject Header & Grade Badge */}
+          <div className="mt-4 flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2.5">
+                <span
+                  className="h-3 w-3 shrink-0 rounded-full"
+                  style={{
+                    backgroundColor: report.subjectColor,
+                    boxShadow: `0 0 12px ${report.subjectColor}`,
+                  }}
+                />
+                <h2
+                  id="session-rapport-title"
+                  className="truncate text-xl font-bold tracking-tight text-white sm:text-2xl"
+                >
+                  {report.subject}
+                </h2>
+              </div>
+
+              <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11px] font-medium text-white/65">
+                  {modeLabel}
+                </span>
+                {report.note && (
+                  <span className="max-w-[230px] truncate rounded-md border border-white/10 bg-white/[0.03] px-2 py-0.5 text-[11px] text-white/55">
+                    Task: {report.note}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${report.grade.badgeClass}`}
+            >
+              <span className="font-mono font-bold">{report.grade.code}</span>
+              <span aria-hidden="true">&middot;</span>
+              <span>{report.grade.label}</span>
+            </div>
+          </div>
+
+          {/* 2-Column Bento Stats: Studied vs Distracted */}
+          <div className="mt-5 grid grid-cols-2 gap-3">
+            {/* Studied Card */}
+            <div className="rounded-2xl border border-white/[0.08] bg-[#141418] p-3.5 sm:p-4">
+              <p className="text-[11px] font-medium uppercase tracking-wider text-white/45">
+                Studied
+              </p>
+              <p className="mt-1 font-mono text-2xl font-bold tracking-tight text-white tabular-nums sm:text-3xl">
+                {formatReportDuration(report.durationSeconds)}
+              </p>
+              <p className="mt-1.5 text-[11px] text-white/55">
+                {report.distractionTracked ? (
+                  <>
+                    Pure focus:{" "}
+                    <span className="font-semibold text-emerald-300 tabular-nums">
+                      {formatReportDuration(report.pureFocusSeconds)}
+                    </span>
+                  </>
+                ) : (
+                  "Saved to study log"
+                )}
+              </p>
+            </div>
+
+            {/* Distracted Card with Purity Ring */}
+            <div className="flex items-center justify-between gap-2 rounded-2xl border border-white/[0.08] bg-[#141418] p-3.5 sm:p-4">
+              <div className="min-w-0">
+                <p className="text-[11px] font-medium uppercase tracking-wider text-white/45">
+                  Distracted
+                </p>
+                <p
+                  className={`mt-1 font-mono text-2xl font-bold tracking-tight tabular-nums sm:text-3xl ${
+                    !report.distractionTracked
+                      ? "text-white/55"
+                      : report.sessionDistractingSeconds === 0
+                        ? "text-emerald-300"
+                        : "text-rose-300"
+                  }`}
+                >
+                  {report.distractionTracked
+                    ? formatReportDuration(report.sessionDistractingSeconds)
+                    : "--"}
+                </p>
+                <p className="mt-1.5 truncate text-[11px] text-white/50">
+                  {report.distractionTracked
+                    ? report.sessionDistractingSeconds === 0
+                      ? "Zero drift"
+                      : "During timer"
+                    : "Guard inactive"}
+                </p>
+              </div>
+
+              {report.distractionTracked && (
+                <div
+                  className="relative flex h-13 w-13 shrink-0 items-center justify-center"
+                  title={`Focus purity: ${report.focusPurityPercent}%`}
+                >
+                  <svg viewBox="0 0 52 52" className="h-13 w-13 -rotate-90">
+                    <circle
+                      cx="26"
+                      cy="26"
+                      r={ringRadius}
+                      fill="none"
+                      stroke="rgba(255,255,255,0.08)"
+                      strokeWidth="4.5"
+                    />
+                    <circle
+                      cx="26"
+                      cy="26"
+                      r={ringRadius}
+                      fill="none"
+                      stroke={report.grade.ringColor}
+                      strokeWidth="4.5"
+                      strokeLinecap="round"
+                      strokeDasharray={ringCircumference}
+                      strokeDashoffset={ringDashOffset}
+                      className="transition-all duration-700"
+                    />
+                  </svg>
+                  <span className="absolute font-mono text-[11px] font-bold text-white tabular-nums">
+                    {report.focusPurityPercent}%
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Daily Goal Progress Card */}
+          <div className="mt-3 rounded-2xl border border-white/[0.08] bg-[#141418] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <p className="text-xs font-semibold text-white">Daily Goal</p>
+                {report.goalDeltaPercent > 0 && (
+                  <span className="rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-300 tabular-nums">
+                    +{report.goalDeltaPercent}% this block
+                  </span>
+                )}
+              </div>
+
+              <p className="font-mono text-xs text-white/75 tabular-nums">
+                <span className="font-semibold text-white">
+                  {formatReportDuration(report.todayStudySeconds)}
+                </span>{" "}
+                <span className="text-white/40">
+                  / {formatReportDuration(report.dailyGoalSeconds)}
+                </span>{" "}
+                <span className="ml-1 font-bold text-emerald-300">
+                  ({report.goalPercentAfter}%)
+                </span>
+              </p>
+            </div>
+
+            {/* Dual-segment bar: prior progress + session gain */}
+            <div className="mt-3 flex h-2.5 w-full overflow-hidden rounded-full bg-white/[0.07]">
+              {beforeWidth > 0 && (
+                <div
+                  className="h-full bg-white/30 transition-all duration-500"
+                  style={{ width: `${beforeWidth}%` }}
+                />
+              )}
+              {deltaWidth > 0 && (
+                <div
+                  className="h-full transition-all duration-700"
+                  style={{
+                    width: `${deltaWidth}%`,
+                    backgroundColor: report.subjectColor,
+                    boxShadow: `0 0 12px ${report.subjectColor}`,
+                  }}
+                />
+              )}
+            </div>
+
+            <p className="mt-2.5 text-[11px] text-white/55">
+              {report.remainingGoalSeconds === 0 ? (
+                report.overGoalSeconds > 0 ? (
+                  <span className="font-medium text-emerald-300">
+                    Daily goal complete — +{formatReportDuration(report.overGoalSeconds)} above target today.
+                  </span>
+                ) : (
+                  <span className="font-medium text-emerald-300">
+                    Daily goal complete for today.
+                  </span>
+                )
+              ) : (
+                <>
+                  <span className="font-semibold text-white/85 tabular-nums">
+                    {formatReportDuration(report.remainingGoalSeconds)}
+                  </span>{" "}
+                  left to reach today&apos;s goal
+                </>
+              )}
+            </p>
+          </div>
+
+          {/* Distractions Breakdown / Screen Time Guard Strip */}
+          <div className="mt-3 rounded-2xl border border-white/[0.08] bg-[#141418] p-3.5 sm:p-4">
+            {report.distractionTracked ? (
+              report.topDistractions.length > 0 ? (
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-white/50">
+                      Session Distractions
+                    </p>
+                    {report.todayDistractingSeconds >
+                      report.sessionDistractingSeconds && (
+                      <p className="text-[11px] text-white/40 tabular-nums">
+                        Today total:{" "}
+                        {formatReportDuration(report.todayDistractingSeconds)}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="mt-2.5 flex flex-wrap gap-1.5">
+                    {report.topDistractions.map((item) => (
+                      <span
+                        key={`${item.source}-${item.id}`}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/25 bg-rose-500/10 px-2.5 py-1 text-[11px] text-rose-200"
+                      >
+                        <span className="h-1.5 w-1.5 rounded-full bg-rose-400" />
+                        <span className="max-w-[150px] truncate font-medium">
+                          {item.name}
+                        </span>
+                        <span className="font-mono text-rose-300/90 tabular-nums">
+                          {formatReportDuration(item.seconds)}
+                        </span>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                    <p className="text-xs font-medium text-emerald-200">
+                      Zero distractions detected while your timer ran.
+                    </p>
+                  </div>
+                </div>
+              )
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[11px] leading-relaxed text-white/55">
+                  Screen Time Guard isn&apos;t active on this device yet.
+                </p>
+                <Link
+                  href={isNativeApp ? "/dashboard" : "/download#extension"}
+                  onClick={onClose}
+                  className="text-[11px] font-semibold text-emerald-300 hover:text-emerald-200 hover:underline"
+                >
+                  {isNativeApp ? "Enable in Dashboard" : "Get Guard"} &rarr;
+                </Link>
+              </div>
+            )}
+          </div>
+
+          {/* Grade Coaching Line */}
+          <p className="mt-3.5 text-center text-xs leading-relaxed text-white/55">
+            {report.grade.summaryLine}
+          </p>
+
+          {/* Action Buttons */}
+          <div className="mt-5 grid grid-cols-2 gap-2.5">
+            <Link
+              href="/dashboard"
+              onClick={onClose}
+              className="flex h-10 items-center justify-center rounded-xl border border-white/15 bg-white/[0.03] px-4 text-xs font-semibold text-white/85 transition hover:border-white/25 hover:bg-white/[0.06] sm:text-sm"
+            >
+              View Dashboard
+            </Link>
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex h-10 items-center justify-center rounded-xl bg-white px-4 text-xs font-semibold text-black transition hover:bg-white/90 sm:text-sm"
+            >
+              {report.isPomodoroBreakNext
+                ? `Start ${report.breakMinutes}m Break`
+                : "Continue"}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
