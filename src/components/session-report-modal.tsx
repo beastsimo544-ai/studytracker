@@ -3,11 +3,14 @@
 import { Capacitor } from "@capacitor/core";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { useNotifications } from "@/components/notification-provider";
 import {
   formatCompactTime,
   formatReportDuration,
   type SessionReportData,
 } from "@/lib/session-report";
+
+const BREAK_PRESET_MINUTES = [5, 10, 15, 20, 30];
 
 export default function SessionReportModal({
   report,
@@ -16,7 +19,32 @@ export default function SessionReportModal({
   report: SessionReportData | null;
   onClose: () => void;
 }) {
+  if (!report) return null;
+
+  return (
+    <SessionReportModalContent
+      key={report.completedAtIso}
+      report={report}
+      onClose={onClose}
+    />
+  );
+}
+
+function SessionReportModalContent({
+  report,
+  onClose,
+}: {
+  report: SessionReportData;
+  onClose: () => void;
+}) {
+  const { startBreakAlarm } = useNotifications();
   const [isNativeApp, setIsNativeApp] = useState(false);
+  const [takingBreak, setTakingBreak] = useState<"no" | "yes">(
+    report.isPomodoroBreakNext ? "yes" : "no"
+  );
+  const [breakMinutesInput, setBreakMinutesInput] = useState<string>(
+    String(report.isPomodoroBreakNext && report.breakMinutes ? report.breakMinutes : 10)
+  );
 
   useEffect(() => {
     let active = true;
@@ -33,7 +61,6 @@ export default function SessionReportModal({
   }, []);
 
   useEffect(() => {
-    if (!report) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         onClose();
@@ -41,9 +68,29 @@ export default function SessionReportModal({
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [report, onClose]);
+  }, [onClose]);
 
-  if (!report) return null;
+  const numericMinutes = Number(breakMinutesInput);
+  const parsedBreakMinutes = Number.isFinite(numericMinutes)
+    ? Math.max(1, Math.min(180, Math.round(numericMinutes)))
+    : 0;
+  const isValidBreakMinutes =
+    breakMinutesInput.trim().length > 0 &&
+    Number.isFinite(numericMinutes) &&
+    numericMinutes >= 1 &&
+    numericMinutes <= 180;
+
+  const handlePrimaryAction = () => {
+    if (takingBreak === "yes") {
+      if (!isValidBreakMinutes) return;
+      startBreakAlarm({
+        durationMinutes: parsedBreakMinutes,
+        subject: report.subject,
+        subjectColor: report.subjectColor,
+      });
+    }
+    onClose();
+  };
 
   const ringRadius = 21;
   const ringCircumference = 2 * Math.PI * ringRadius;
@@ -375,8 +422,101 @@ export default function SessionReportModal({
             {report.grade.summaryLine}
           </p>
 
+          {/* Taking a Break Question & Duration Selector */}
+          <div className="mt-4 rounded-2xl border border-teal-400/15 bg-[#121519] p-3.5 sm:p-4">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold text-white">Taking a break?</p>
+                <p className="mt-0.5 text-[11px] text-white/45">
+                  Optional calm alarm reminder
+                </p>
+              </div>
+
+              <div className="inline-flex rounded-xl border border-white/10 bg-black/40 p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setTakingBreak("no")}
+                  className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
+                    takingBreak === "no"
+                      ? "bg-white/15 text-white"
+                      : "text-white/50 hover:text-white/80"
+                  }`}
+                >
+                  No
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTakingBreak("yes")}
+                  className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
+                    takingBreak === "yes"
+                      ? "bg-teal-400/20 text-teal-200 ring-1 ring-teal-400/40"
+                      : "text-white/50 hover:text-white/80"
+                  }`}
+                >
+                  Yes
+                </button>
+              </div>
+            </div>
+
+            {takingBreak === "yes" && (
+              <div className="mt-3 space-y-2.5 border-t border-white/[0.07] pt-3">
+                <div className="flex flex-wrap gap-1.5">
+                  {BREAK_PRESET_MINUTES.map((mins) => {
+                    const selected = parsedBreakMinutes === mins && isValidBreakMinutes;
+                    return (
+                      <button
+                        key={mins}
+                        type="button"
+                        onClick={() => setBreakMinutesInput(String(mins))}
+                        className={`rounded-lg border px-2.5 py-1 font-mono text-[11px] font-semibold transition ${
+                          selected
+                            ? "border-teal-400/45 bg-teal-400/20 text-teal-200"
+                            : "border-white/10 bg-white/[0.03] text-white/65 hover:border-white/25 hover:text-white"
+                        }`}
+                      >
+                        {mins}m
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-black/35 px-3 py-2">
+                  <label
+                    htmlFor="break-duration-minutes"
+                    className="text-xs text-white/65"
+                  >
+                    Break length
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      id="break-duration-minutes"
+                      type="number"
+                      min={1}
+                      max={180}
+                      inputMode="numeric"
+                      value={breakMinutesInput}
+                      onChange={(e) => setBreakMinutesInput(e.target.value)}
+                      className="w-16 rounded-lg border border-white/15 bg-[#16191e] px-2 py-1 text-right font-mono text-xs font-semibold text-white outline-none focus:border-teal-400/60"
+                    />
+                    <span className="text-xs text-white/50">minutes</span>
+                  </div>
+                </div>
+
+                {!isValidBreakMinutes ? (
+                  <p className="text-[11px] text-rose-300">
+                    Enter a break length between 1 and 180 minutes.
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-teal-200/75">
+                    A calm alarm will ring on the site &amp; your phone when time is up.
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+
           {/* Action Buttons */}
-          <div className="mt-5 grid grid-cols-2 gap-2.5">
+          <div className="mt-4 grid grid-cols-2 gap-2.5">
             <Link
               href="/dashboard"
               onClick={onClose}
@@ -387,11 +527,14 @@ export default function SessionReportModal({
 
             <button
               type="button"
-              onClick={onClose}
-              className="flex h-10 items-center justify-center rounded-xl bg-white px-4 text-xs font-semibold text-black transition hover:bg-white/90 sm:text-sm"
+              onClick={handlePrimaryAction}
+              disabled={takingBreak === "yes" && !isValidBreakMinutes}
+              className="flex h-10 items-center justify-center rounded-xl bg-white px-4 text-xs font-semibold text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-40 sm:text-sm"
             >
-              {report.isPomodoroBreakNext
-                ? `Start ${report.breakMinutes}m Break`
+              {takingBreak === "yes"
+                ? isValidBreakMinutes
+                  ? `Start ${parsedBreakMinutes}m Alarm`
+                  : "Set Break Time"
                 : "Continue"}
             </button>
           </div>

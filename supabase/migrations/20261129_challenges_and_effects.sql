@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS public.study_challenges (
   ends_at timestamptz,
   winner_id uuid REFERENCES auth.users(id) ON DELETE SET NULL,
   completed_at timestamptz,
-  created_at timestamptz not null default now()
+  created_at timestamptz NOT NULL DEFAULT now()
 );
 
 CREATE TABLE IF NOT EXISTS public.study_challenge_participants (
@@ -44,144 +44,121 @@ CREATE INDEX IF NOT EXISTS study_challenge_participants_user_status_idx
 CREATE INDEX IF NOT EXISTS study_challenge_participants_challenge_idx
   ON public.study_challenge_participants (challenge_id);
 
--- Security definer helpers prevent RLS mutual recursion between both tables
-CREATE OR REPLACE FUNCTION public.can_access_study_challenge(p_challenge_id bigint)
-RETURNS boolean
-LANGUAGE sql
-SECURITY DEFINER
-STABLE
-SET search_path = public
-AS $$
-  SELECT EXISTS (
-    SELECT 1
-    FROM public.study_challenges sc
-    WHERE sc.id = p_challenge_id
-      AND (
-        sc.creator_id = auth.uid()
-        OR EXISTS (
-          SELECT 1
-          FROM public.study_challenge_participants scp
-          WHERE scp.challenge_id = sc.id
-            AND scp.user_id = auth.uid()
-        )
-        OR (
-          sc.scope = 'group'
-          AND sc.group_id IS NOT NULL
-          AND EXISTS (
-            SELECT 1
-            FROM public.study_group_members sgm
-            WHERE sgm.group_id = sc.group_id
-              AND sgm.user_id = auth.uid()
-          )
-        )
-      )
-  );
-$$;
-
-CREATE OR REPLACE FUNCTION public.is_study_challenge_creator(p_challenge_id bigint)
-RETURNS boolean
-LANGUAGE sql
-SECURITY DEFINER
-STABLE
-SET search_path = public
-AS $$
-  SELECT EXISTS (
-    SELECT 1
-    FROM public.study_challenges sc
-    WHERE sc.id = p_challenge_id
-      AND sc.creator_id = auth.uid()
-  );
-$$;
+GRANT USAGE ON SCHEMA public TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.study_challenges TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.study_challenge_participants TO authenticated;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO authenticated;
 
 ALTER TABLE public.study_challenges ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.study_challenge_participants ENABLE ROW LEVEL SECURITY;
 
-DROP POLICY IF EXISTS "study_challenges_select" ON public.study_challenges;
-CREATE POLICY "study_challenges_select"
+-- Drop any stale policies cleanly before recreating
+DO $$
+DECLARE
+  pol record;
+BEGIN
+  FOR pol IN
+    SELECT policyname, tablename
+    FROM pg_policies
+    WHERE schemaname = 'public'
+      AND tablename IN ('study_challenges', 'study_challenge_participants')
+  LOOP
+    EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', pol.policyname, pol.tablename);
+  END LOOP;
+END $$;
+
+-- study_challenges policies (zero recursion, matching study_groups style)
+CREATE POLICY "Authenticated users can view study challenges"
   ON public.study_challenges
   FOR SELECT
   TO authenticated
-  USING (public.can_access_study_challenge(id));
+  USING (true);
 
-DROP POLICY IF EXISTS "study_challenges_insert" ON public.study_challenges;
-CREATE POLICY "study_challenges_insert"
+CREATE POLICY "Users can create study challenges"
   ON public.study_challenges
   FOR INSERT
   TO authenticated
-  WITH CHECK (
-    creator_id = auth.uid()
-    AND (
-      scope = 'friend'
-      OR (
-        scope = 'group'
-        AND group_id IS NOT NULL
-        AND EXISTS (
-          SELECT 1
-          FROM public.study_group_members sgm
-          WHERE sgm.group_id = study_challenges.group_id
-            AND sgm.user_id = auth.uid()
-        )
+  WITH CHECK ((SELECT auth.uid()) = creator_id);
+
+CREATE POLICY "Participants and group members can update study challenges"
+  ON public.study_challenges
+  FOR UPDATE
+  TO authenticated
+  USING (
+    (SELECT auth.uid()) = creator_id
+    OR EXISTS (
+      SELECT 1
+      FROM public.study_challenge_participants scp
+      WHERE scp.challenge_id = public.study_challenges.id
+        AND scp.user_id = (SELECT auth.uid())
+    )
+    OR (
+      scope = 'group'
+      AND group_id IS NOT NULL
+      AND EXISTS (
+        SELECT 1
+        FROM public.study_group_members sgm
+        WHERE sgm.group_id = public.study_challenges.group_id
+          AND sgm.user_id = (SELECT auth.uid())
       )
+    )
+  )
+  WITH CHECK (true);
+
+CREATE POLICY "Creators can delete study challenges"
+  ON public.study_challenges
+  FOR DELETE
+  TO authenticated
+  USING ((SELECT auth.uid()) = creator_id);
+
+-- study_challenge_participants policies
+CREATE POLICY "Authenticated users can view challenge participants"
+  ON public.study_challenge_participants
+  FOR SELECT
+  TO authenticated
+  USING (true);
+
+CREATE POLICY "Users or challenge creators can add challenge participants"
+  ON public.study_challenge_participants
+  FOR INSERT
+  TO authenticated
+  WITH CHECK (
+    (SELECT auth.uid()) = user_id
+    OR EXISTS (
+      SELECT 1
+      FROM public.study_challenges sc
+      WHERE sc.id = public.study_challenge_participants.challenge_id
+        AND sc.creator_id = (SELECT auth.uid())
     )
   );
 
-DROP POLICY IF EXISTS "study_challenges_update" ON public.study_challenges;
-CREATE POLICY "study_challenges_update"
-  ON public.study_challenges
-  FOR UPDATE
-  TO authenticated
-  USING (public.can_access_study_challenge(id))
-  WITH CHECK (public.can_access_study_challenge(id));
-
-DROP POLICY IF EXISTS "study_challenges_delete" ON public.study_challenges;
-CREATE POLICY "study_challenges_delete"
-  ON public.study_challenges
-  FOR DELETE
-  TO authenticated
-  USING (creator_id = auth.uid());
-
-DROP POLICY IF EXISTS "study_challenge_participants_select" ON public.study_challenge_participants;
-CREATE POLICY "study_challenge_participants_select"
-  ON public.study_challenge_participants
-  FOR SELECT
-  TO authenticated
-  USING (
-    user_id = auth.uid()
-    OR public.can_access_study_challenge(challenge_id)
-  );
-
-DROP POLICY IF EXISTS "study_challenge_participants_insert" ON public.study_challenge_participants;
-CREATE POLICY "study_challenge_participants_insert"
-  ON public.study_challenge_participants
-  FOR INSERT
-  TO authenticated
-  WITH CHECK (
-    user_id = auth.uid()
-    OR public.is_study_challenge_creator(challenge_id)
-  );
-
-DROP POLICY IF EXISTS "study_challenge_participants_update" ON public.study_challenge_participants;
-CREATE POLICY "study_challenge_participants_update"
+CREATE POLICY "Users or challenge creators can update challenge participants"
   ON public.study_challenge_participants
   FOR UPDATE
   TO authenticated
   USING (
-    user_id = auth.uid()
-    OR public.is_study_challenge_creator(challenge_id)
+    (SELECT auth.uid()) = user_id
+    OR EXISTS (
+      SELECT 1
+      FROM public.study_challenges sc
+      WHERE sc.id = public.study_challenge_participants.challenge_id
+        AND sc.creator_id = (SELECT auth.uid())
+    )
   )
-  WITH CHECK (
-    user_id = auth.uid()
-    OR public.is_study_challenge_creator(challenge_id)
-  );
+  WITH CHECK (true);
 
-DROP POLICY IF EXISTS "study_challenge_participants_delete" ON public.study_challenge_participants;
-CREATE POLICY "study_challenge_participants_delete"
+CREATE POLICY "Users or challenge creators can delete challenge participants"
   ON public.study_challenge_participants
   FOR DELETE
   TO authenticated
   USING (
-    user_id = auth.uid()
-    OR public.is_study_challenge_creator(challenge_id)
+    (SELECT auth.uid()) = user_id
+    OR EXISTS (
+      SELECT 1
+      FROM public.study_challenges sc
+      WHERE sc.id = public.study_challenge_participants.challenge_id
+        AND sc.creator_id = (SELECT auth.uid())
+    )
   );
 
 DO $$

@@ -513,3 +513,28 @@ textarea {
     transform: translateY(0) scale(1);
   }
 }
+
+/* Calm Break Alarm Animations */
+@keyframes st-calm-breathe {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: scale(0.94);
+  }
+  50% {
+    opacity: 0.65;
+    transform: scale(1.08);
+  }
+}
+
+@keyframes st-calm-bar {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+    opacity: 0.5;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}

@@ -1,7 +1,9 @@
 "use client";
 
 import { Capacitor } from "@capacitor/core";
+import { LocalNotifications } from "@capacitor/local-notifications";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   createContext,
   useCallback,
@@ -11,9 +13,21 @@ import {
   useRef,
   useState,
 } from "react";
+import {
+  BreakAlarmOverlay,
+  BreakCountdownPill,
+  type BreakAlarmState,
+} from "@/components/break-alarm-overlay";
 import { evaluateAchievements } from "@/lib/achievements";
 import {
+  primeCalmAlarmAudio,
+  startCalmAlarmMusic,
+  stopCalmAlarmMusic,
+} from "@/lib/calm-alarm-audio";
+import {
+  cancelBreakAlarmNotification,
   loadNotificationPrefs,
+  scheduleBreakAlarmNotification,
   sendInstantSystemNotification,
   syncDailyAndStreakSchedules,
   syncExamReminderSchedules,
@@ -55,6 +69,14 @@ type NotificationContextValue = {
   };
   checkNewAchievements: () => Promise<void>;
   refreshSchedules: () => Promise<void>;
+  breakAlarm: BreakAlarmState | null;
+  startBreakAlarm: (options: {
+    durationMinutes: number;
+    subject: string;
+    subjectColor: string;
+  }) => void;
+  cancelBreakAlarm: () => void;
+  snoozeBreakAlarm: (minutes?: number) => void;
 };
 
 const NotificationContext = createContext<NotificationContextValue | null>(
@@ -62,6 +84,52 @@ const NotificationContext = createContext<NotificationContextValue | null>(
 );
 
 const MAX_STORED_NOTIFICATIONS = 25;
+const BREAK_ALARM_STORAGE_KEY = "studytracker_break_alarm_v1";
+const MAX_STALE_ALARM_MS = 2 * 60 * 60 * 1000;
+
+function readStoredBreakAlarm(): BreakAlarmState | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(BREAK_ALARM_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<BreakAlarmState>;
+    if (
+      typeof parsed.id !== "string" ||
+      typeof parsed.endTimestampMs !== "number" ||
+      typeof parsed.durationMinutes !== "number"
+    ) {
+      return null;
+    }
+    return {
+      id: parsed.id,
+      subject: typeof parsed.subject === "string" ? parsed.subject : "",
+      subjectColor:
+        typeof parsed.subjectColor === "string"
+          ? parsed.subjectColor
+          : "#2dd4bf",
+      durationMinutes: parsed.durationMinutes,
+      startedAtMs:
+        typeof parsed.startedAtMs === "number" ? parsed.startedAtMs : Date.now(),
+      endTimestampMs: parsed.endTimestampMs,
+      status: parsed.status === "ringing" ? "ringing" : "counting",
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredBreakAlarm(alarm: BreakAlarmState | null) {
+  if (typeof window === "undefined") return;
+  try {
+    if (!alarm) {
+      localStorage.removeItem(BREAK_ALARM_STORAGE_KEY);
+    } else {
+      localStorage.setItem(BREAK_ALARM_STORAGE_KEY, JSON.stringify(alarm));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 function toLocalDateKey(date: Date) {
   const y = date.getFullYear();
@@ -108,13 +176,30 @@ export default function NotificationProvider({
 }: {
   children: React.ReactNode;
 }) {
+  const router = useRouter();
   const [userId, setUserId] = useState<string | null>(null);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [breakAlarm, setBreakAlarm] = useState<BreakAlarmState | null>(null);
+  const [audioBlocked, setAudioBlocked] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
+  const userIdRef = useRef<string | null>(null);
   const prefsRef = useRef<NotificationPrefs>(loadNotificationPrefs());
   const acceptedFriendIdsRef = useRef<Set<string>>(new Set());
   const friendLiveSeenRef = useRef<Record<string, string>>({});
+  const breakAlarmRef = useRef<BreakAlarmState | null>(null);
+  const triggeredAlarmIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    userIdRef.current = userId;
+  }, [userId]);
+
+  const commitBreakAlarm = useCallback((next: BreakAlarmState | null) => {
+    breakAlarmRef.current = next;
+    writeStoredBreakAlarm(next);
+    setBreakAlarm(next);
+  }, []);
 
   const pushToast = useCallback(
     (
@@ -172,6 +257,214 @@ export default function NotificationProvider({
     },
     [persistNotifications]
   );
+
+  const triggerBreakAlarm = useCallback(
+    (alarm: BreakAlarmState) => {
+      if (triggeredAlarmIdRef.current === alarm.id) {
+        if (breakAlarmRef.current?.status !== "ringing") {
+          commitBreakAlarm({ ...alarm, status: "ringing" });
+        }
+        return;
+      }
+
+      triggeredAlarmIdRef.current = alarm.id;
+      const ringingState: BreakAlarmState = { ...alarm, status: "ringing" };
+      commitBreakAlarm(ringingState);
+      setAudioBlocked(false);
+
+      startCalmAlarmMusic({
+        onBlocked: () => setAudioBlocked(true),
+      });
+
+      const body = alarm.subject
+        ? `Your ${alarm.durationMinutes}m break is over. Next up: ${alarm.subject}`
+        : `Your ${alarm.durationMinutes}m break is over. Ready to focus again!`;
+
+      upsertNotification(userIdRef.current, {
+        id: `break-alarm-${alarm.id}`,
+        icon: "🔔",
+        title: "Break Complete — Time to Study",
+        body,
+        href: "/timer",
+      });
+
+      if (
+        !Capacitor.isNativePlatform() &&
+        typeof document !== "undefined" &&
+        document.hidden
+      ) {
+        void sendInstantSystemNotification({
+          title: "Break Complete — Time to Study",
+          body,
+        });
+      }
+    },
+    [commitBreakAlarm, upsertNotification]
+  );
+
+  const startBreakAlarm = useCallback(
+    (options: {
+      durationMinutes: number;
+      subject: string;
+      subjectColor: string;
+    }) => {
+      const clampedMinutes = Math.max(
+        1,
+        Math.min(180, Math.round(options.durationMinutes) || 10)
+      );
+      const now = Date.now();
+      const endTimestampMs = now + clampedMinutes * 60 * 1000;
+      const nextAlarm: BreakAlarmState = {
+        id: `${now}_${Math.random().toString(36).slice(2, 7)}`,
+        subject: options.subject,
+        subjectColor: options.subjectColor || "#2dd4bf",
+        durationMinutes: clampedMinutes,
+        startedAtMs: now,
+        endTimestampMs,
+        status: "counting",
+      };
+
+      primeCalmAlarmAudio();
+      stopCalmAlarmMusic();
+      triggeredAlarmIdRef.current = null;
+      setAudioBlocked(false);
+      setNowMs(now);
+      commitBreakAlarm(nextAlarm);
+
+      void scheduleBreakAlarmNotification({
+        endTimestampMs,
+        durationMinutes: clampedMinutes,
+        subject: options.subject,
+      });
+
+      pushToast(
+        "success",
+        `Break alarm set for ${clampedMinutes}m`,
+        "A calm alarm will remind you when it's time to return to focus."
+      );
+    },
+    [commitBreakAlarm, pushToast]
+  );
+
+  const cancelBreakAlarm = useCallback(() => {
+    stopCalmAlarmMusic();
+    triggeredAlarmIdRef.current = null;
+    setAudioBlocked(false);
+    commitBreakAlarm(null);
+    void cancelBreakAlarmNotification();
+  }, [commitBreakAlarm]);
+
+  const snoozeBreakAlarm = useCallback(
+    (minutes = 5) => {
+      const current = breakAlarmRef.current;
+      startBreakAlarm({
+        durationMinutes: minutes,
+        subject: current?.subject ?? "",
+        subjectColor: current?.subjectColor ?? "#2dd4bf",
+      });
+    },
+    [startBreakAlarm]
+  );
+
+  const handleBackToTimerFromAlarm = useCallback(() => {
+    cancelBreakAlarm();
+    router.push("/timer");
+  }, [cancelBreakAlarm, router]);
+
+  const handleUnlockCalmAudio = useCallback(() => {
+    primeCalmAlarmAudio();
+    setAudioBlocked(false);
+    startCalmAlarmMusic({
+      onBlocked: () => setAudioBlocked(true),
+    });
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const hydrateBreakAlarm = async () => {
+      await Promise.resolve();
+      if (!active) return;
+      const stored = readStoredBreakAlarm();
+      if (!stored) return;
+
+      const now = Date.now();
+      if (now - stored.endTimestampMs > MAX_STALE_ALARM_MS) {
+        writeStoredBreakAlarm(null);
+        return;
+      }
+
+      if (stored.status === "ringing" || now >= stored.endTimestampMs) {
+        triggerBreakAlarm(stored);
+      } else {
+        setNowMs(now);
+        commitBreakAlarm(stored);
+      }
+    };
+
+    void hydrateBreakAlarm();
+    return () => {
+      active = false;
+      stopCalmAlarmMusic();
+    };
+  }, [commitBreakAlarm, triggerBreakAlarm]);
+
+  useEffect(() => {
+    if (!breakAlarm || breakAlarm.status !== "counting") return;
+
+    const checkAlarm = () => {
+      const current = breakAlarmRef.current;
+      if (!current || current.status !== "counting") return;
+      const now = Date.now();
+      setNowMs(now);
+      if (now >= current.endTimestampMs) {
+        triggerBreakAlarm(current);
+      }
+    };
+
+    const interval = window.setInterval(checkAlarm, 1000);
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        checkAlarm();
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("focus", checkAlarm);
+
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("focus", checkAlarm);
+    };
+  }, [breakAlarm, triggerBreakAlarm]);
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+
+    let cancelled = false;
+    const listenerPromise = LocalNotifications.addListener(
+      "localNotificationActionPerformed",
+      (event) => {
+        if (cancelled) return;
+        const extra = event.notification.extra as
+          | { type?: string }
+          | undefined;
+        if (extra?.type === "break_alarm") {
+          const current = breakAlarmRef.current ?? readStoredBreakAlarm();
+          if (current) {
+            triggerBreakAlarm(current);
+          } else {
+            router.push("/timer");
+          }
+        }
+      }
+    );
+
+    return () => {
+      cancelled = true;
+      void listenerPromise.then((handle) => handle.remove()).catch(() => {});
+    };
+  }, [router, triggerBreakAlarm]);
 
   const markAsRead = useCallback(
     (id: string) => {
@@ -712,6 +1005,11 @@ export default function NotificationProvider({
     [pushToast]
   );
 
+  const remainingBreakSeconds =
+    breakAlarm && breakAlarm.status === "counting"
+      ? Math.max(0, Math.ceil((breakAlarm.endTimestampMs - nowMs) / 1000))
+      : 0;
+
   const contextValue = useMemo<NotificationContextValue>(
     () => ({
       notifications,
@@ -722,6 +1020,10 @@ export default function NotificationProvider({
       toast: toastApi,
       checkNewAchievements,
       refreshSchedules,
+      breakAlarm,
+      startBreakAlarm,
+      cancelBreakAlarm,
+      snoozeBreakAlarm,
     }),
     [
       notifications,
@@ -732,12 +1034,35 @@ export default function NotificationProvider({
       toastApi,
       checkNewAchievements,
       refreshSchedules,
+      breakAlarm,
+      startBreakAlarm,
+      cancelBreakAlarm,
+      snoozeBreakAlarm,
     ]
   );
 
   return (
     <NotificationContext.Provider value={contextValue}>
       {children}
+
+      {breakAlarm?.status === "counting" && (
+        <BreakCountdownPill
+          alarm={breakAlarm}
+          remainingSeconds={remainingBreakSeconds}
+          onCancel={cancelBreakAlarm}
+        />
+      )}
+
+      {breakAlarm?.status === "ringing" && (
+        <BreakAlarmOverlay
+          alarm={breakAlarm}
+          audioBlocked={audioBlocked}
+          onUnlockAudio={handleUnlockCalmAudio}
+          onBackToTimer={handleBackToTimerFromAlarm}
+          onSnooze={snoozeBreakAlarm}
+          onDismiss={cancelBreakAlarm}
+        />
+      )}
 
       {/* Sleek Toast Stack */}
       {toasts.length > 0 && (

@@ -25,10 +25,13 @@ const PREFS_STORAGE_KEY = "studyNotificationPrefs";
 // Notification ID ranges (must be 32-bit integers on Android)
 const ID_ONGOING_TIMER = 1001;
 const ID_POMODORO_END = 1002;
+const ID_BREAK_ALARM = 1003;
 const ID_DAILY_REMINDER = 2001;
 const ID_STREAK_SAVER = 2002;
 const ID_EXAM_BASE = 3000;
 const ID_EXAM_MAX = 3099;
+
+export const BREAK_ALARM_CHANNEL_ID = "studytracker_break_alarm_v1";
 
 export function loadNotificationPrefs(): NotificationPrefs {
   if (typeof window === "undefined") return DEFAULT_NOTIFICATION_PREFS;
@@ -240,6 +243,101 @@ export async function cancelPomodoroFinishNotification() {
   try {
     await LocalNotifications.cancel({
       notifications: [{ id: ID_POMODORO_END }],
+    });
+  } catch {
+    // Ignore
+  }
+}
+
+export async function ensureBreakAlarmChannel(): Promise<void> {
+  if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== "android") {
+    return;
+  }
+
+  try {
+    await LocalNotifications.createChannel({
+      id: BREAK_ALARM_CHANNEL_ID,
+      name: "Break Alarm",
+      description: "Calm alarm reminders when your study break finishes",
+      importance: 5,
+      visibility: 1,
+      sound: "calm_break_alarm.wav",
+      vibration: true,
+    });
+  } catch {
+    // Ignore channel creation failures
+  }
+}
+
+export async function scheduleBreakAlarmNotification(options: {
+  endTimestampMs: number;
+  durationMinutes: number;
+  subject?: string;
+}): Promise<boolean> {
+  if (typeof window === "undefined") return false;
+
+  if (!Capacitor.isNativePlatform()) {
+    try {
+      return await requestNotificationPermissions();
+    } catch {
+      return false;
+    }
+  }
+
+  try {
+    const granted = await requestNotificationPermissions();
+    if (!granted) return false;
+
+    await ensureBreakAlarmChannel();
+
+    await LocalNotifications.cancel({
+      notifications: [{ id: ID_BREAK_ALARM }],
+    });
+
+    const targetMs = Math.max(Date.now() + 1000, options.endTimestampMs);
+    const body = options.subject
+      ? `Your ${options.durationMinutes}m break is over. Ready to return to ${options.subject}?`
+      : `Your ${options.durationMinutes}m break is over. Ready to get back into focus?`;
+
+    await LocalNotifications.schedule({
+      notifications: [
+        {
+          id: ID_BREAK_ALARM,
+          channelId: BREAK_ALARM_CHANNEL_ID,
+          title: "Break Complete — Time to Study",
+          body,
+          sound: "calm_break_alarm.wav",
+          schedule: {
+            at: new Date(targetMs),
+            allowWhileIdle: true,
+          },
+          extra: {
+            type: "break_alarm",
+            subject: options.subject ?? "",
+          },
+        },
+      ],
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function cancelBreakAlarmNotification(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+
+  try {
+    await LocalNotifications.cancel({
+      notifications: [{ id: ID_BREAK_ALARM }],
+    });
+  } catch {
+    // Ignore
+  }
+
+  try {
+    await LocalNotifications.removeDeliveredNotificationsById({
+      ids: [ID_BREAK_ALARM],
     });
   } catch {
     // Ignore
