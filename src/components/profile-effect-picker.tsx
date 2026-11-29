@@ -9,6 +9,8 @@ import type { Achievement } from "@/lib/achievements";
 import {
   encodeProfileEffectBundle,
   getProfileEffectById,
+  loadUnlockedChallengeEffects,
+  mergeUnlockKeys,
   notifyEffectsDisabledUpdated,
   notifyProfileEffectBundleUpdated,
   processCustomGifFile,
@@ -29,6 +31,7 @@ type ProfileEffectPickerProps = {
   username: string | null;
   avatarUrl: string | null;
   achievements: Achievement[];
+  unlockedChallengeEffects?: ProfileEffectId[];
   preference: ProfileEffectPreference;
   customGifUrl: string | null;
   onBundleChange: (
@@ -45,6 +48,7 @@ export default function ProfileEffectPicker({
   username,
   avatarUrl,
   achievements,
+  unlockedChallengeEffects,
   preference,
   customGifUrl,
   onBundleChange,
@@ -57,9 +61,45 @@ export default function ProfileEffectPicker({
   >("all");
   const [previewLockedId, setPreviewLockedId] =
     useState<ProfileEffectId | null>(null);
+  const [localChallengeEffects, setLocalChallengeEffects] = useState<
+    ProfileEffectId[]
+  >([]);
   const [isSaving, setIsSaving] = useState(false);
   const [isProcessingCustom, setIsProcessingCustom] = useState(false);
   const [customError, setCustomError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    const syncLocal = async () => {
+      await Promise.resolve();
+      if (active) {
+        setLocalChallengeEffects(loadUnlockedChallengeEffects(userId));
+      }
+    };
+    void syncLocal();
+
+    const handleChallengeUpdate = (event: Event) => {
+      const custom = event as CustomEvent<{
+        userId?: string | null;
+        effects?: ProfileEffectId[];
+      }>;
+      if (
+        Array.isArray(custom.detail?.effects) &&
+        (!userId || !custom.detail?.userId || custom.detail.userId === userId)
+      ) {
+        setLocalChallengeEffects(custom.detail.effects);
+      }
+    };
+
+    window.addEventListener("challenge-effects-updated", handleChallengeUpdate);
+    return () => {
+      active = false;
+      window.removeEventListener(
+        "challenge-effects-updated",
+        handleChallengeUpdate
+      );
+    };
+  }, [userId]);
 
   useEffect(() => {
     if (mode !== "modal" || !open || !onClose) return;
@@ -81,12 +121,16 @@ export default function ProfileEffectPicker({
   const unlockedAchievementIds = achievements
     .filter((a) => a.unlocked)
     .map((a) => a.id);
-  const unlockedSet = new Set(unlockedAchievementIds);
-
-  const activeEffect = resolveActiveProfileEffect(
-    preference,
-    unlockedAchievementIds
+  const resolvedChallengeEffects = Array.from(
+    new Set([...(unlockedChallengeEffects ?? []), ...localChallengeEffects])
   );
+  const unlockedKeys = mergeUnlockKeys(
+    unlockedAchievementIds,
+    resolvedChallengeEffects
+  );
+  const unlockedSet = new Set(unlockedKeys);
+
+  const activeEffect = resolveActiveProfileEffect(preference, unlockedKeys);
   const previewEffect = effectsDisabled
     ? null
     : previewLockedId
@@ -128,8 +172,7 @@ export default function ProfileEffectPicker({
       customGifUrl: nextCustomGifUrl,
     };
     const nextResolved =
-      resolveActiveProfileEffect(nextEffectPref, unlockedAchievementIds)?.id ??
-      null;
+      resolveActiveProfileEffect(nextEffectPref, unlockedKeys)?.id ?? null;
 
     notifyProfileEffectBundleUpdated(nextBundle, nextResolved);
     onBundleChange(nextBundle, nextResolved);
@@ -418,6 +461,10 @@ export default function ProfileEffectPicker({
           [
             { key: "all", label: `All (${PROFILE_EFFECTS.length})` },
             {
+              key: "challenge",
+              label: `Challenges (${PROFILE_EFFECTS.filter((e) => e.category === "challenge").length})`,
+            },
+            {
               key: "anime_game",
               label: `Anime & Games (${PROFILE_EFFECTS.filter((e) => e.category === "anime_game").length})`,
             },
@@ -445,8 +492,11 @@ export default function ProfileEffectPicker({
       {/* Built-In Achievement Profile Effects Grid */}
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
         {visibleEffects.map((effect) => {
-          const achievement = achievementById.get(effect.achievementId);
-          const isUnlocked = Boolean(achievement?.unlocked);
+          const isChallengeEffect = effect.category === "challenge";
+          const achievement = isChallengeEffect
+            ? undefined
+            : achievementById.get(effect.achievementId);
+          const isUnlocked = unlockedSet.has(effect.achievementId);
           const isEquipped =
             preference !== "none" && activeEffect?.id === effect.id;
           const isPreviewingLocked = previewLockedId === effect.id;
@@ -518,9 +568,11 @@ export default function ProfileEffectPicker({
                 <p className="mt-0.5 text-[10px] leading-snug text-white/60">
                   {isUnlocked
                     ? effect.description
-                    : `${achievement?.title ?? "Achievement"} · ${
-                        achievement?.progressText ?? "Locked"
-                      }`}
+                    : isChallengeEffect
+                      ? "Win a Friend or Group Challenge to unlock"
+                      : `${achievement?.title ?? "Achievement"} · ${
+                          achievement?.progressText ?? "Locked"
+                        }`}
                 </p>
               </div>
             </button>

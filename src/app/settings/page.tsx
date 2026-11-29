@@ -14,12 +14,17 @@ import {
   type SessionForAchievements,
 } from "@/lib/achievements";
 import { notifyAvatarUpdated, resizeAvatarFile } from "@/lib/avatar";
+import { fetchUnlockedChallengeEffectsForUsers } from "@/lib/challenges";
 import {
   loadLocalProfileEffectBundle,
+  loadUnlockedChallengeEffects,
+  mergeUnlockKeys,
   notifyEffectsDisabledUpdated,
   parseProfileEffectBundle,
   resolveActiveProfileEffect,
   saveResolvedActiveEffectId,
+  saveUnlockedChallengeEffects,
+  type ProfileEffectId,
   type ProfileEffectPreference,
 } from "@/lib/profile-effects";
 import { exportSessionsToCsv, type CsvSessionRow } from "@/lib/csv-export";
@@ -52,6 +57,9 @@ export default function SettingsPage() {
   );
   const [effectPref, setEffectPref] = useState<ProfileEffectPreference>("auto");
   const [customGifUrl, setCustomGifUrl] = useState<string | null>(null);
+  const [unlockedChallengeEffects, setUnlockedChallengeEffects] = useState<
+    ProfileEffectId[]
+  >([]);
   const [isLoading, setIsLoading] = useState(true);
 
   // Notification preferences
@@ -176,9 +184,24 @@ export default function SettingsPage() {
       setEffectPref(resolvedBundle.effectPref);
       setCustomGifUrl(resolvedBundle.customGifUrl);
 
+      const dbUnlockedMap = await fetchUnlockedChallengeEffectsForUsers([
+        user.id,
+      ]);
+      const localUnlocked = loadUnlockedChallengeEffects(user.id);
+      const mergedChallengeEffects = Array.from(
+        new Set([...(dbUnlockedMap[user.id] ?? []), ...localUnlocked])
+      );
+      setUnlockedChallengeEffects(mergedChallengeEffects);
+      if ((dbUnlockedMap[user.id] ?? []).length > 0) {
+        saveUnlockedChallengeEffects(user.id, mergedChallengeEffects);
+      }
+
       const resolvedEffect = resolveActiveProfileEffect(
         resolvedBundle.effectPref,
-        evaluated.filter((a) => a.unlocked).map((a) => a.id)
+        mergeUnlockKeys(
+          evaluated.filter((a) => a.unlocked).map((a) => a.id),
+          mergedChallengeEffects
+        )
       );
       saveResolvedActiveEffectId(resolvedEffect?.id ?? null);
 
@@ -186,6 +209,23 @@ export default function SettingsPage() {
     };
 
     loadAccount();
+
+    const handleChallengeEffectsUpdate = (event: Event) => {
+      const custom = event as CustomEvent<{ effects?: ProfileEffectId[] }>;
+      if (Array.isArray(custom.detail?.effects)) {
+        setUnlockedChallengeEffects(custom.detail.effects);
+      }
+    };
+
+    window.addEventListener(
+      "challenge-effects-updated",
+      handleChallengeEffectsUpdate
+    );
+    return () =>
+      window.removeEventListener(
+        "challenge-effects-updated",
+        handleChallengeEffectsUpdate
+      );
   }, [router]);
 
   const updatePref = async (patch: Partial<NotificationPrefs>) => {
@@ -438,7 +478,10 @@ export default function SettingsPage() {
 
   const activeProfileEffect = resolveActiveProfileEffect(
     effectPref,
-    achievements.filter((a) => a.unlocked).map((a) => a.id)
+    mergeUnlockKeys(
+      achievements.filter((a) => a.unlocked).map((a) => a.id),
+      unlockedChallengeEffects
+    )
   );
 
   return (
@@ -602,6 +645,7 @@ export default function SettingsPage() {
           username={username || email.split("@")[0] || "student"}
           avatarUrl={avatarUrl}
           achievements={achievements}
+          unlockedChallengeEffects={unlockedChallengeEffects}
           preference={effectPref}
           customGifUrl={customGifUrl}
           onBundleChange={(nextBundle) => {

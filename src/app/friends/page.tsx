@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import ChampionQuoteBanner from "@/components/champion-quote-banner";
+import ChallengesPanel from "@/components/challenges-panel";
 import { useNotifications } from "@/components/notification-provider";
 import ProfileEffectOverlay, {
   ProfileEffectPill,
@@ -20,13 +21,23 @@ import {
   type ChampionQuoteDraft,
 } from "@/lib/champion-quote";
 import {
+  fetchUnlockedChallengeEffectsForUsers,
+  fetchUserChallenges,
+  type ChallengeParticipantRow,
+  type StudyChallengeRow,
+} from "@/lib/challenges";
+import {
   encodeProfileEffectBundle,
   getProfileEffectById,
   loadLocalProfileEffectBundle,
+  loadUnlockedChallengeEffects,
+  mergeUnlockKeys,
   notifyEffectsDisabledUpdated,
+  notifyProfileEffectBundleUpdated,
   parseProfileEffectBundle,
   resolveActiveProfileEffect,
   saveResolvedActiveEffectId,
+  saveUnlockedChallengeEffects,
   type ProfileEffectId,
   type ProfileEffectPreference,
 } from "@/lib/profile-effects";
@@ -87,6 +98,7 @@ type ProfileMeta = {
   studyingStartedAt: string | null;
   championQuote: string | null;
   profileEffect: string | null;
+  unlockedEffects?: ProfileEffectId[];
 };
 
 type LeaderboardEntry = {
@@ -244,7 +256,10 @@ function buildLeaderboardEntries(
     const activeEffect =
       resolveActiveProfileEffect(
         parsedEffectBundle.effectPref,
-        unlockedBadges.map((b) => b.id)
+        mergeUnlockKeys(
+          unlockedBadges.map((b) => b.id),
+          meta?.unlockedEffects
+        )
       )?.id ?? null;
 
     let activeStudyingSubject: string | null = null;
@@ -358,6 +373,16 @@ export default function FriendsPage() {
     useState<ProfileEffectPreference>("auto");
   const [myCustomGifUrl, setMyCustomGifUrl] = useState<string | null>(null);
   const [isEffectPickerOpen, setIsEffectPickerOpen] = useState(false);
+
+  // Challenges state
+  const [challenges, setChallenges] = useState<StudyChallengeRow[]>([]);
+  const [challengeParticipants, setChallengeParticipants] = useState<
+    ChallengeParticipantRow[]
+  >([]);
+  const [challengesSetupRequired, setChallengesSetupRequired] = useState(false);
+  const [myUnlockedChallengeEffects, setMyUnlockedChallengeEffects] = useState<
+    ProfileEffectId[]
+  >([]);
 
   const [isLoading, setIsLoading] = useState(true);
   const [setupRequired, setSetupRequired] = useState(false);
@@ -646,10 +671,6 @@ export default function FriendsPage() {
       });
     }
 
-    setUsernamesById(usernameMap);
-    setAvatarsById(avatarMap);
-    setCachedProfileLookup(profileLookup);
-
     const acceptedFriendIds = typedFriendships
       .filter((f) => f.status === "accepted")
       .map((f) =>
@@ -662,11 +683,49 @@ export default function FriendsPage() {
     const allVisibleIds = Array.from(
       new Set([...friendsCircleIds, ...groupMemberIds])
     );
+    const loadedGroupIds = loadedGroups.map((g) => g.id);
 
-    const { data: sessionRows, error: sessionsError } = await supabase
-      .from("study_sessions")
-      .select("user_id, subject, duration, created_at")
-      .in("user_id", allVisibleIds);
+    const [unlockedEffectsByUser, challengeData, sessionsQueryRes] =
+      await Promise.all([
+        fetchUnlockedChallengeEffectsForUsers(allVisibleIds),
+        fetchUserChallenges(userId, loadedGroupIds),
+        supabase
+          .from("study_sessions")
+          .select("user_id, subject, duration, created_at")
+          .in("user_id", allVisibleIds),
+      ]);
+
+    const localMyUnlocked = loadUnlockedChallengeEffects(userId);
+    const dbMyUnlocked = unlockedEffectsByUser[userId] ?? [];
+    const mergedMyUnlocked = Array.from(
+      new Set([...dbMyUnlocked, ...localMyUnlocked])
+    );
+    setMyUnlockedChallengeEffects(mergedMyUnlocked);
+    if (dbMyUnlocked.length > 0) {
+      saveUnlockedChallengeEffects(userId, mergedMyUnlocked);
+    }
+
+    for (const id of allVisibleIds) {
+      if (profileLookup[id]) {
+        profileLookup[id] = {
+          ...profileLookup[id],
+          unlockedEffects:
+            id === userId
+              ? mergedMyUnlocked
+              : (unlockedEffectsByUser[id] ?? []),
+        };
+      }
+    }
+
+    setChallenges(challengeData.challenges);
+    setChallengeParticipants(challengeData.participants);
+    setChallengesSetupRequired(challengeData.setupRequired);
+
+    setUsernamesById(usernameMap);
+    setAvatarsById(avatarMap);
+    setCachedProfileLookup(profileLookup);
+
+    const { data: sessionRows, error: sessionsError } = sessionsQueryRes;
 
     if (sessionsError) {
       console.error("Leaderboard sessions error:", sessionsError);
@@ -753,6 +812,28 @@ export default function FriendsPage() {
           }
         }
       )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "study_challenges" },
+        () => {
+          if (activeUserId) {
+            loadFriendsData(activeUserId);
+          }
+        }
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "study_challenge_participants",
+        },
+        () => {
+          if (activeUserId) {
+            loadFriendsData(activeUserId);
+          }
+        }
+      )
       .subscribe();
 
     const handleEffectUpdated = (event: Event) => {
@@ -808,12 +889,27 @@ export default function FriendsPage() {
       }
     };
 
+    const handleChallengeEffectsUpdate = (event: Event) => {
+      const custom = event as CustomEvent<{ effects?: ProfileEffectId[] }>;
+      if (Array.isArray(custom.detail?.effects)) {
+        setMyUnlockedChallengeEffects(custom.detail.effects);
+      }
+    };
+
     window.addEventListener("profile-effect-updated", handleEffectUpdated);
+    window.addEventListener(
+      "challenge-effects-updated",
+      handleChallengeEffectsUpdate
+    );
 
     return () => {
       clearInterval(pollInterval);
       supabase.removeChannel(channel);
       window.removeEventListener("profile-effect-updated", handleEffectUpdated);
+      window.removeEventListener(
+        "challenge-effects-updated",
+        handleChallengeEffectsUpdate
+      );
     };
   }, [router, loadFriendsData]);
 
@@ -828,9 +924,53 @@ export default function FriendsPage() {
     () =>
       resolveActiveProfileEffect(
         myEffectPref,
-        myAchievements.filter((a) => a.unlocked).map((a) => a.id)
+        mergeUnlockKeys(
+          myAchievements.filter((a) => a.unlocked).map((a) => a.id),
+          myUnlockedChallengeEffects
+        )
       ),
-    [myEffectPref, myAchievements]
+    [myEffectPref, myAchievements, myUnlockedChallengeEffects]
+  );
+
+  const acceptedFriendOptions = useMemo(() => {
+    if (!currentUserId) return [];
+    return friendships
+      .filter((f) => f.status === "accepted")
+      .map((f) => {
+        const otherId =
+          f.requester_id === currentUserId ? f.addressee_id : f.requester_id;
+        return {
+          userId: otherId,
+          username:
+            usernamesById[otherId] ||
+            cachedProfileLookup[otherId]?.username ||
+            "friend",
+          avatarUrl:
+            avatarsById[otherId] ??
+            cachedProfileLookup[otherId]?.avatarUrl ??
+            null,
+        };
+      });
+  }, [friendships, currentUserId, usernamesById, avatarsById, cachedProfileLookup]);
+
+  const handleEquipChallengeEffect = useCallback(
+    async (effectId: ProfileEffectId) => {
+      if (!currentUserId) return;
+      const nextBundle = {
+        effectPref: effectId as ProfileEffectPreference,
+        customGifUrl: myCustomGifUrl,
+      };
+      notifyProfileEffectBundleUpdated(nextBundle, effectId);
+      setMyEffectPref(effectId);
+
+      const encoded = encodeProfileEffectBundle(effectId, myCustomGifUrl);
+      await supabase
+        .from("profiles")
+        .update({ profile_effect: encoded })
+        .eq("user_id", currentUserId);
+      await loadFriendsData(currentUserId);
+    },
+    [currentUserId, myCustomGifUrl, loadFriendsData]
   );
 
   const selectedGroup = useMemo(
@@ -2091,6 +2231,28 @@ export default function FriendsPage() {
             />
           </section>
 
+          {/* FRIEND CHALLENGES */}
+          {currentUserId && (
+            <div className="mt-5 sm:mt-6">
+              <ChallengesPanel
+                scope="friend"
+                currentUserId={currentUserId}
+                acceptedFriends={acceptedFriendOptions}
+                profileLookup={cachedProfileLookup}
+                sessions={cachedSessions}
+                challenges={challenges}
+                participants={challengeParticipants}
+                setupRequired={challengesSetupRequired}
+                unlockedChallengeEffects={myUnlockedChallengeEffects}
+                onRefresh={() => loadFriendsData(currentUserId)}
+                onUnlockedEffectsChange={(nextEffects) =>
+                  setMyUnlockedChallengeEffects(nextEffects)
+                }
+                onEquipEffect={handleEquipChallengeEffect}
+              />
+            </div>
+          )}
+
           {/* FRIENDS DAILY & WEEKLY LEADERBOARD */}
           <section className="mt-6 sm:mt-7">
             <div className="flex items-center justify-between gap-3">
@@ -2377,6 +2539,27 @@ export default function FriendsPage() {
                       isSaving={isSavingQuote}
                     />
 
+                    {/* GROUP CHALLENGES */}
+                    {currentUserId && (
+                      <ChallengesPanel
+                        scope="group"
+                        groupId={selectedGroup.id}
+                        groupName={selectedGroup.name}
+                        currentUserId={currentUserId}
+                        profileLookup={cachedProfileLookup}
+                        sessions={cachedSessions}
+                        challenges={challenges}
+                        participants={challengeParticipants}
+                        setupRequired={challengesSetupRequired}
+                        unlockedChallengeEffects={myUnlockedChallengeEffects}
+                        onRefresh={() => loadFriendsData(currentUserId)}
+                        onUnlockedEffectsChange={(nextEffects) =>
+                          setMyUnlockedChallengeEffects(nextEffects)
+                        }
+                        onEquipEffect={handleEquipChallengeEffect}
+                      />
+                    )}
+
                     {/* GROUP DAILY & WEEKLY LEADERBOARD */}
                     <div>
                       <div className="flex items-center justify-between gap-3">
@@ -2444,6 +2627,7 @@ export default function FriendsPage() {
         username={myUsername}
         avatarUrl={myAvatarUrl}
         achievements={myAchievements}
+        unlockedChallengeEffects={myUnlockedChallengeEffects}
         preference={myEffectPref}
         customGifUrl={myCustomGifUrl}
         onBundleChange={(nextBundle, resolvedEffectId) => {

@@ -14,7 +14,17 @@ export type ProfileEffectId =
   | "domain_void"
   | "ki_surge"
   | "domain_shrine"
-  | "golden_grace";
+  | "golden_grace"
+  | "getsuga_eclipse"
+  | "senbonzakura_petals"
+  | "cero_oscuras"
+  | "eva_unit01"
+  | "at_field"
+  | "lance_longinus"
+  | "transmutation_circle"
+  | "philosopher_stone"
+  | "sandevistan_trail"
+  | "night_city_neon";
 
 export type ProfileEffectPreference = "auto" | "none" | ProfileEffectId;
 
@@ -23,7 +33,7 @@ export type ProfileEffectBundle = {
   customGifUrl: string | null;
 };
 
-export type ProfileEffectCategory = "classic" | "anime_game";
+export type ProfileEffectCategory = "classic" | "anime_game" | "challenge";
 
 export type ProfileEffectDefinition = {
   id: ProfileEffectId;
@@ -301,13 +311,226 @@ export const PROFILE_EFFECTS: ProfileEffectDefinition[] = [
     borderClass: "border-amber-300/55",
     badgeClass: "border-amber-300/45 bg-amber-400/15 text-amber-200",
   },
+
+  // Challenge Exclusive Effects (Bleach · Evangelion · Fullmetal Alchemist · Cyberpunk)
+  {
+    id: "getsuga_eclipse",
+    achievementId: "challenge:getsuga_eclipse",
+    category: "challenge",
+    inspiration: "Bleach · Bankai",
+    name: "Getsuga Eclipse",
+    tier: 9,
+    description:
+      "Jet-black crescent Reiatsu arc rimmed in ferocious scarlet Bankai lightning.",
+    icon: "🌒",
+    accentHex: "#ef4444",
+    ringGradient:
+      "conic-gradient(from 0deg, #09090b, #dc2626, #f87171, #18181b, #ef4444, #09090b)",
+    glowRgba: "rgba(220, 38, 38, 0.54)",
+    borderClass: "border-red-500/55",
+    badgeClass: "border-red-500/45 bg-red-500/15 text-red-200",
+  },
+  {
+    id: "senbonzakura_petals",
+    achievementId: "challenge:senbonzakura_petals",
+    category: "challenge",
+    inspiration: "Bleach · Bankai",
+    name: "Senbonzakura Kageyoshi",
+    tier: 9,
+    description:
+      "Thousands of razor-thin luminous pink blade petals sweeping in formation.",
+    icon: "🌸",
+    accentHex: "#f472b6",
+    ringGradient:
+      "conic-gradient(from 0deg, #ec4899, #fbcfe8, #f43f5e, #f9a8d4, #ec4899)",
+    glowRgba: "rgba(244, 114, 182, 0.5)",
+    borderClass: "border-pink-400/55",
+    badgeClass: "border-pink-400/45 bg-pink-500/15 text-pink-200",
+  },
+  {
+    id: "cero_oscuras",
+    achievementId: "challenge:cero_oscuras",
+    category: "challenge",
+    inspiration: "Bleach · Espada",
+    name: "Cero Oscuras",
+    tier: 10,
+    description:
+      "Pitch-black Hollow energy lance edged in emerald Segunda Etapa lightning.",
+    icon: "👁️",
+    accentHex: "#10b981",
+    ringGradient:
+      "conic-gradient(from 0deg, #09090b, #10b981, #6ee7b7, #18181b, #059669, #09090b)",
+    glowRgba: "rgba(16, 185, 129, 0.52)",
+    borderClass: "border-emerald-400/55",
+    badgeClass: "border-emerald-400/45 bg-emerald-500/15 text-emerald-200",
+  },
+  {
+    id: "eva_unit01",
+    achievementId: "challenge:eva_unit01",
+    category: "challenge",
+    inspiration: "Evangelion · Sync",
+    name: "EVA Unit-01 Berserk",
+    tier: 10,
+    description:
+      "NERV amethyst telemetry and neon-acid green sync waveforms.",
+    icon: "🧬",
+    accentHex: "#a3e635",
+    ringGradient:
+      "conic-gradient(from 0deg, #7e22ce, #a3e635, #c084fc, #84cc16, #581c87, #7e22ce)",
+    glowRgba: "rgba(168, 85, 247, 0.5)",
+    borderClass: "border-lime-400/50",
+    badgeClass: "border-lime-400/45 bg-purple-500/20 text-lime-200",
+  },
+  {
+    id: "at_field",
+    achievementId: "challenge:at_field",
+    category: "challenge",
+    inspiration: "Evangelion · Barrier",
+    name: "A.T. Field",
+    tier: 10,
+    description:
+      "Expanding amber octagonal harmonic barriers radiating outward.",
+    icon: "🔶",
+    accentHex: "#f97316",
+    ringGradient:
+      "conic-gradient(from 0deg, #f97316, #fde047, #fb923c, #ea580c, #f97316)",
+    glowRgba: "rgba(249, 115, 22, 0.52)",
+    borderClass: "border-orange-400/55",
+    badgeClass: "border-orange-400/45 bg-orange-500/15 text-orange-200",
+  },
+  {
+    id: "lance_longinus",
+    achievementId: "challenge:lance_longinus",
+    category: "challenge",
+    inspiration: "Evangelion · Impact",
+    name: "Lance of Longinus",
+    tier: 11,
+    description:
+      "Bifurcated crimson helical spear piercing a scarlet Third Impact horizon.",
+    icon: "🔱",
+    accentHex: "#e11d48",
+    ringGradient:
+      "conic-gradient(from 0deg, #be123c, #fda4af, #9f1239, #f43f5e, #be123c)",
+    glowRgba: "rgba(225, 29, 72, 0.54)",
+    borderClass: "border-rose-500/55",
+    badgeClass: "border-rose-500/45 bg-rose-500/15 text-rose-200",
+  },
+  {
+    id: "transmutation_circle",
+    achievementId: "challenge:transmutation_circle",
+    category: "challenge",
+    inspiration: "Fullmetal · Alchemy",
+    name: "Transmutation Array",
+    tier: 11,
+    description:
+      "Rotating golden alchemical geometry crackling with cobalt transmutation arcs.",
+    icon: "✴️",
+    accentHex: "#38bdf8",
+    ringGradient:
+      "conic-gradient(from 0deg, #0ea5e9, #fde047, #38bdf8, #f59e0b, #0ea5e9)",
+    glowRgba: "rgba(56, 189, 248, 0.5)",
+    borderClass: "border-sky-400/55",
+    badgeClass: "border-sky-400/45 bg-sky-500/15 text-sky-200",
+  },
+  {
+    id: "philosopher_stone",
+    achievementId: "challenge:philosopher_stone",
+    category: "challenge",
+    inspiration: "Fullmetal · Alchemy",
+    name: "Crimson Stone",
+    tier: 12,
+    description:
+      "Alchemical Philosopher's Stone luminescence pulsing above obsidian crystal shards.",
+    icon: "♦️",
+    accentHex: "#fb7185",
+    ringGradient:
+      "conic-gradient(from 0deg, #991b1b, #fb7185, #fde047, #dc2626, #991b1b)",
+    glowRgba: "rgba(220, 38, 38, 0.56)",
+    borderClass: "border-rose-400/60",
+    badgeClass: "border-rose-400/45 bg-rose-500/20 text-rose-200",
+  },
+  {
+    id: "sandevistan_trail",
+    achievementId: "challenge:sandevistan_trail",
+    category: "challenge",
+    inspiration: "Cyberpunk · Chrome",
+    name: "Sandevistan",
+    tier: 11,
+    description:
+      "Overclocked cyan, magenta, and toxic-lime cyberware velocity afterimages.",
+    icon: "⚡",
+    accentHex: "#22d3ee",
+    ringGradient:
+      "conic-gradient(from 0deg, #22d3ee, #d946ef, #a3e635, #06b6d4, #22d3ee)",
+    glowRgba: "rgba(34, 211, 238, 0.54)",
+    borderClass: "border-cyan-400/55",
+    badgeClass: "border-cyan-400/45 bg-cyan-500/15 text-cyan-200",
+  },
+  {
+    id: "night_city_neon",
+    achievementId: "challenge:night_city_neon",
+    category: "challenge",
+    inspiration: "Cyberpunk · Night City",
+    name: "Night City Chrome",
+    tier: 12,
+    description:
+      "Edgerunner cyber-yellow HUD telemetry scanning through neon-magenta rain.",
+    icon: "🕶️",
+    accentHex: "#facc15",
+    ringGradient:
+      "conic-gradient(from 0deg, #facc15, #ec4899, #22d3ee, #eab308, #facc15)",
+    glowRgba: "rgba(250, 204, 21, 0.54)",
+    borderClass: "border-yellow-400/55",
+    badgeClass: "border-yellow-400/45 bg-yellow-400/15 text-yellow-200",
+  },
 ];
+
+export const CHALLENGE_EFFECTS: ProfileEffectDefinition[] =
+  PROFILE_EFFECTS.filter((effect) => effect.category === "challenge");
+
+export function toChallengeUnlockKey(effectId: ProfileEffectId): string {
+  return `challenge:${effectId}`;
+}
+
+export function sanitizeUnlockedChallengeEffects(
+  raw: unknown
+): ProfileEffectId[] {
+  if (!Array.isArray(raw)) return [];
+  const validChallengeIds = new Set<string>(
+    CHALLENGE_EFFECTS.map((effect) => effect.id)
+  );
+  const out: ProfileEffectId[] = [];
+  for (const item of raw) {
+    if (
+      typeof item === "string" &&
+      validChallengeIds.has(item) &&
+      !out.includes(item as ProfileEffectId)
+    ) {
+      out.push(item as ProfileEffectId);
+    }
+  }
+  return out;
+}
+
+export function mergeUnlockKeys(
+  achievementIds: Iterable<string>,
+  challengeEffects?: Iterable<ProfileEffectId>
+): string[] {
+  const keys = new Set<string>(achievementIds);
+  if (challengeEffects) {
+    for (const effectId of challengeEffects) {
+      keys.add(toChallengeUnlockKey(effectId));
+    }
+  }
+  return Array.from(keys);
+}
 
 const BUNDLE_PREFIX = "STPE1:";
 const PREF_STORAGE_KEY = "studytracker_profile_effect_pref";
 const CUSTOM_GIF_STORAGE_KEY = "studytracker_profile_custom_gif";
 const RESOLVED_STORAGE_KEY = "studytracker_resolved_profile_effect";
 export const EFFECTS_DISABLED_STORAGE_KEY = "studytracker_effects_disabled";
+const UNLOCKED_CHALLENGES_STORAGE_KEY = "studytracker_unlocked_challenge_effects";
 const MAX_CUSTOM_GIF_BYTES = Math.round(1.8 * 1024 * 1024); // 1.8 MB animated GIF
 const MAX_CUSTOM_STATIC_BYTES = 20 * 1024 * 1024;
 const MAX_CUSTOM_BG_DIM = 480;
@@ -656,6 +879,59 @@ export function notifyEffectsDisabledUpdated(disabled: boolean) {
     window.dispatchEvent(
       new CustomEvent("profile-effects-disabled-updated", {
         detail: { disabled },
+      })
+    );
+  }
+}
+
+function getChallengeStorageKey(userId: string | null | undefined): string {
+  return userId
+    ? `${UNLOCKED_CHALLENGES_STORAGE_KEY}_${userId}`
+    : UNLOCKED_CHALLENGES_STORAGE_KEY;
+}
+
+export function loadUnlockedChallengeEffects(
+  userId?: string | null
+): ProfileEffectId[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(getChallengeStorageKey(userId));
+    if (!raw) return [];
+    return sanitizeUnlockedChallengeEffects(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
+
+export function saveUnlockedChallengeEffects(
+  userId: string | null | undefined,
+  effects: ProfileEffectId[]
+): void {
+  if (typeof window === "undefined") return;
+  try {
+    const sanitized = sanitizeUnlockedChallengeEffects(effects);
+    window.localStorage.setItem(
+      getChallengeStorageKey(userId),
+      JSON.stringify(sanitized)
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function notifyChallengeEffectsUpdated(
+  userId: string | null | undefined,
+  effects: ProfileEffectId[]
+): void {
+  const sanitized = sanitizeUnlockedChallengeEffects(effects);
+  saveUnlockedChallengeEffects(userId, sanitized);
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent("challenge-effects-updated", {
+        detail: {
+          userId: userId ?? null,
+          effects: sanitized,
+        },
       })
     );
   }

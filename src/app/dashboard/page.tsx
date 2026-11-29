@@ -11,12 +11,17 @@ import StudyCardModal from "@/components/study-card-modal";
 import StudyHeatmap from "@/components/study-heatmap";
 import StudyHoursByDayChart from "@/components/study-hours-by-day-chart";
 import { evaluateAchievements } from "@/lib/achievements";
+import { fetchUnlockedChallengeEffectsForUsers } from "@/lib/challenges";
 import {
   getProfileEffectsForAchievement,
   loadLocalProfileEffectBundle,
+  loadUnlockedChallengeEffects,
+  mergeUnlockKeys,
   parseProfileEffectBundle,
   resolveActiveProfileEffect,
   saveResolvedActiveEffectId,
+  saveUnlockedChallengeEffects,
+  type ProfileEffectId,
   type ProfileEffectPreference,
 } from "@/lib/profile-effects";
 import { resolveSubjectColor } from "@/lib/subject-colors";
@@ -65,6 +70,9 @@ export default function Dashboard() {
   const [showShareCard, setShowShareCard] = useState(false);
   const [effectPref, setEffectPref] = useState<ProfileEffectPreference>("auto");
   const [customGifUrl, setCustomGifUrl] = useState<string | null>(null);
+  const [unlockedChallengeEffects, setUnlockedChallengeEffects] = useState<
+    ProfileEffectId[]
+  >([]);
   const [isEffectPickerOpen, setIsEffectPickerOpen] = useState(false);
 
   const [exams, setExams] = useState<ExamItem[]>([]);
@@ -151,6 +159,20 @@ export default function Dashboard() {
         : loadLocalProfileEffectBundle();
       setEffectPref(resolvedBundle.effectPref);
       setCustomGifUrl(resolvedBundle.customGifUrl);
+
+      const dbUnlockedMap = await fetchUnlockedChallengeEffectsForUsers([
+        user.id,
+      ]);
+      const mergedChallengeEffects = Array.from(
+        new Set([
+          ...(dbUnlockedMap[user.id] ?? []),
+          ...loadUnlockedChallengeEffects(user.id),
+        ])
+      );
+      setUnlockedChallengeEffects(mergedChallengeEffects);
+      if ((dbUnlockedMap[user.id] ?? []).length > 0) {
+        saveUnlockedChallengeEffects(user.id, mergedChallengeEffects);
+      }
 
       if (resolvedProfile) {
         if (typeof resolvedProfile.daily_goal_minutes === "number") {
@@ -604,7 +626,10 @@ export default function Dashboard() {
   const unlockedCount = achievements.filter((a) => a.unlocked).length;
   const activeProfileEffect = resolveActiveProfileEffect(
     effectPref,
-    achievements.filter((a) => a.unlocked).map((a) => a.id)
+    mergeUnlockKeys(
+      achievements.filter((a) => a.unlocked).map((a) => a.id),
+      unlockedChallengeEffects
+    )
   );
 
   useEffect(() => {
@@ -625,9 +650,24 @@ export default function Dashboard() {
         setCustomGifUrl(custom.detail.customGifUrl ?? null);
       }
     };
+    const handleChallengeEffectsUpdate = (event: Event) => {
+      const custom = event as CustomEvent<{ effects?: ProfileEffectId[] }>;
+      if (Array.isArray(custom.detail?.effects)) {
+        setUnlockedChallengeEffects(custom.detail.effects);
+      }
+    };
     window.addEventListener("profile-effect-updated", handleEffectUpdated);
-    return () =>
+    window.addEventListener(
+      "challenge-effects-updated",
+      handleChallengeEffectsUpdate
+    );
+    return () => {
       window.removeEventListener("profile-effect-updated", handleEffectUpdated);
+      window.removeEventListener(
+        "challenge-effects-updated",
+        handleChallengeEffectsUpdate
+      );
+    };
   }, []);
 
   const summarizePeriodSubjects = (list: StudySession[]) => {
@@ -1313,6 +1353,7 @@ export default function Dashboard() {
         username={username}
         avatarUrl={avatarUrl}
         achievements={achievements}
+        unlockedChallengeEffects={unlockedChallengeEffects}
         preference={effectPref}
         customGifUrl={customGifUrl}
         onBundleChange={(nextBundle) => {

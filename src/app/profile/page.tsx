@@ -14,10 +14,15 @@ import StudyHoursByDayChart from "@/components/study-hours-by-day-chart";
 import { useEffectsDisabled } from "@/components/use-effects-disabled";
 import UserAvatar from "@/components/user-avatar";
 import { evaluateAchievements } from "@/lib/achievements";
+import { fetchUnlockedChallengeEffectsForUsers } from "@/lib/challenges";
 import {
   loadLocalProfileEffectBundle,
+  loadUnlockedChallengeEffects,
+  mergeUnlockKeys,
   parseProfileEffectBundle,
   resolveActiveProfileEffect,
+  saveUnlockedChallengeEffects,
+  type ProfileEffectId,
   type ProfileEffectPreference,
 } from "@/lib/profile-effects";
 import { resolveSubjectColor } from "@/lib/subject-colors";
@@ -102,6 +107,9 @@ function ProfilePageContent() {
   const [calendarDate, setCalendarDate] = useState(() => new Date());
   const [effectPref, setEffectPref] = useState<ProfileEffectPreference>("auto");
   const [customGifUrl, setCustomGifUrl] = useState<string | null>(null);
+  const [unlockedChallengeEffects, setUnlockedChallengeEffects] = useState<
+    ProfileEffectId[]
+  >([]);
   const [isEffectPickerOpen, setIsEffectPickerOpen] = useState(false);
   const [isGifLightboxOpen, setIsGifLightboxOpen] = useState(false);
 
@@ -180,6 +188,20 @@ function ProfilePageContent() {
         : { effectPref: "auto" as const, customGifUrl: null };
     setEffectPref(resolvedBundle.effectPref);
     setCustomGifUrl(resolvedBundle.customGifUrl);
+
+    const dbUnlockedMap = await fetchUnlockedChallengeEffectsForUsers([
+      resolvedProfile.user_id,
+    ]);
+    const dbUnlocked = dbUnlockedMap[resolvedProfile.user_id] ?? [];
+    const mergedTargetEffects = targetIsSelf
+      ? Array.from(
+          new Set([...dbUnlocked, ...loadUnlockedChallengeEffects(user.id)])
+        )
+      : dbUnlocked;
+    setUnlockedChallengeEffects(mergedTargetEffects);
+    if (targetIsSelf && dbUnlocked.length > 0) {
+      saveUnlockedChallengeEffects(user.id, mergedTargetEffects);
+    }
 
     let nextIsFriend = false;
     let nextIsGroupMate = false;
@@ -296,9 +318,22 @@ function ProfilePageContent() {
       }
     };
 
+    const handleChallengeUpdate = (event: Event) => {
+      const custom = event as CustomEvent<{ effects?: ProfileEffectId[] }>;
+      if (Array.isArray(custom.detail?.effects)) {
+        setUnlockedChallengeEffects(custom.detail.effects);
+      }
+    };
+
     window.addEventListener("profile-effect-updated", handleEffectUpdated);
-    return () =>
+    window.addEventListener("challenge-effects-updated", handleChallengeUpdate);
+    return () => {
       window.removeEventListener("profile-effect-updated", handleEffectUpdated);
+      window.removeEventListener(
+        "challenge-effects-updated",
+        handleChallengeUpdate
+      );
+    };
   }, [isSelf]);
 
   useEffect(() => {
@@ -382,8 +417,12 @@ function ProfilePageContent() {
   const unlockedCount = unlockedIds.length;
 
   const activeEffect = useMemo(
-    () => resolveActiveProfileEffect(effectPref, unlockedIds),
-    [effectPref, unlockedIds]
+    () =>
+      resolveActiveProfileEffect(
+        effectPref,
+        mergeUnlockKeys(unlockedIds, unlockedChallengeEffects)
+      ),
+    [effectPref, unlockedIds, unlockedChallengeEffects]
   );
 
   const statsSnapshot = useMemo(() => {
@@ -1079,6 +1118,7 @@ function ProfilePageContent() {
           username={displayName}
           avatarUrl={profile.avatar_url ?? null}
           achievements={achievements}
+          unlockedChallengeEffects={unlockedChallengeEffects}
           preference={effectPref}
           customGifUrl={customGifUrl}
           onBundleChange={(nextBundle) => {
