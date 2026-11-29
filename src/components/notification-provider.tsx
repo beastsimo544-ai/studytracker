@@ -34,7 +34,7 @@ import {
   syncExamReminderSchedules,
   type NotificationPrefs,
 } from "@/lib/notifications";
-import { supabase } from "@/lib/supabase";
+import { getFastSessionUser, supabase } from "@/lib/supabase";
 
 export type AppNotification = {
   id: string;
@@ -495,9 +495,7 @@ export default function NotificationProvider({
   }, [userId]);
 
   const checkNewAchievements = useCallback(async () => {
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    const user = await getFastSessionUser();
     if (!user) return;
 
     const { data: sessions } = await supabase
@@ -560,15 +558,19 @@ export default function NotificationProvider({
     const prefs = loadNotificationPrefs();
     prefsRef.current = prefs;
 
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    const user = await getFastSessionUser();
     if (!user) return;
 
-    const { data: sessions } = await supabase
-      .from("study_sessions")
-      .select("duration, created_at")
-      .eq("user_id", user.id);
+    const [{ data: sessions }, examsRes] = await Promise.all([
+      supabase
+        .from("study_sessions")
+        .select("duration, created_at")
+        .eq("user_id", user.id),
+      supabase
+        .from("exams")
+        .select("id, title, subject, exam_date")
+        .eq("user_id", user.id),
+    ]);
 
     const { currentStreak, studiedToday } = computeStreakAndStudiedToday(
       (sessions || []).map((s) => s.created_at)
@@ -579,11 +581,6 @@ export default function NotificationProvider({
       currentStreak,
       studiedToday,
     });
-
-    const examsRes = await supabase
-      .from("exams")
-      .select("id, title, subject, exam_date")
-      .eq("user_id", user.id);
 
     if (!examsRes.error && examsRes.data) {
       await syncExamReminderSchedules(examsRes.data, prefs.examRemindersEnabled);
@@ -666,10 +663,23 @@ export default function NotificationProvider({
         setNotifications([]);
       }
 
-      // 1. Load friendships (seed pending requests & accepted friend IDs)
-      const { data: friendshipRows } = await supabase
-        .from("friendships")
-        .select("id, requester_id, addressee_id, status, created_at");
+      // 1-3. Load friendships, study sessions & exams in parallel
+      const [{ data: friendshipRows }, { data: mySessions }, examsRes] =
+        await Promise.all([
+          supabase
+            .from("friendships")
+            .select("id, requester_id, addressee_id, status, created_at"),
+          supabase
+            .from("study_sessions")
+            .select("duration, created_at")
+            .eq("user_id", uid),
+          supabase
+            .from("exams")
+            .select("id, title, subject, exam_date")
+            .eq("user_id", uid),
+        ]);
+
+      if (isUnmounted || gen !== setupGeneration) return;
 
       if (friendshipRows) {
         const acceptedSet = new Set<string>();
@@ -687,14 +697,24 @@ export default function NotificationProvider({
 
         acceptedFriendIdsRef.current = acceptedSet;
 
-        if (pendingRequesterIds.length > 0) {
-          const { data: reqProfiles } = await supabase
-            .from("profiles")
-            .select("user_id, username")
-            .in("user_id", pendingRequesterIds);
+        const [reqProfilesRes, friendProfilesRes] = await Promise.all([
+          pendingRequesterIds.length > 0
+            ? supabase
+                .from("profiles")
+                .select("user_id, username")
+                .in("user_id", pendingRequesterIds)
+            : Promise.resolve({ data: null }),
+          acceptedSet.size > 0
+            ? supabase
+                .from("profiles")
+                .select("user_id, studying_started_at")
+                .in("user_id", Array.from(acceptedSet))
+            : Promise.resolve({ data: null }),
+        ]);
 
+        if (reqProfilesRes.data) {
           const nameMap: Record<string, string> = {};
-          (reqProfiles || []).forEach((p) => {
+          reqProfilesRes.data.forEach((p) => {
             if (p.username) nameMap[p.user_id] = p.username;
           });
 
@@ -714,13 +734,8 @@ export default function NotificationProvider({
         }
 
         // Seed currently active friend sessions so we don't fire duplicate "just started" alerts on reload
-        if (acceptedSet.size > 0) {
-          const { data: friendProfiles } = await supabase
-            .from("profiles")
-            .select("user_id, studying_started_at")
-            .in("user_id", Array.from(acceptedSet));
-
-          (friendProfiles || []).forEach(
+        if (friendProfilesRes.data) {
+          friendProfilesRes.data.forEach(
             (fp: { user_id: string; studying_started_at?: string | null }) => {
               if (fp.studying_started_at) {
                 friendLiveSeenRef.current[fp.user_id] = fp.studying_started_at;
@@ -729,12 +744,6 @@ export default function NotificationProvider({
           );
         }
       }
-
-      // 2. Check achievements baseline & schedule reminders
-      const { data: mySessions } = await supabase
-        .from("study_sessions")
-        .select("duration, created_at")
-        .eq("user_id", uid);
 
       if (mySessions) {
         const badges = evaluateAchievements(mySessions);
@@ -753,12 +762,6 @@ export default function NotificationProvider({
           studiedToday,
         });
       }
-
-      // 3. Check exams due Today or Tomorrow + schedule native exam reminders
-      const examsRes = await supabase
-        .from("exams")
-        .select("id, title, subject, exam_date")
-        .eq("user_id", uid);
 
       if (!examsRes.error && examsRes.data) {
         await syncExamReminderSchedules(
@@ -810,7 +813,8 @@ export default function NotificationProvider({
 
       if (isUnmounted || gen !== setupGeneration) return;
 
-      realtimeChannel = supabase
+      const acceptedFriendIds = Array.from(acceptedFriendIdsRef.current);
+      const baseChannel = supabase
         .channel(
           `studytracker-notifs-${uid}-${gen}-${Math.random().toString(36).slice(2, 7)}`
         )
@@ -891,14 +895,27 @@ export default function NotificationProvider({
               body: "Check the Friends leaderboard on StudyTracker!",
             });
           }
-        )
-        .on(
+        );
+
+      // Only stream profile updates if the user actually has friends, filtered when <= 50
+      if (acceptedFriendIds.length > 0) {
+        const profileSubConfig: {
+          event: "UPDATE";
+          schema: "public";
+          table: "profiles";
+          filter?: string;
+        } = {
+          event: "UPDATE",
+          schema: "public",
+          table: "profiles",
+        };
+        if (acceptedFriendIds.length <= 50) {
+          profileSubConfig.filter = `user_id=in.(${acceptedFriendIds.join(",")})`;
+        }
+
+        baseChannel.on(
           "postgres_changes",
-          {
-            event: "UPDATE",
-            schema: "public",
-            table: "profiles",
-          },
+          profileSubConfig,
           (payload) => {
             const row = payload.new as {
               user_id: string;
@@ -944,14 +961,14 @@ export default function NotificationProvider({
               delete friendLiveSeenRef.current[row.user_id];
             }
           }
-        )
-        .subscribe();
+        );
+      }
+
+      realtimeChannel = baseChannel.subscribe();
     };
 
     const init = async () => {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+      const user = await getFastSessionUser();
       if (user && !isUnmounted && user.id !== activeUid) {
         await setupForUser(user.id);
       }

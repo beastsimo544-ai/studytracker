@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import ChampionQuoteBanner from "@/components/champion-quote-banner";
 import ChallengesPanel from "@/components/challenges-panel";
 import { useNotifications } from "@/components/notification-provider";
@@ -41,7 +41,7 @@ import {
   type ProfileEffectId,
   type ProfileEffectPreference,
 } from "@/lib/profile-effects";
-import { supabase } from "@/lib/supabase";
+import { getFastSessionUser, supabase } from "@/lib/supabase";
 
 type ProfileRow = {
   user_id: string;
@@ -209,9 +209,18 @@ function buildLeaderboardEntries(
 ): LeaderboardEntry[] {
   const { todayStart, weekStart } = getTimeBoundaries();
   const uniqueIds = Array.from(new Set(memberIds));
+  const sessionsByUser = new Map<string, SessionRow[]>();
+  for (const s of allSessions) {
+    const list = sessionsByUser.get(s.user_id);
+    if (list) {
+      list.push(s);
+    } else {
+      sessionsByUser.set(s.user_id, [s]);
+    }
+  }
 
   return uniqueIds.map((memberId) => {
-    const memberSessions = allSessions.filter((s) => s.user_id === memberId);
+    const memberSessions = sessionsByUser.get(memberId) ?? [];
 
     let todaySeconds = 0;
     let weekSeconds = 0;
@@ -387,35 +396,56 @@ export default function FriendsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [setupRequired, setSetupRequired] = useState(false);
 
+  const visibleUserIdsRef = useRef<Set<string>>(new Set());
+  const myGroupIdsRef = useRef<Set<number>>(new Set());
+  const myChallengeIdsRef = useRef<Set<number>>(new Set());
+  const reloadDebounceRef = useRef<number | null>(null);
+  const isFetchingFriendsRef = useRef(false);
+
   const loadFriendsData = useCallback(async (userId: string) => {
-    let myProfile: ProfileRow | null = null;
-
-    const fullProfileRes = await supabase
-      .from("profiles")
-      .select(
-        "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, champion_quote, profile_effect"
-      )
-      .eq("user_id", userId)
-      .maybeSingle();
-
-    if (fullProfileRes.error) {
-      if (
-        fullProfileRes.error.message.includes("profile_effect") ||
-        fullProfileRes.error.message.includes("champion_quote") ||
-        fullProfileRes.error.message.includes("avatar_url") ||
-        fullProfileRes.error.message.includes("studying_")
-      ) {
-        const quoteProfileRes = await supabase
+    if (isFetchingFriendsRef.current) return;
+    isFetchingFriendsRef.current = true;
+    try {
+      const fetchMyProfile = async (): Promise<{
+        profile: ProfileRow | null;
+        setupMissing: boolean;
+      }> => {
+        const fullProfileRes = await supabase
           .from("profiles")
           .select(
-            "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, champion_quote"
+            "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, champion_quote, profile_effect"
           )
           .eq("user_id", userId)
           .maybeSingle();
 
-        if (!quoteProfileRes.error) {
-          myProfile = quoteProfileRes.data as ProfileRow | null;
-        } else {
+        if (!fullProfileRes.error) {
+          return {
+            profile: fullProfileRes.data as ProfileRow | null,
+            setupMissing: false,
+          };
+        }
+
+        if (
+          fullProfileRes.error.message.includes("profile_effect") ||
+          fullProfileRes.error.message.includes("champion_quote") ||
+          fullProfileRes.error.message.includes("avatar_url") ||
+          fullProfileRes.error.message.includes("studying_")
+        ) {
+          const quoteProfileRes = await supabase
+            .from("profiles")
+            .select(
+              "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, champion_quote"
+            )
+            .eq("user_id", userId)
+            .maybeSingle();
+
+          if (!quoteProfileRes.error) {
+            return {
+              profile: quoteProfileRes.data as ProfileRow | null,
+              setupMissing: false,
+            };
+          }
+
           const avatarStudyRes = await supabase
             .from("profiles")
             .select(
@@ -425,196 +455,215 @@ export default function FriendsPage() {
             .maybeSingle();
 
           if (!avatarStudyRes.error) {
-            myProfile = avatarStudyRes.data as ProfileRow | null;
-          } else {
-            const midRes = await supabase
-              .from("profiles")
-              .select(
-                "user_id, username, daily_goal_minutes, studying_subject, studying_started_at"
-              )
-              .eq("user_id", userId)
-              .maybeSingle();
-
-            if (!midRes.error) {
-              myProfile = midRes.data as ProfileRow | null;
-            } else {
-              const basicProfileRes = await supabase
-                .from("profiles")
-                .select("user_id, username, daily_goal_minutes")
-                .eq("user_id", userId)
-                .maybeSingle();
-
-              if (basicProfileRes.error) {
-                if (
-                  basicProfileRes.error.message.includes("username") ||
-                  basicProfileRes.error.code === "42703"
-                ) {
-                  setSetupRequired(true);
-                  setIsLoading(false);
-                  return;
-                }
-              } else {
-                myProfile = basicProfileRes.data as ProfileRow | null;
-              }
-            }
+            return {
+              profile: avatarStudyRes.data as ProfileRow | null,
+              setupMissing: false,
+            };
           }
-        }
-      } else if (
-        fullProfileRes.error.message.includes("username") ||
-        fullProfileRes.error.code === "42703"
-      ) {
-        setSetupRequired(true);
-        setIsLoading(false);
-        return;
-      } else {
-        console.error("Profile fetch error:", fullProfileRes.error);
-      }
-    } else {
-      myProfile = fullProfileRes.data as ProfileRow | null;
-    }
 
-    let resolvedMyUsername: string | null = null;
-    let resolvedMyAvatar: string | null = null;
-    const resolvedMyBundle = myProfile?.profile_effect
-      ? parseProfileEffectBundle(myProfile.profile_effect)
-      : loadLocalProfileEffectBundle();
-    setMyEffectPref(resolvedMyBundle.effectPref);
-    setMyCustomGifUrl(resolvedMyBundle.customGifUrl);
-
-    if (myProfile) {
-      setHasProfileRow(true);
-      resolvedMyUsername = myProfile.username ?? null;
-      resolvedMyAvatar = myProfile.avatar_url ?? null;
-      setMyUsername(resolvedMyUsername);
-      setMyAvatarUrl(resolvedMyAvatar);
-      setUsernameInput(resolvedMyUsername ?? "");
-      if (typeof myProfile.daily_goal_minutes === "number") {
-        setDailyGoalMinutes(myProfile.daily_goal_minutes);
-      }
-    }
-
-    const { data: friendshipRows, error: friendshipsError } = await supabase
-      .from("friendships")
-      .select("id, requester_id, addressee_id, status, created_at")
-      .order("created_at", { ascending: false });
-
-    if (friendshipsError) {
-      if (
-        friendshipsError.code === "42P01" ||
-        friendshipsError.code === "PGRST205" ||
-        friendshipsError.message.includes("friendships")
-      ) {
-        setSetupRequired(true);
-        setIsLoading(false);
-        return;
-      }
-      console.error("Friendships fetch error:", friendshipsError);
-    }
-
-    const typedFriendships = (friendshipRows || []) as FriendshipRow[];
-    setFriendships(typedFriendships);
-
-    // Load user's Study Groups (optional until SQL setup runs)
-    let loadedGroups: StudyGroupRow[] = [];
-    const nextGroupMembersById: Record<number, string[]> = {};
-    const groupMemberIds: string[] = [];
-
-    const myMembershipRes = await supabase
-      .from("study_group_members")
-      .select("group_id")
-      .eq("user_id", userId);
-
-    if (myMembershipRes.error) {
-      if (
-        myMembershipRes.error.code === "42P01" ||
-        myMembershipRes.error.code === "PGRST205" ||
-        myMembershipRes.error.message.includes("study_group")
-      ) {
-        setGroupsSetupRequired(true);
-      } else {
-        console.error("Group membership error:", myMembershipRes.error);
-      }
-    } else {
-      setGroupsSetupRequired(false);
-      const myGroupIds = Array.from(
-        new Set((myMembershipRes.data || []).map((row) => row.group_id))
-      );
-
-      if (myGroupIds.length > 0) {
-        const [groupsRes, allGroupMembersRes] = await Promise.all([
-          supabase
-            .from("study_groups")
+          const midRes = await supabase
+            .from("profiles")
             .select(
-              "id, name, invite_code, created_by, champion_quote, champion_quote_author_id, champion_quote_updated_at, created_at"
+              "user_id, username, daily_goal_minutes, studying_subject, studying_started_at"
             )
-            .in("id", myGroupIds)
+            .eq("user_id", userId)
+            .maybeSingle();
+
+          if (!midRes.error) {
+            return {
+              profile: midRes.data as ProfileRow | null,
+              setupMissing: false,
+            };
+          }
+
+          const basicProfileRes = await supabase
+            .from("profiles")
+            .select("user_id, username, daily_goal_minutes")
+            .eq("user_id", userId)
+            .maybeSingle();
+
+          if (basicProfileRes.error) {
+            if (
+              basicProfileRes.error.message.includes("username") ||
+              basicProfileRes.error.code === "42703"
+            ) {
+              return { profile: null, setupMissing: true };
+            }
+            return { profile: null, setupMissing: false };
+          }
+          return {
+            profile: basicProfileRes.data as ProfileRow | null,
+            setupMissing: false,
+          };
+        }
+
+        if (
+          fullProfileRes.error.message.includes("username") ||
+          fullProfileRes.error.code === "42703"
+        ) {
+          return { profile: null, setupMissing: true };
+        }
+
+        console.error("Profile fetch error:", fullProfileRes.error);
+        return { profile: null, setupMissing: false };
+      };
+
+      const [myProfileResult, friendshipsRes, myMembershipRes] =
+        await Promise.all([
+          fetchMyProfile(),
+          supabase
+            .from("friendships")
+            .select("id, requester_id, addressee_id, status, created_at")
             .order("created_at", { ascending: false }),
           supabase
             .from("study_group_members")
-            .select("group_id, user_id, joined_at")
-            .in("group_id", myGroupIds),
+            .select("group_id")
+            .eq("user_id", userId),
         ]);
 
-        if (!groupsRes.error && groupsRes.data) {
-          loadedGroups = groupsRes.data as StudyGroupRow[];
-        }
-        if (!allGroupMembersRes.error && allGroupMembersRes.data) {
-          (allGroupMembersRes.data as GroupMemberRow[]).forEach((m) => {
-            if (!nextGroupMembersById[m.group_id]) {
-              nextGroupMembersById[m.group_id] = [];
-            }
-            nextGroupMembersById[m.group_id].push(m.user_id);
-            groupMemberIds.push(m.user_id);
-          });
+      if (myProfileResult.setupMissing) {
+        setSetupRequired(true);
+        setIsLoading(false);
+        return;
+      }
+
+      const myProfile = myProfileResult.profile;
+
+      let resolvedMyUsername: string | null = null;
+      let resolvedMyAvatar: string | null = null;
+      const resolvedMyBundle = myProfile?.profile_effect
+        ? parseProfileEffectBundle(myProfile.profile_effect)
+        : loadLocalProfileEffectBundle();
+      setMyEffectPref(resolvedMyBundle.effectPref);
+      setMyCustomGifUrl(resolvedMyBundle.customGifUrl);
+
+      if (myProfile) {
+        setHasProfileRow(true);
+        resolvedMyUsername = myProfile.username ?? null;
+        resolvedMyAvatar = myProfile.avatar_url ?? null;
+        setMyUsername(resolvedMyUsername);
+        setMyAvatarUrl(resolvedMyAvatar);
+        setUsernameInput(resolvedMyUsername ?? "");
+        if (typeof myProfile.daily_goal_minutes === "number") {
+          setDailyGoalMinutes(myProfile.daily_goal_minutes);
         }
       }
-    }
 
-    setMyGroups(loadedGroups);
-    setGroupMembersByGroupId(nextGroupMembersById);
-    setSelectedGroupId((prev) => {
-      if (prev !== null && loadedGroups.some((g) => g.id === prev)) {
-        return prev;
+      const { data: friendshipRows, error: friendshipsError } = friendshipsRes;
+
+      if (friendshipsError) {
+        if (
+          friendshipsError.code === "42P01" ||
+          friendshipsError.code === "PGRST205" ||
+          friendshipsError.message.includes("friendships")
+        ) {
+          setSetupRequired(true);
+          setIsLoading(false);
+          return;
+        }
+        console.error("Friendships fetch error:", friendshipsError);
       }
-      return loadedGroups[0]?.id ?? null;
-    });
 
-    const friendshipOtherIds = typedFriendships.map((f) =>
-      f.requester_id === userId ? f.addressee_id : f.requester_id
-    );
-    const otherUserIds = Array.from(
-      new Set([...friendshipOtherIds, ...groupMemberIds])
-    ).filter((id) => id !== userId);
+      const typedFriendships = (friendshipRows || []) as FriendshipRow[];
+      setFriendships(typedFriendships);
 
-    const usernameMap: Record<string, string> = {};
-    const avatarMap: Record<string, string | null> = {
-      [userId]: resolvedMyAvatar,
-    };
-    const profileLookup: Record<string, ProfileMeta> = {
-      [userId]: {
-        username: resolvedMyUsername || "you",
-        avatarUrl: resolvedMyAvatar,
-        studyingSubject: myProfile?.studying_subject ?? null,
-        studyingStartedAt: myProfile?.studying_started_at ?? null,
-        championQuote: myProfile?.champion_quote ?? null,
-        profileEffect: encodeProfileEffectBundle(
-          resolvedMyBundle.effectPref,
-          resolvedMyBundle.customGifUrl
-        ),
-      },
-    };
+      let loadedGroups: StudyGroupRow[] = [];
+      const nextGroupMembersById: Record<number, string[]> = {};
+      const groupMemberIds: string[] = [];
 
-    if (otherUserIds.length > 0) {
-      const fullRelatedRes = await supabase
-        .from("profiles")
-        .select(
-          "user_id, username, avatar_url, studying_subject, studying_started_at, champion_quote, profile_effect"
-        )
-        .in("user_id", otherUserIds);
+      if (myMembershipRes.error) {
+        if (
+          myMembershipRes.error.code === "42P01" ||
+          myMembershipRes.error.code === "PGRST205" ||
+          myMembershipRes.error.message.includes("study_group")
+        ) {
+          setGroupsSetupRequired(true);
+        } else {
+          console.error("Group membership error:", myMembershipRes.error);
+        }
+      } else {
+        setGroupsSetupRequired(false);
+        const myGroupIds = Array.from(
+          new Set((myMembershipRes.data || []).map((row) => row.group_id))
+        );
 
-      let relatedProfiles: ProfileRow[] | null = null;
+        if (myGroupIds.length > 0) {
+          const [groupsRes, allGroupMembersRes] = await Promise.all([
+            supabase
+              .from("study_groups")
+              .select(
+                "id, name, invite_code, created_by, champion_quote, champion_quote_author_id, champion_quote_updated_at, created_at"
+              )
+              .in("id", myGroupIds)
+              .order("created_at", { ascending: false }),
+            supabase
+              .from("study_group_members")
+              .select("group_id, user_id, joined_at")
+              .in("group_id", myGroupIds),
+          ]);
 
-      if (fullRelatedRes.error) {
+          if (!groupsRes.error && groupsRes.data) {
+            loadedGroups = groupsRes.data as StudyGroupRow[];
+          }
+          if (!allGroupMembersRes.error && allGroupMembersRes.data) {
+            (allGroupMembersRes.data as GroupMemberRow[]).forEach((m) => {
+              if (!nextGroupMembersById[m.group_id]) {
+                nextGroupMembersById[m.group_id] = [];
+              }
+              nextGroupMembersById[m.group_id].push(m.user_id);
+              groupMemberIds.push(m.user_id);
+            });
+          }
+        }
+      }
+
+      setMyGroups(loadedGroups);
+      setGroupMembersByGroupId(nextGroupMembersById);
+      setSelectedGroupId((prev) => {
+        if (prev !== null && loadedGroups.some((g) => g.id === prev)) {
+          return prev;
+        }
+        return loadedGroups[0]?.id ?? null;
+      });
+
+      const friendshipOtherIds = typedFriendships.map((f) =>
+        f.requester_id === userId ? f.addressee_id : f.requester_id
+      );
+      const otherUserIds = Array.from(
+        new Set([...friendshipOtherIds, ...groupMemberIds])
+      ).filter((id) => id !== userId);
+
+      const usernameMap: Record<string, string> = {};
+      const avatarMap: Record<string, string | null> = {
+        [userId]: resolvedMyAvatar,
+      };
+      const profileLookup: Record<string, ProfileMeta> = {
+        [userId]: {
+          username: resolvedMyUsername || "you",
+          avatarUrl: resolvedMyAvatar,
+          studyingSubject: myProfile?.studying_subject ?? null,
+          studyingStartedAt: myProfile?.studying_started_at ?? null,
+          championQuote: myProfile?.champion_quote ?? null,
+          profileEffect: encodeProfileEffectBundle(
+            resolvedMyBundle.effectPref,
+            resolvedMyBundle.customGifUrl
+          ),
+        },
+      };
+
+      const fetchRelatedProfiles = async (): Promise<ProfileRow[]> => {
+        if (otherUserIds.length === 0) return [];
+        const fullRelatedRes = await supabase
+          .from("profiles")
+          .select(
+            "user_id, username, avatar_url, studying_subject, studying_started_at, champion_quote, profile_effect"
+          )
+          .in("user_id", otherUserIds);
+
+        if (!fullRelatedRes.error) {
+          return (fullRelatedRes.data || []) as ProfileRow[];
+        }
+
         const quoteRelatedRes = await supabase
           .from("profiles")
           .select(
@@ -623,37 +672,64 @@ export default function FriendsPage() {
           .in("user_id", otherUserIds);
 
         if (!quoteRelatedRes.error) {
-          relatedProfiles = (quoteRelatedRes.data || []) as ProfileRow[];
-        } else {
-          const avatarStudyRelatedRes = await supabase
-            .from("profiles")
-            .select(
-              "user_id, username, avatar_url, studying_subject, studying_started_at"
-            )
-            .in("user_id", otherUserIds);
-
-          if (!avatarStudyRelatedRes.error) {
-            relatedProfiles = (avatarStudyRelatedRes.data || []) as ProfileRow[];
-          } else {
-            const midRelatedRes = await supabase
-              .from("profiles")
-              .select("user_id, username, studying_subject, studying_started_at")
-              .in("user_id", otherUserIds);
-
-            if (!midRelatedRes.error) {
-              relatedProfiles = (midRelatedRes.data || []) as ProfileRow[];
-            } else {
-              const basicRelatedRes = await supabase
-                .from("profiles")
-                .select("user_id, username")
-                .in("user_id", otherUserIds);
-              relatedProfiles = (basicRelatedRes.data || []) as ProfileRow[];
-            }
-          }
+          return (quoteRelatedRes.data || []) as ProfileRow[];
         }
-      } else {
-        relatedProfiles = (fullRelatedRes.data || []) as ProfileRow[];
-      }
+
+        const avatarStudyRelatedRes = await supabase
+          .from("profiles")
+          .select(
+            "user_id, username, avatar_url, studying_subject, studying_started_at"
+          )
+          .in("user_id", otherUserIds);
+
+        if (!avatarStudyRelatedRes.error) {
+          return (avatarStudyRelatedRes.data || []) as ProfileRow[];
+        }
+
+        const midRelatedRes = await supabase
+          .from("profiles")
+          .select("user_id, username, studying_subject, studying_started_at")
+          .in("user_id", otherUserIds);
+
+        if (!midRelatedRes.error) {
+          return (midRelatedRes.data || []) as ProfileRow[];
+        }
+
+        const basicRelatedRes = await supabase
+          .from("profiles")
+          .select("user_id, username")
+          .in("user_id", otherUserIds);
+        return (basicRelatedRes.data || []) as ProfileRow[];
+      };
+
+      const acceptedFriendIds = typedFriendships
+        .filter((f) => f.status === "accepted")
+        .map((f) =>
+          f.requester_id === userId ? f.addressee_id : f.requester_id
+        );
+
+      const friendsCircleIds = Array.from(
+        new Set([userId, ...acceptedFriendIds])
+      );
+      const allVisibleIds = Array.from(
+        new Set([...friendsCircleIds, ...groupMemberIds])
+      );
+      const loadedGroupIds = loadedGroups.map((g) => g.id);
+
+      const [
+        relatedProfiles,
+        unlockedEffectsByUser,
+        challengeData,
+        sessionsQueryRes,
+      ] = await Promise.all([
+        fetchRelatedProfiles(),
+        fetchUnlockedChallengeEffectsForUsers(allVisibleIds),
+        fetchUserChallenges(userId, loadedGroupIds),
+        supabase
+          .from("study_sessions")
+          .select("user_id, subject, duration, created_at")
+          .in("user_id", allVisibleIds),
+      ]);
 
       relatedProfiles.forEach((p) => {
         if (p.username) {
@@ -669,99 +745,94 @@ export default function FriendsPage() {
           profileEffect: p.profile_effect ?? null,
         };
       });
-    }
 
-    const acceptedFriendIds = typedFriendships
-      .filter((f) => f.status === "accepted")
-      .map((f) =>
-        f.requester_id === userId ? f.addressee_id : f.requester_id
+      const localMyUnlocked = loadUnlockedChallengeEffects(userId);
+      const dbMyUnlocked = unlockedEffectsByUser[userId] ?? [];
+      const mergedMyUnlocked = Array.from(
+        new Set([...dbMyUnlocked, ...localMyUnlocked])
+      );
+      setMyUnlockedChallengeEffects(mergedMyUnlocked);
+      if (dbMyUnlocked.length > 0) {
+        saveUnlockedChallengeEffects(userId, mergedMyUnlocked);
+      }
+
+      for (const id of allVisibleIds) {
+        if (profileLookup[id]) {
+          profileLookup[id] = {
+            ...profileLookup[id],
+            unlockedEffects:
+              id === userId
+                ? mergedMyUnlocked
+                : (unlockedEffectsByUser[id] ?? []),
+          };
+        }
+      }
+
+      visibleUserIdsRef.current = new Set(allVisibleIds);
+      myGroupIdsRef.current = new Set(loadedGroupIds);
+      myChallengeIdsRef.current = new Set(
+        challengeData.challenges.map((c) => c.id)
       );
 
-    const friendsCircleIds = Array.from(
-      new Set([userId, ...acceptedFriendIds])
-    );
-    const allVisibleIds = Array.from(
-      new Set([...friendsCircleIds, ...groupMemberIds])
-    );
-    const loadedGroupIds = loadedGroups.map((g) => g.id);
+      setChallenges(challengeData.challenges);
+      setChallengeParticipants(challengeData.participants);
+      setChallengesSetupRequired(challengeData.setupRequired);
 
-    const [unlockedEffectsByUser, challengeData, sessionsQueryRes] =
-      await Promise.all([
-        fetchUnlockedChallengeEffectsForUsers(allVisibleIds),
-        fetchUserChallenges(userId, loadedGroupIds),
-        supabase
-          .from("study_sessions")
-          .select("user_id, subject, duration, created_at")
-          .in("user_id", allVisibleIds),
-      ]);
+      setUsernamesById(usernameMap);
+      setAvatarsById(avatarMap);
+      setCachedProfileLookup(profileLookup);
 
-    const localMyUnlocked = loadUnlockedChallengeEffects(userId);
-    const dbMyUnlocked = unlockedEffectsByUser[userId] ?? [];
-    const mergedMyUnlocked = Array.from(
-      new Set([...dbMyUnlocked, ...localMyUnlocked])
-    );
-    setMyUnlockedChallengeEffects(mergedMyUnlocked);
-    if (dbMyUnlocked.length > 0) {
-      saveUnlockedChallengeEffects(userId, mergedMyUnlocked);
-    }
+      const { data: sessionRows, error: sessionsError } = sessionsQueryRes;
 
-    for (const id of allVisibleIds) {
-      if (profileLookup[id]) {
-        profileLookup[id] = {
-          ...profileLookup[id],
-          unlockedEffects:
-            id === userId
-              ? mergedMyUnlocked
-              : (unlockedEffectsByUser[id] ?? []),
-        };
+      if (sessionsError) {
+        console.error("Leaderboard sessions error:", sessionsError);
       }
+
+      const allSessions = (sessionRows || []) as SessionRow[];
+      const currentTimestamp = Date.now();
+
+      const nextLeaderboard = buildLeaderboardEntries(
+        friendsCircleIds,
+        allSessions,
+        profileLookup,
+        userId,
+        currentTimestamp
+      );
+
+      const selfEntry = nextLeaderboard.find((entry) => entry.is_self);
+      if (selfEntry) {
+        saveResolvedActiveEffectId(selfEntry.active_effect);
+      }
+
+      setCachedSessions(allSessions);
+      setSnapshotTimestamp(currentTimestamp);
+      setLeaderboard(nextLeaderboard);
+      setNowMs(currentTimestamp);
+      setSetupRequired(false);
+      setIsLoading(false);
+    } finally {
+      isFetchingFriendsRef.current = false;
     }
-
-    setChallenges(challengeData.challenges);
-    setChallengeParticipants(challengeData.participants);
-    setChallengesSetupRequired(challengeData.setupRequired);
-
-    setUsernamesById(usernameMap);
-    setAvatarsById(avatarMap);
-    setCachedProfileLookup(profileLookup);
-
-    const { data: sessionRows, error: sessionsError } = sessionsQueryRes;
-
-    if (sessionsError) {
-      console.error("Leaderboard sessions error:", sessionsError);
-    }
-
-    const allSessions = (sessionRows || []) as SessionRow[];
-    const currentTimestamp = Date.now();
-
-    const nextLeaderboard = buildLeaderboardEntries(
-      friendsCircleIds,
-      allSessions,
-      profileLookup,
-      userId,
-      currentTimestamp
-    );
-
-    const selfEntry = nextLeaderboard.find((entry) => entry.is_self);
-    if (selfEntry) {
-      saveResolvedActiveEffectId(selfEntry.active_effect);
-    }
-
-    setCachedSessions(allSessions);
-    setSnapshotTimestamp(currentTimestamp);
-    setLeaderboard(nextLeaderboard);
-    setNowMs(currentTimestamp);
-    setSetupRequired(false);
-    setIsLoading(false);
   }, []);
 
   useEffect(() => {
     let activeUserId: string | null = null;
 
+    const scheduleDebouncedReload = () => {
+      if (!activeUserId) return;
+      if (reloadDebounceRef.current !== null) {
+        window.clearTimeout(reloadDebounceRef.current);
+      }
+      reloadDebounceRef.current = window.setTimeout(() => {
+        reloadDebounceRef.current = null;
+        if (activeUserId && document.visibilityState !== "hidden") {
+          void loadFriendsData(activeUserId);
+        }
+      }, 1200);
+    };
+
     const init = async () => {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+      const user = await getFastSessionUser();
 
       if (!user) {
         router.push("/login");
@@ -785,10 +856,10 @@ export default function FriendsPage() {
     init();
 
     const pollInterval = setInterval(() => {
-      if (activeUserId) {
-        loadFriendsData(activeUserId);
+      if (activeUserId && document.visibilityState !== "hidden") {
+        void loadFriendsData(activeUserId);
       }
-    }, 25000);
+    }, 60000);
 
     const channel = supabase
       .channel(
@@ -797,27 +868,46 @@ export default function FriendsPage() {
       .on(
         "postgres_changes",
         { event: "UPDATE", schema: "public", table: "profiles" },
-        () => {
-          if (activeUserId) {
-            loadFriendsData(activeUserId);
+        (payload) => {
+          const row = payload.new as { user_id?: string };
+          if (row.user_id && visibleUserIdsRef.current.has(row.user_id)) {
+            scheduleDebouncedReload();
           }
         }
       )
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "study_groups" },
-        () => {
-          if (activeUserId) {
-            loadFriendsData(activeUserId);
+        (payload) => {
+          const row = (payload.new || payload.old) as {
+            id?: number;
+            created_by?: string;
+          };
+          if (
+            (row.id !== undefined && myGroupIdsRef.current.has(row.id)) ||
+            (row.created_by && row.created_by === activeUserId)
+          ) {
+            scheduleDebouncedReload();
           }
         }
       )
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "study_challenges" },
-        () => {
-          if (activeUserId) {
-            loadFriendsData(activeUserId);
+        (payload) => {
+          const row = (payload.new || payload.old) as {
+            id?: number;
+            creator_id?: string;
+            group_id?: number | null;
+          };
+          if (
+            (row.id !== undefined && myChallengeIdsRef.current.has(row.id)) ||
+            (row.creator_id && row.creator_id === activeUserId) ||
+            (row.group_id !== undefined &&
+              row.group_id !== null &&
+              myGroupIdsRef.current.has(row.group_id))
+          ) {
+            scheduleDebouncedReload();
           }
         }
       )
@@ -828,9 +918,17 @@ export default function FriendsPage() {
           schema: "public",
           table: "study_challenge_participants",
         },
-        () => {
-          if (activeUserId) {
-            loadFriendsData(activeUserId);
+        (payload) => {
+          const row = (payload.new || payload.old) as {
+            challenge_id?: number;
+            user_id?: string;
+          };
+          if (
+            (row.user_id && row.user_id === activeUserId) ||
+            (row.challenge_id !== undefined &&
+              myChallengeIdsRef.current.has(row.challenge_id))
+          ) {
+            scheduleDebouncedReload();
           }
         }
       )
@@ -904,6 +1002,10 @@ export default function FriendsPage() {
 
     return () => {
       clearInterval(pollInterval);
+      if (reloadDebounceRef.current !== null) {
+        window.clearTimeout(reloadDebounceRef.current);
+        reloadDebounceRef.current = null;
+      }
       supabase.removeChannel(channel);
       window.removeEventListener("profile-effect-updated", handleEffectUpdated);
       window.removeEventListener(

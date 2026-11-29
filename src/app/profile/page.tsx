@@ -21,12 +21,13 @@ import {
   mergeUnlockKeys,
   parseProfileEffectBundle,
   resolveActiveProfileEffect,
+  sanitizeUnlockedChallengeEffects,
   saveUnlockedChallengeEffects,
   type ProfileEffectId,
   type ProfileEffectPreference,
 } from "@/lib/profile-effects";
 import { resolveSubjectColor } from "@/lib/subject-colors";
-import { supabase } from "@/lib/supabase";
+import { getFastSessionUser, supabase } from "@/lib/supabase";
 
 type TargetProfileRow = {
   user_id: string;
@@ -36,6 +37,7 @@ type TargetProfileRow = {
   studying_subject?: string | null;
   studying_started_at?: string | null;
   profile_effect?: string | null;
+  unlocked_effects?: unknown;
 };
 
 type StudySession = {
@@ -126,9 +128,7 @@ function ProfilePageContent() {
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const loadProfileData = useCallback(async () => {
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    const user = await getFastSessionUser();
 
     if (!user) {
       router.push("/login");
@@ -139,6 +139,7 @@ function ProfilePageContent() {
 
     const resolveTargetRow = async (): Promise<TargetProfileRow | null> => {
       const selectAttempts = [
+        "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, profile_effect, unlocked_effects",
         "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, profile_effect",
         "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at",
         "user_id, username, avatar_url, daily_goal_minutes",
@@ -168,7 +169,40 @@ function ProfilePageContent() {
       return null;
     };
 
-    const resolvedProfile = await resolveTargetRow();
+    const likelySelfView =
+      (!queryUserId && !queryUsername) || queryUserId === user.id;
+
+    let resolvedProfile: TargetProfileRow | null = null;
+    let prefetchedSelfSessions: StudySession[] | null = null;
+    let prefetchedSelfSubjects: { name: string; color?: string | null }[] | null =
+      null;
+
+    if (likelySelfView) {
+      const [profileRow, sessionsRes, subjectsRes] = await Promise.all([
+        resolveTargetRow(),
+        supabase
+          .from("study_sessions")
+          .select("id, subject, duration, created_at")
+          .eq("user_id", user.id)
+          .order("created_at", { ascending: false }),
+        supabase
+          .from("subjects")
+          .select("name, color")
+          .eq("user_id", user.id)
+          .order("created_at", { ascending: true }),
+      ]);
+      resolvedProfile = profileRow;
+      prefetchedSelfSessions =
+        !sessionsRes.error && sessionsRes.data
+          ? (sessionsRes.data as StudySession[])
+          : [];
+      prefetchedSelfSubjects =
+        !subjectsRes.error && subjectsRes.data
+          ? (subjectsRes.data as { name: string; color?: string | null }[])
+          : [];
+    } else {
+      resolvedProfile = await resolveTargetRow();
+    }
 
     if (!resolvedProfile) {
       setProfile(null);
@@ -189,10 +223,18 @@ function ProfilePageContent() {
     setEffectPref(resolvedBundle.effectPref);
     setCustomGifUrl(resolvedBundle.customGifUrl);
 
-    const dbUnlockedMap = await fetchUnlockedChallengeEffectsForUsers([
-      resolvedProfile.user_id,
-    ]);
-    const dbUnlocked = dbUnlockedMap[resolvedProfile.user_id] ?? [];
+    let dbUnlocked: ProfileEffectId[] = [];
+    if ("unlocked_effects" in resolvedProfile) {
+      dbUnlocked = sanitizeUnlockedChallengeEffects(
+        resolvedProfile.unlocked_effects
+      );
+    } else {
+      const dbUnlockedMap = await fetchUnlockedChallengeEffectsForUsers([
+        resolvedProfile.user_id,
+      ]);
+      dbUnlocked = dbUnlockedMap[resolvedProfile.user_id] ?? [];
+    }
+
     const mergedTargetEffects = targetIsSelf
       ? Array.from(
           new Set([...dbUnlocked, ...loadUnlockedChallengeEffects(user.id)])
@@ -256,32 +298,41 @@ function ProfilePageContent() {
 
     const allowedToView = targetIsSelf || nextIsFriend || nextIsGroupMate;
     if (allowedToView) {
-      const [sessionsRes, subjectsRes] = await Promise.all([
-        supabase
-          .from("study_sessions")
-          .select("id, subject, duration, created_at")
-          .eq("user_id", resolvedProfile.user_id)
-          .order("created_at", { ascending: false }),
-        supabase
-          .from("subjects")
-          .select("name, color")
-          .eq("user_id", resolvedProfile.user_id)
-          .order("created_at", { ascending: true }),
-      ]);
-
-      if (!sessionsRes.error && sessionsRes.data) {
-        setSessions(sessionsRes.data as StudySession[]);
-      } else {
-        setSessions([]);
-      }
-
-      const colors: Record<string, string | null> = {};
-      if (!subjectsRes.error && subjectsRes.data) {
-        subjectsRes.data.forEach((row) => {
+      if (targetIsSelf && prefetchedSelfSessions && prefetchedSelfSubjects) {
+        setSessions(prefetchedSelfSessions);
+        const colors: Record<string, string | null> = {};
+        prefetchedSelfSubjects.forEach((row) => {
           colors[row.name] = row.color ?? null;
         });
+        setColorBySubject(colors);
+      } else {
+        const [sessionsRes, subjectsRes] = await Promise.all([
+          supabase
+            .from("study_sessions")
+            .select("id, subject, duration, created_at")
+            .eq("user_id", resolvedProfile.user_id)
+            .order("created_at", { ascending: false }),
+          supabase
+            .from("subjects")
+            .select("name, color")
+            .eq("user_id", resolvedProfile.user_id)
+            .order("created_at", { ascending: true }),
+        ]);
+
+        if (!sessionsRes.error && sessionsRes.data) {
+          setSessions(sessionsRes.data as StudySession[]);
+        } else {
+          setSessions([]);
+        }
+
+        const colors: Record<string, string | null> = {};
+        if (!subjectsRes.error && subjectsRes.data) {
+          subjectsRes.data.forEach((row) => {
+            colors[row.name] = row.color ?? null;
+          });
+        }
+        setColorBySubject(colors);
       }
-      setColorBySubject(colors);
     } else {
       setSessions([]);
       setColorBySubject({});

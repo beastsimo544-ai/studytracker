@@ -19,13 +19,14 @@ import {
   mergeUnlockKeys,
   parseProfileEffectBundle,
   resolveActiveProfileEffect,
+  sanitizeUnlockedChallengeEffects,
   saveResolvedActiveEffectId,
   saveUnlockedChallengeEffects,
   type ProfileEffectId,
   type ProfileEffectPreference,
 } from "@/lib/profile-effects";
 import { resolveSubjectColor } from "@/lib/subject-colors";
-import { supabase } from "@/lib/supabase";
+import { getFastSessionUser, supabase } from "@/lib/supabase";
 
 type StudySession = {
   id: number;
@@ -88,9 +89,7 @@ export default function Dashboard() {
 
   useEffect(() => {
     const fetchDashboardData = async () => {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+      const user = await getFastSessionUser();
 
       if (!user) {
         router.push("/login");
@@ -99,60 +98,149 @@ export default function Dashboard() {
 
       setCurrentUserId(user.id);
 
-      const fullProfileRes = await supabase
-        .from("profiles")
-        .select("daily_goal_minutes, username, avatar_url, profile_effect")
-        .eq("user_id", user.id)
-        .maybeSingle();
+      const dashCacheKey = `studytracker_dash_cache_v1_${user.id}`;
+      try {
+        const cachedRaw = sessionStorage.getItem(dashCacheKey);
+        if (cachedRaw) {
+          const cached = JSON.parse(cachedRaw) as {
+            dailyGoalMinutes?: number;
+            username?: string | null;
+            colorBySubject?: Record<string, string | null>;
+            availableSubjects?: string[];
+            sessions?: StudySession[];
+            exams?: ExamItem[];
+          };
+          if (typeof cached.dailyGoalMinutes === "number") {
+            setDailyGoalMinutes(cached.dailyGoalMinutes);
+          }
+          if ("username" in cached) {
+            setUsername(cached.username ?? null);
+          }
+          if (cached.colorBySubject) {
+            setColorBySubject(cached.colorBySubject);
+          }
+          if (Array.isArray(cached.availableSubjects)) {
+            setAvailableSubjects(cached.availableSubjects);
+          }
+          if (Array.isArray(cached.sessions)) {
+            setSessions(cached.sessions);
+            setIsLoading(false);
+          }
+          if (Array.isArray(cached.exams)) {
+            setExams(cached.exams);
+          }
+        }
+      } catch {
+        // Ignore malformed cache
+      }
 
-      let resolvedProfile: {
+      type ResolvedDashProfile = {
         daily_goal_minutes?: number | null;
         username?: string | null;
         avatar_url?: string | null;
         profile_effect?: string | null;
-      } | null = null;
+        unlocked_effects?: unknown;
+      };
 
-      if (
-        fullProfileRes.error &&
-        (fullProfileRes.error.message.includes("profile_effect") ||
-          fullProfileRes.error.message.includes("avatar_url") ||
-          fullProfileRes.error.message.includes("username"))
-      ) {
-        const avatarProfileRes = await supabase
-          .from("profiles")
-          .select("daily_goal_minutes, username, avatar_url")
-          .eq("user_id", user.id)
-          .maybeSingle();
+      const fetchProfileRow = async (): Promise<ResolvedDashProfile | null> => {
+        const attempts = [
+          "daily_goal_minutes, username, avatar_url, profile_effect, unlocked_effects",
+          "daily_goal_minutes, username, avatar_url, profile_effect",
+          "daily_goal_minutes, username, avatar_url",
+          "daily_goal_minutes, username",
+          "daily_goal_minutes",
+        ];
 
-        if (!avatarProfileRes.error) {
-          resolvedProfile = avatarProfileRes.data;
-        } else {
-          const midProfileRes = await supabase
+        for (const cols of attempts) {
+          const res = await supabase
             .from("profiles")
-            .select("daily_goal_minutes, username")
+            .select(cols)
             .eq("user_id", user.id)
             .maybeSingle();
 
-          if (!midProfileRes.error) {
-            resolvedProfile = midProfileRes.data;
-          } else {
-            const basicProfileRes = await supabase
-              .from("profiles")
-              .select("daily_goal_minutes")
-              .eq("user_id", user.id)
-              .maybeSingle();
-            if (basicProfileRes.error) {
-              console.error(basicProfileRes.error);
-            } else {
-              resolvedProfile = basicProfileRes.data;
-            }
+          if (!res.error) {
+            return (res.data as ResolvedDashProfile | null) ?? null;
+          }
+          if (
+            res.error.code !== "42703" &&
+            !res.error.message.includes("column") &&
+            !res.error.message.includes("profile_effect") &&
+            !res.error.message.includes("avatar_url") &&
+            !res.error.message.includes("username") &&
+            !res.error.message.includes("unlocked_effects")
+          ) {
+            console.error(res.error);
+            break;
           }
         }
-      } else if (fullProfileRes.error) {
-        console.error(fullProfileRes.error);
-      } else {
-        resolvedProfile = fullProfileRes.data;
-      }
+        return null;
+      };
+
+      const fetchSubjects = async () => {
+        const fullSubjectRes = await supabase
+          .from("subjects")
+          .select("name, color")
+          .eq("user_id", user.id)
+          .order("created_at", { ascending: true });
+
+        if (
+          fullSubjectRes.error &&
+          fullSubjectRes.error.message.includes("color")
+        ) {
+          const fallbackSubjectRes = await supabase
+            .from("subjects")
+            .select("name")
+            .eq("user_id", user.id)
+            .order("created_at", { ascending: true });
+          return (fallbackSubjectRes.data || []) as {
+            name: string;
+            color?: string | null;
+          }[];
+        }
+        if (!fullSubjectRes.error) {
+          return (fullSubjectRes.data || []) as {
+            name: string;
+            color?: string | null;
+          }[];
+        }
+        return [];
+      };
+
+      const fetchSessions = async () => {
+        const fullSessionsRes = await supabase
+          .from("study_sessions")
+          .select("id, subject, duration, created_at, note")
+          .eq("user_id", user.id)
+          .order("created_at", { ascending: false });
+
+        if (
+          fullSessionsRes.error &&
+          fullSessionsRes.error.message.includes("note")
+        ) {
+          const fallbackSessionsRes = await supabase
+            .from("study_sessions")
+            .select("id, subject, duration, created_at")
+            .eq("user_id", user.id)
+            .order("created_at", { ascending: false });
+          return (fallbackSessionsRes.data || []) as StudySession[];
+        }
+        if (!fullSessionsRes.error) {
+          return (fullSessionsRes.data || []) as StudySession[];
+        }
+        return [];
+      };
+
+      const [resolvedProfile, subjectRows, loadedSessions, examsRes] =
+        await Promise.all([
+          fetchProfileRow(),
+          fetchSubjects(),
+          fetchSessions(),
+          supabase
+            .from("exams")
+            .select("id, title, subject, exam_date")
+            .eq("user_id", user.id)
+            .order("exam_date", { ascending: true }),
+        ]);
 
       const resolvedBundle = resolvedProfile?.profile_effect
         ? parseProfileEffectBundle(resolvedProfile.profile_effect)
@@ -160,22 +248,33 @@ export default function Dashboard() {
       setEffectPref(resolvedBundle.effectPref);
       setCustomGifUrl(resolvedBundle.customGifUrl);
 
-      const dbUnlockedMap = await fetchUnlockedChallengeEffectsForUsers([
-        user.id,
-      ]);
+      let dbUnlockedEffects: ProfileEffectId[] = [];
+      if (resolvedProfile && "unlocked_effects" in resolvedProfile) {
+        dbUnlockedEffects = sanitizeUnlockedChallengeEffects(
+          resolvedProfile.unlocked_effects
+        );
+      } else {
+        const dbUnlockedMap = await fetchUnlockedChallengeEffectsForUsers([
+          user.id,
+        ]);
+        dbUnlockedEffects = dbUnlockedMap[user.id] ?? [];
+      }
+
       const mergedChallengeEffects = Array.from(
         new Set([
-          ...(dbUnlockedMap[user.id] ?? []),
+          ...dbUnlockedEffects,
           ...loadUnlockedChallengeEffects(user.id),
         ])
       );
       setUnlockedChallengeEffects(mergedChallengeEffects);
-      if ((dbUnlockedMap[user.id] ?? []).length > 0) {
+      if (dbUnlockedEffects.length > 0) {
         saveUnlockedChallengeEffects(user.id, mergedChallengeEffects);
       }
 
+      let resolvedDailyGoal = 120;
       if (resolvedProfile) {
         if (typeof resolvedProfile.daily_goal_minutes === "number") {
+          resolvedDailyGoal = resolvedProfile.daily_goal_minutes;
           setDailyGoalMinutes(resolvedProfile.daily_goal_minutes);
         }
         setUsername(resolvedProfile.username ?? null);
@@ -191,73 +290,48 @@ export default function Dashboard() {
         setDailyGoalMinutes(120);
       }
 
-      const fullSubjectRes = await supabase
-        .from("subjects")
-        .select("name, color")
-        .eq("user_id", user.id)
-        .order("created_at", { ascending: true });
-
-      let subjectRows: { name: string; color?: string | null }[] = [];
-      if (
-        fullSubjectRes.error &&
-        fullSubjectRes.error.message.includes("color")
-      ) {
-        const fallbackSubjectRes = await supabase
-          .from("subjects")
-          .select("name")
-          .eq("user_id", user.id)
-          .order("created_at", { ascending: true });
-        subjectRows = fallbackSubjectRes.data || [];
-      } else if (!fullSubjectRes.error) {
-        subjectRows = fullSubjectRes.data || [];
-      }
-
       const colors: Record<string, string | null> = {};
       subjectRows.forEach((s) => {
         colors[s.name] = s.color ?? null;
       });
+      const subjectNames = subjectRows.map((s) => s.name);
       setColorBySubject(colors);
-      setAvailableSubjects(subjectRows.map((s) => s.name));
+      setAvailableSubjects(subjectNames);
 
-      const fullSessionsRes = await supabase
-        .from("study_sessions")
-        .select("id, subject, duration, created_at, note")
-        .eq("user_id", user.id)
-        .order("created_at", { ascending: false });
+      setSessions(loadedSessions);
 
-      if (
-        fullSessionsRes.error &&
-        fullSessionsRes.error.message.includes("note")
-      ) {
-        const fallbackSessionsRes = await supabase
-          .from("study_sessions")
-          .select("id, subject, duration, created_at")
-          .eq("user_id", user.id)
-          .order("created_at", { ascending: false });
-        setSessions((fallbackSessionsRes.data || []) as StudySession[]);
-      } else if (!fullSessionsRes.error) {
-        setSessions((fullSessionsRes.data || []) as StudySession[]);
-      }
-
-      const examsRes = await supabase
-        .from("exams")
-        .select("id, title, subject, exam_date")
-        .eq("user_id", user.id)
-        .order("exam_date", { ascending: true });
-
+      let loadedExams: ExamItem[] = [];
       if (examsRes.error) {
         setExamsUseLocalFallback(true);
         const savedLocal = localStorage.getItem(`studyExams_${user.id}`);
         if (savedLocal) {
           try {
-            setExams(JSON.parse(savedLocal) as ExamItem[]);
+            loadedExams = JSON.parse(savedLocal) as ExamItem[];
+            setExams(loadedExams);
           } catch {
             setExams([]);
           }
         }
       } else {
         setExamsUseLocalFallback(false);
-        setExams((examsRes.data || []) as ExamItem[]);
+        loadedExams = (examsRes.data || []) as ExamItem[];
+        setExams(loadedExams);
+      }
+
+      try {
+        sessionStorage.setItem(
+          dashCacheKey,
+          JSON.stringify({
+            dailyGoalMinutes: resolvedDailyGoal,
+            username: resolvedProfile?.username ?? null,
+            colorBySubject: colors,
+            availableSubjects: subjectNames,
+            sessions: loadedSessions.slice(0, 300),
+            exams: loadedExams.slice(0, 40),
+          })
+        );
+      } catch {
+        // Ignore storage quota errors
       }
 
       setIsLoading(false);

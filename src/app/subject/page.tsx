@@ -8,7 +8,7 @@ import {
   resolveSubjectColor,
 } from "@/lib/subject-colors";
 import { sanitizeText } from "@/lib/sanitize";
-import { supabase } from "@/lib/supabase";
+import { getFastSessionUser, supabase } from "@/lib/supabase";
 
 type Subject = {
   id: number;
@@ -32,9 +32,7 @@ export default function SubjectPage() {
 
   useEffect(() => {
     const fetchSubjects = async () => {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+      const user = await getFastSessionUser();
 
       if (!user) {
         router.push("/login");

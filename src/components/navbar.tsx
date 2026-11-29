@@ -12,7 +12,7 @@ import {
   loadResolvedActiveEffectId,
   type ProfileEffectId,
 } from "@/lib/profile-effects";
-import { supabase } from "@/lib/supabase";
+import { getFastSessionUser, supabase } from "@/lib/supabase";
 
 function formatRelativeTime(iso: string) {
   const diffSec = Math.max(
@@ -54,6 +54,8 @@ export default function Navbar() {
   const isActive = (href: string) => normalizedPath === href;
 
   useEffect(() => {
+    const NAVBAR_CACHE_PREFIX = "studytracker_nav_v1_";
+
     const loadProfileBadge = async (userId: string, email?: string) => {
       const res = await supabase
         .from("profiles")
@@ -61,17 +63,34 @@ export default function Navbar() {
         .eq("user_id", userId)
         .maybeSingle();
 
+      let nextName = email || "?";
+      let nextAvatar: string | null = null;
+
       if (res.error && res.error.message.includes("avatar_url")) {
         const fallback = await supabase
           .from("profiles")
           .select("username")
           .eq("user_id", userId)
           .maybeSingle();
-        setDisplayName(fallback.data?.username || email || "?");
-        setAvatarUrl(null);
+        nextName = fallback.data?.username || email || "?";
+        nextAvatar = null;
       } else {
-        setDisplayName(res.data?.username || email || "?");
-        setAvatarUrl(res.data?.avatar_url ?? null);
+        nextName = res.data?.username || email || "?";
+        nextAvatar = res.data?.avatar_url ?? null;
+      }
+
+      setDisplayName(nextName);
+      setAvatarUrl(nextAvatar);
+
+      try {
+        const cacheAvatar =
+          nextAvatar && nextAvatar.length <= 64000 ? nextAvatar : null;
+        sessionStorage.setItem(
+          `${NAVBAR_CACHE_PREFIX}${userId}`,
+          JSON.stringify({ displayName: nextName, avatarUrl: cacheAvatar })
+        );
+      } catch {
+        // Ignore storage errors
       }
     };
 
@@ -82,12 +101,23 @@ export default function Navbar() {
         StatusBar.setStyle({ style: Style.Dark }).catch(() => {});
         StatusBar.setBackgroundColor({ color: "#09090b" }).catch(() => {});
       }
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+      const user = await getFastSessionUser();
 
       setIsLoggedIn(!!user);
       if (user) {
+        try {
+          const cached = sessionStorage.getItem(`${NAVBAR_CACHE_PREFIX}${user.id}`);
+          if (cached) {
+            const parsed = JSON.parse(cached) as {
+              displayName?: string;
+              avatarUrl?: string | null;
+            };
+            if (parsed.displayName) setDisplayName(parsed.displayName);
+            if ("avatarUrl" in parsed) setAvatarUrl(parsed.avatarUrl ?? null);
+          }
+        } catch {
+          // Ignore malformed cache
+        }
         setEffectId(loadResolvedActiveEffectId());
         await loadProfileBadge(user.id, user.email);
       } else {
@@ -159,6 +189,16 @@ export default function Navbar() {
 
   const handleLogout = async () => {
     setBellOpen(false);
+    try {
+      for (let i = sessionStorage.length - 1; i >= 0; i -= 1) {
+        const key = sessionStorage.key(i);
+        if (key && key.startsWith("studytracker_")) {
+          sessionStorage.removeItem(key);
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
     await supabase.auth.signOut();
     router.push("/login");
     router.refresh();

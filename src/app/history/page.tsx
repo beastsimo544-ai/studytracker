@@ -6,7 +6,7 @@ import { useNotifications } from "@/components/notification-provider";
 import { exportSessionsToCsv } from "@/lib/csv-export";
 import { sanitizeMultilineText, sanitizeText } from "@/lib/sanitize";
 import { resolveSubjectColor } from "@/lib/subject-colors";
-import { supabase } from "@/lib/supabase";
+import { getFastSessionUser, supabase } from "@/lib/supabase";
 
 type StudySession = {
   id: number;
@@ -57,33 +57,91 @@ export default function HistoryPage() {
 
   useEffect(() => {
     const fetchSessions = async () => {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+      const user = await getFastSessionUser();
 
       if (!user) {
         router.push("/login");
         return;
       }
 
-      // Load subjects + colors
-      const fullSubjectRes = await supabase
-        .from("subjects")
-        .select("name, color")
-        .eq("user_id", user.id)
-        .order("created_at", { ascending: true });
+      const historyCacheKey = `studytracker_history_v1_${user.id}`;
+      try {
+        const cachedRaw = sessionStorage.getItem(historyCacheKey);
+        if (cachedRaw) {
+          const cached = JSON.parse(cachedRaw) as {
+            subjectNames?: string[];
+            colorBySubject?: Record<string, string | null>;
+            sessions?: StudySession[];
+          };
+          if (Array.isArray(cached.sessions)) {
+            setAvailableSubjects(cached.subjectNames ?? []);
+            setColorBySubject(cached.colorBySubject ?? {});
+            if (cached.subjectNames && cached.subjectNames.length > 0) {
+              setManualSubject(cached.subjectNames[0]);
+            }
+            setSessions(cached.sessions);
+            setIsLoading(false);
+          }
+        }
+      } catch {
+        // Ignore malformed cache
+      }
 
-      let subjectRows: { name: string; color?: string | null }[] = [];
-      if (fullSubjectRes.error && fullSubjectRes.error.message.includes("color")) {
-        const fallbackSubjectRes = await supabase
+      const fetchSubjectsForHistory = async () => {
+        const fullSubjectRes = await supabase
           .from("subjects")
-          .select("name")
+          .select("name, color")
           .eq("user_id", user.id)
           .order("created_at", { ascending: true });
-        subjectRows = fallbackSubjectRes.data || [];
-      } else if (!fullSubjectRes.error) {
-        subjectRows = fullSubjectRes.data || [];
-      }
+
+        if (fullSubjectRes.error && fullSubjectRes.error.message.includes("color")) {
+          const fallbackSubjectRes = await supabase
+            .from("subjects")
+            .select("name")
+            .eq("user_id", user.id)
+            .order("created_at", { ascending: true });
+          return (fallbackSubjectRes.data || []) as { name: string; color?: string | null }[];
+        }
+        if (!fullSubjectRes.error) {
+          return (fullSubjectRes.data || []) as { name: string; color?: string | null }[];
+        }
+        return [];
+      };
+
+      const fetchSessionsForHistory = async () => {
+        const fullSessionsRes = await supabase
+          .from("study_sessions")
+          .select("id, subject, duration, created_at, note")
+          .eq("user_id", user.id)
+          .order("created_at", { ascending: false });
+
+        if (
+          fullSessionsRes.error &&
+          fullSessionsRes.error.message.includes("note")
+        ) {
+          const fallbackSessionsRes = await supabase
+            .from("study_sessions")
+            .select("id, subject, duration, created_at")
+            .eq("user_id", user.id)
+            .order("created_at", { ascending: false });
+          if (fallbackSessionsRes.error) {
+            console.error(fallbackSessionsRes.error);
+            return null;
+          }
+          return (fallbackSessionsRes.data || []) as StudySession[];
+        }
+
+        if (fullSessionsRes.error) {
+          console.error(fullSessionsRes.error);
+          return null;
+        }
+        return (fullSessionsRes.data || []) as StudySession[];
+      };
+
+      const [subjectRows, loadedSessions] = await Promise.all([
+        fetchSubjectsForHistory(),
+        fetchSessionsForHistory(),
+      ]);
 
       const subjectNames = subjectRows.map((s) => s.name);
       const colors: Record<string, string | null> = {};
@@ -94,44 +152,25 @@ export default function HistoryPage() {
       setAvailableSubjects(subjectNames);
       setColorBySubject(colors);
       if (subjectNames.length > 0) {
-        setManualSubject(subjectNames[0]);
+        setManualSubject((prev) => prev || subjectNames[0]);
       }
 
-      // Load study sessions (+ optional note column)
-      const fullSessionsRes = await supabase
-        .from("study_sessions")
-        .select("id, subject, duration, created_at, note")
-        .eq("user_id", user.id)
-        .order("created_at", { ascending: false });
-
-      if (
-        fullSessionsRes.error &&
-        fullSessionsRes.error.message.includes("note")
-      ) {
-        const fallbackSessionsRes = await supabase
-          .from("study_sessions")
-          .select("id, subject, duration, created_at")
-          .eq("user_id", user.id)
-          .order("created_at", { ascending: false });
-
-        if (fallbackSessionsRes.error) {
-          console.error(fallbackSessionsRes.error);
-          setIsLoading(false);
-          return;
+      if (loadedSessions) {
+        setSessions(loadedSessions);
+        try {
+          sessionStorage.setItem(
+            historyCacheKey,
+            JSON.stringify({
+              subjectNames,
+              colorBySubject: colors,
+              sessions: loadedSessions.slice(0, 300),
+            })
+          );
+        } catch {
+          // Ignore storage quota errors
         }
-
-        setSessions((fallbackSessionsRes.data || []) as StudySession[]);
-        setIsLoading(false);
-        return;
       }
 
-      if (fullSessionsRes.error) {
-        console.error(fullSessionsRes.error);
-        setIsLoading(false);
-        return;
-      }
-
-      setSessions((fullSessionsRes.data || []) as StudySession[]);
       setIsLoading(false);
     };
 

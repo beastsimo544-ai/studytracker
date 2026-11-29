@@ -30,7 +30,7 @@ import {
 } from "@/lib/session-report";
 import { resolveSubjectColor } from "@/lib/subject-colors";
 import { sanitizeMultilineText, sanitizeText } from "@/lib/sanitize";
-import { supabase } from "@/lib/supabase";
+import { getFastSessionUser, supabase } from "@/lib/supabase";
 import {
   broadcastTimerStatusToExtension,
   closeTimerWindow,
@@ -307,9 +307,7 @@ export default function TimerPage() {
   const broadcastLiveStatus = useCallback(
     async (activeSubject: string | null, sessionStartMs?: number) => {
       try {
-        const {
-          data: { user },
-        } = await supabase.auth.getUser();
+        const user = await getFastSessionUser();
 
         if (!user) return;
 
@@ -585,9 +583,7 @@ export default function TimerPage() {
 
       setHasHydrated(true);
 
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+      const user = await getFastSessionUser();
 
       currentUserIdRef.current = user?.id ?? null;
       setIsLoggedIn(Boolean(user));
