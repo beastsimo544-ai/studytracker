@@ -4,13 +4,14 @@ import { Capacitor } from "@capacitor/core";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
+import { formatBreakDurationLabel } from "@/lib/notifications";
 import {
   formatCompactTime,
   formatReportDuration,
   type SessionReportData,
 } from "@/lib/session-report";
 
-const BREAK_PRESET_MINUTES = [5, 10, 15, 20, 30];
+const BREAK_PRESET_MINUTES = [5, 10, 15, 30, 60];
 
 export default function SessionReportModal({
   report,
@@ -38,12 +39,22 @@ function SessionReportModalContent({
   onClose: () => void;
 }) {
   const { startBreakAlarm } = useNotifications();
+  const initialBreakMinutes = Math.max(
+    1,
+    Math.min(
+      1440,
+      report.isPomodoroBreakNext && report.breakMinutes ? report.breakMinutes : 10
+    )
+  );
   const [isNativeApp, setIsNativeApp] = useState(false);
   const [takingBreak, setTakingBreak] = useState<"no" | "yes">(
     report.isPomodoroBreakNext ? "yes" : "no"
   );
+  const [breakHoursInput, setBreakHoursInput] = useState<string>(
+    String(Math.floor(initialBreakMinutes / 60))
+  );
   const [breakMinutesInput, setBreakMinutesInput] = useState<string>(
-    String(report.isPomodoroBreakNext && report.breakMinutes ? report.breakMinutes : 10)
+    String(initialBreakMinutes % 60)
   );
 
   useEffect(() => {
@@ -70,21 +81,34 @@ function SessionReportModalContent({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [onClose]);
 
-  const numericMinutes = Number(breakMinutesInput);
-  const parsedBreakMinutes = Number.isFinite(numericMinutes)
-    ? Math.max(1, Math.min(180, Math.round(numericMinutes)))
-    : 0;
-  const isValidBreakMinutes =
-    breakMinutesInput.trim().length > 0 &&
-    Number.isFinite(numericMinutes) &&
-    numericMinutes >= 1 &&
-    numericMinutes <= 180;
+  const parsedHours = breakHoursInput.trim() === "" ? 0 : Number(breakHoursInput);
+  const parsedMinutes =
+    breakMinutesInput.trim() === "" ? 0 : Number(breakMinutesInput);
+  const isHoursValid =
+    Number.isInteger(parsedHours) && parsedHours >= 0 && parsedHours <= 24;
+  const isMinutesValid =
+    Number.isInteger(parsedMinutes) && parsedMinutes >= 0 && parsedMinutes <= 59;
+  const totalBreakMinutes =
+    isHoursValid && isMinutesValid ? parsedHours * 60 + parsedMinutes : 0;
+  const isValidBreakTime =
+    isHoursValid &&
+    isMinutesValid &&
+    totalBreakMinutes >= 1 &&
+    totalBreakMinutes <= 1440;
+  const formattedBreakLabel = isValidBreakTime
+    ? formatBreakDurationLabel(totalBreakMinutes)
+    : "";
+
+  const handleSelectBreakPreset = (totalMinutes: number) => {
+    setBreakHoursInput(String(Math.floor(totalMinutes / 60)));
+    setBreakMinutesInput(String(totalMinutes % 60));
+  };
 
   const handlePrimaryAction = () => {
     if (takingBreak === "yes") {
-      if (!isValidBreakMinutes) return;
+      if (!isValidBreakTime) return;
       startBreakAlarm({
-        durationMinutes: parsedBreakMinutes,
+        durationMinutes: totalBreakMinutes,
         subject: report.subject,
         subjectColor: report.subjectColor,
       });
@@ -462,49 +486,93 @@ function SessionReportModalContent({
               <div className="mt-3 space-y-2.5 border-t border-white/[0.07] pt-3">
                 <div className="flex flex-wrap gap-1.5">
                   {BREAK_PRESET_MINUTES.map((mins) => {
-                    const selected = parsedBreakMinutes === mins && isValidBreakMinutes;
+                    const selected = isValidBreakTime && totalBreakMinutes === mins;
                     return (
                       <button
                         key={mins}
                         type="button"
-                        onClick={() => setBreakMinutesInput(String(mins))}
+                        onClick={() => handleSelectBreakPreset(mins)}
                         className={`rounded-lg border px-2.5 py-1 font-mono text-[11px] font-semibold transition ${
                           selected
                             ? "border-teal-400/45 bg-teal-400/20 text-teal-200"
                             : "border-white/10 bg-white/[0.03] text-white/65 hover:border-white/25 hover:text-white"
                         }`}
                       >
-                        {mins}m
+                        {formatBreakDurationLabel(mins)}
                       </button>
                     );
                   })}
                 </div>
 
-                <div className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-black/35 px-3 py-2">
-                  <label
-                    htmlFor="break-duration-minutes"
-                    className="text-xs text-white/65"
-                  >
-                    Break length
-                  </label>
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      id="break-duration-minutes"
-                      type="number"
-                      min={1}
-                      max={180}
-                      inputMode="numeric"
-                      value={breakMinutesInput}
-                      onChange={(e) => setBreakMinutesInput(e.target.value)}
-                      className="w-16 rounded-lg border border-white/15 bg-[#16191e] px-2 py-1 text-right font-mono text-xs font-semibold text-white outline-none focus:border-teal-400/60"
-                    />
-                    <span className="text-xs text-white/50">minutes</span>
+                <div className="rounded-xl border border-white/10 bg-black/35 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-white/70">
+                      Custom time
+                    </span>
+                    {isValidBreakTime && (
+                      <span className="rounded-full border border-teal-400/30 bg-teal-400/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-teal-200">
+                        {formattedBreakLabel}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="mt-2.5 grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-white/12 bg-[#16191e] px-2.5 py-1.5 focus-within:border-teal-400/60">
+                      <input
+                        id="break-duration-hours"
+                        aria-label="Break hours"
+                        type="number"
+                        min={0}
+                        max={24}
+                        step={1}
+                        inputMode="numeric"
+                        placeholder="0"
+                        value={breakHoursInput}
+                        onChange={(e) => setBreakHoursInput(e.target.value)}
+                        className="w-full bg-transparent text-center font-mono text-sm font-semibold text-white outline-none tabular-nums"
+                      />
+                      <label
+                        htmlFor="break-duration-hours"
+                        className="shrink-0 text-[11px] font-medium text-white/45"
+                      >
+                        hrs
+                      </label>
+                    </div>
+
+                    <span
+                      aria-hidden="true"
+                      className="font-mono text-sm font-bold text-white/35"
+                    >
+                      :
+                    </span>
+
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-white/12 bg-[#16191e] px-2.5 py-1.5 focus-within:border-teal-400/60">
+                      <input
+                        id="break-duration-minutes"
+                        aria-label="Break minutes"
+                        type="number"
+                        min={0}
+                        max={59}
+                        step={1}
+                        inputMode="numeric"
+                        placeholder="0"
+                        value={breakMinutesInput}
+                        onChange={(e) => setBreakMinutesInput(e.target.value)}
+                        className="w-full bg-transparent text-center font-mono text-sm font-semibold text-white outline-none tabular-nums"
+                      />
+                      <label
+                        htmlFor="break-duration-minutes"
+                        className="shrink-0 text-[11px] font-medium text-white/45"
+                      >
+                        mins
+                      </label>
+                    </div>
                   </div>
                 </div>
 
-                {!isValidBreakMinutes ? (
+                {!isValidBreakTime ? (
                   <p className="text-[11px] text-rose-300">
-                    Enter a break length between 1 and 180 minutes.
+                    Enter at least 1 minute (0&ndash;24 hrs, 0&ndash;59 mins, max 24h).
                   </p>
                 ) : (
                   <p className="text-[11px] text-teal-200/75">
@@ -528,12 +596,12 @@ function SessionReportModalContent({
             <button
               type="button"
               onClick={handlePrimaryAction}
-              disabled={takingBreak === "yes" && !isValidBreakMinutes}
+              disabled={takingBreak === "yes" && !isValidBreakTime}
               className="flex h-10 items-center justify-center rounded-xl bg-white px-4 text-xs font-semibold text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-40 sm:text-sm"
             >
               {takingBreak === "yes"
-                ? isValidBreakMinutes
-                  ? `Start ${parsedBreakMinutes}m Alarm`
+                ? isValidBreakTime
+                  ? `Start ${formattedBreakLabel} Alarm`
                   : "Set Break Time"
                 : "Continue"}
             </button>

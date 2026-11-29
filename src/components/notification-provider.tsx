@@ -26,6 +26,7 @@ import {
 } from "@/lib/calm-alarm-audio";
 import {
   cancelBreakAlarmNotification,
+  formatBreakDurationLabel,
   loadNotificationPrefs,
   scheduleBreakAlarmNotification,
   sendInstantSystemNotification,
@@ -276,9 +277,10 @@ export default function NotificationProvider({
         onBlocked: () => setAudioBlocked(true),
       });
 
+      const durationLabel = formatBreakDurationLabel(alarm.durationMinutes);
       const body = alarm.subject
-        ? `Your ${alarm.durationMinutes}m break is over. Next up: ${alarm.subject}`
-        : `Your ${alarm.durationMinutes}m break is over. Ready to focus again!`;
+        ? `Your ${durationLabel} break is over. Next up: ${alarm.subject}`
+        : `Your ${durationLabel} break is over. Ready to focus again!`;
 
       upsertNotification(userIdRef.current, {
         id: `break-alarm-${alarm.id}`,
@@ -310,7 +312,7 @@ export default function NotificationProvider({
     }) => {
       const clampedMinutes = Math.max(
         1,
-        Math.min(180, Math.round(options.durationMinutes) || 10)
+        Math.min(1440, Math.round(options.durationMinutes) || 10)
       );
       const now = Date.now();
       const endTimestampMs = now + clampedMinutes * 60 * 1000;
@@ -339,7 +341,7 @@ export default function NotificationProvider({
 
       pushToast(
         "success",
-        `Break alarm set for ${clampedMinutes}m`,
+        `Break alarm set for ${formatBreakDurationLabel(clampedMinutes)}`,
         "A calm alarm will remind you when it's time to return to focus."
       );
     },

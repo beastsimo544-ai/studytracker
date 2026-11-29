@@ -33,6 +33,16 @@ const ID_EXAM_MAX = 3099;
 
 export const BREAK_ALARM_CHANNEL_ID = "studytracker_break_alarm_v1";
 
+export function formatBreakDurationLabel(totalMinutes: number): string {
+  const safe = Math.max(1, Math.round(totalMinutes) || 1);
+  const hours = Math.floor(safe / 60);
+  const mins = safe % 60;
+
+  if (hours === 0) return `${mins}m`;
+  if (mins === 0) return `${hours}h`;
+  return `${hours}h ${mins}m`;
+}
+
 export function loadNotificationPrefs(): NotificationPrefs {
   if (typeof window === "undefined") return DEFAULT_NOTIFICATION_PREFS;
   try {
@@ -295,9 +305,10 @@ export async function scheduleBreakAlarmNotification(options: {
     });
 
     const targetMs = Math.max(Date.now() + 1000, options.endTimestampMs);
+    const durationLabel = formatBreakDurationLabel(options.durationMinutes);
     const body = options.subject
-      ? `Your ${options.durationMinutes}m break is over. Ready to return to ${options.subject}?`
-      : `Your ${options.durationMinutes}m break is over. Ready to get back into focus?`;
+      ? `Your ${durationLabel} break is over. Ready to return to ${options.subject}?`
+      : `Your ${durationLabel} break is over. Ready to get back into focus?`;
 
     await LocalNotifications.schedule({
       notifications: [

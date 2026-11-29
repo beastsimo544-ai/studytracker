@@ -1,5 +1,7 @@
 "use client";
 
+import { formatBreakDurationLabel } from "@/lib/notifications";
+
 export type BreakAlarmState = {
   id: string;
   subject: string;
@@ -151,7 +153,7 @@ export function BreakAlarmOverlay({
           </h2>
 
           <p className="mt-1.5 text-xs text-white/60">
-            Your {alarm.durationMinutes}m break has ended.
+            Your {formatBreakDurationLabel(alarm.durationMinutes)} break has ended.
           </p>
 
           {alarm.subject && (
