@@ -2,5 +2,5 @@
 self.STUDYTRACKER_CONFIG = {
   SUPABASE_URL: "https://edxtzpyhdzmlqywhxgbk.supabase.co",
   SUPABASE_ANON_KEY: "sb_publishable_48OgOQMVauDYoJ3ojtH57w_DEdlQK4z",
-  DASHBOARD_URL: "https://studytracker-e2vs.vercel.app/dashboard",
+  DASHBOARD_URL: "https://studyingtracker.com/dashboard",
 };

@@ -1,7 +1,7 @@
 export const SITE_NAME = "StudyTracker";
 
 export const SITE_URL = (
-  process.env.NEXT_PUBLIC_SITE_URL || "https://studytracker-e2vs.vercel.app"
+  process.env.NEXT_PUBLIC_SITE_URL || "https://studyingtracker.com"
 ).replace(/\/+$/, "");
 
 export const SUPPORT_EMAIL =

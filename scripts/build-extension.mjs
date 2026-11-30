@@ -36,7 +36,7 @@ const supabaseAnonKey =
 const siteUrl =
   process.env.NEXT_PUBLIC_SITE_URL ||
   fileEnv.NEXT_PUBLIC_SITE_URL ||
-  "https://studytracker-e2vs.vercel.app";
+  "https://studyingtracker.com";
 
 if (!supabaseUrl || !supabaseAnonKey) {
   console.error(

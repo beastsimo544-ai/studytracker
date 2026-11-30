@@ -7,7 +7,7 @@ try {
 const CONFIG = self.STUDYTRACKER_CONFIG || {
   SUPABASE_URL: "",
   SUPABASE_ANON_KEY: "",
-  DASHBOARD_URL: "https://studytracker-e2vs.vercel.app/dashboard",
+  DASHBOARD_URL: "https://studyingtracker.com/dashboard",
 };
 
 const ALARM_NAME = "st-heartbeat";
@@ -46,6 +46,7 @@ const DISTRACTING_KEYWORDS = [
 ];
 
 const STUDY_KEYWORDS = [
+  "studyingtracker",
   "studytracker",
   "notion",
   "docs.google",

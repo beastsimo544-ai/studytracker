@@ -61,7 +61,7 @@ const THEMES: Record<
 };
 
 const SITE_HOST = (
-  process.env.NEXT_PUBLIC_SITE_URL || "https://studytracker-e2vs.vercel.app"
+  process.env.NEXT_PUBLIC_SITE_URL || "https://studyingtracker.com"
 )
   .replace(/^https?:\/\//i, "")
   .replace(/\/+$/, "");

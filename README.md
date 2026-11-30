@@ -4,7 +4,7 @@ StudyTracker is a responsive web application that helps students track their stu
 
 ## Live Demo
 
-https://studytracker-e2vs.vercel.app
+https://studyingtracker.com
 
 ## Features
 

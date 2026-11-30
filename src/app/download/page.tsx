@@ -25,7 +25,7 @@ export default function DownloadPage() {
         window.location.origin.startsWith("http") &&
         !window.location.origin.includes("localhost")
           ? `${window.location.origin}/download`
-          : "https://studytracker-e2vs.vercel.app/download";
+          : "https://studyingtracker.com/download";
 
       await navigator.clipboard.writeText(url);
       toast.success("Download link copied!", "Send it to your friends.");

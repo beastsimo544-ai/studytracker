@@ -1,4 +1,4 @@
-let dashboardUrl = "https://studytracker-e2vs.vercel.app/dashboard";
+let dashboardUrl = "https://studyingtracker.com/dashboard";
 
 const CATEGORY_CYCLE = {
   distracting: "study",

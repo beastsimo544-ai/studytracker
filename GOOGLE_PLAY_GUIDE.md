@@ -36,7 +36,7 @@ To upload to **Google Play Console**, Google Play requires your `.aab` to be sig
 ## Google Play Store Listing Quick Reference
 
 - **512×512 App Icon:** Ready at `public/playstore-icon-512.png`
-- **Privacy Policy URL:** `https://studytracker-e2vs.vercel.app/privacy`
+- **Privacy Policy URL:** `https://studyingtracker.com/privacy`
 - **In-App Account Deletion:** Included at **Settings → Delete Account** (`/settings`)
 - **Data Safety Answers:**
   - Collects data: **Yes** (Email address, Username/Avatar, Study session logs)
