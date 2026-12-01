@@ -51,6 +51,14 @@ export const PADDLE_PRICE_MONTHLY_1USD = (
   process.env.NEXT_PUBLIC_PADDLE_PRICE_MONTHLY_1USD || ""
 ).trim();
 
+export const PADDLE_DISCOUNT_ID_YEARLY_12USD = (
+  process.env.NEXT_PUBLIC_PADDLE_DISCOUNT_ID_YEARLY || ""
+).trim();
+
+export const PADDLE_PRICE_YEARLY_12USD = (
+  process.env.NEXT_PUBLIC_PADDLE_PRICE_YEARLY_12USD || ""
+).trim();
+
 export const PRICING = {
   currency: "USD",
   free: {
@@ -77,6 +85,9 @@ export const PRICING = {
     discountedMonthlyPriceLabel: "$1",
     yearlyPrice: 30,
     yearlyPriceLabel: "$30",
+    discountedYearlyPrice: 12,
+    discountedYearlyPriceLabel: "$12",
+    discountedYearlyMonthlyEquivalent: "1.00",
     yearlyMonthlyEquivalent: "2.50",
     yearlySavingsPercent: 17,
     description:

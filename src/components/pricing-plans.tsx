@@ -12,10 +12,12 @@ import {
 import {
   PADDLE_CLIENT_TOKEN,
   PADDLE_DISCOUNT_ID_1USD,
+  PADDLE_DISCOUNT_ID_YEARLY_12USD,
   PADDLE_ENV,
   PADDLE_PRICE_MONTHLY,
   PADDLE_PRICE_MONTHLY_1USD,
   PADDLE_PRICE_YEARLY,
+  PADDLE_PRICE_YEARLY_12USD,
   PRICING,
   PRO_DISCOUNT_CODE,
   SUPPORT_EMAIL,
@@ -146,14 +148,17 @@ export default function PricingPlans({
     };
   }, []);
 
-  const isDiscountApplied =
-    appliedDiscountCode !== null && billingCycle === "monthly";
-  const selectedPriceId =
+  const isDiscountApplied = appliedDiscountCode !== null;
+  const activeDiscountedPriceId =
     billingCycle === "monthly"
-      ? isDiscountApplied && PADDLE_PRICE_MONTHLY_1USD
-        ? PADDLE_PRICE_MONTHLY_1USD
-        : PADDLE_PRICE_MONTHLY
-      : PADDLE_PRICE_YEARLY;
+      ? PADDLE_PRICE_MONTHLY_1USD
+      : PADDLE_PRICE_YEARLY_12USD;
+  const selectedPriceId =
+    isDiscountApplied && activeDiscountedPriceId
+      ? activeDiscountedPriceId
+      : billingCycle === "monthly"
+        ? PADDLE_PRICE_MONTHLY
+        : PADDLE_PRICE_YEARLY;
   const isPaddleReady = Boolean(PADDLE_CLIENT_TOKEN && selectedPriceId);
 
   const handleApplyDiscount = (e: React.FormEvent) => {
@@ -172,14 +177,15 @@ export default function PricingPlans({
     }
 
     setAppliedDiscountCode(cleaned);
-    setBillingCycle("monthly");
     setDiscountError(false);
     setDiscountMessage(
-      `Code ${cleaned} applied! StudyTracker Pro is now ${PRICING.pro.discountedMonthlyPriceLabel}/mo.`
+      `Code ${cleaned} applied! Pro is ${PRICING.pro.discountedMonthlyPriceLabel}/mo or ${PRICING.pro.discountedYearlyPriceLabel}/yr.`
     );
     toast.success(
       `Discount ${cleaned} applied!`,
-      `Pro price dropped from ${PRICING.pro.monthlyPriceLabel} to ${PRICING.pro.discountedMonthlyPriceLabel}/mo.`
+      billingCycle === "monthly"
+        ? `Pro price dropped from ${PRICING.pro.monthlyPriceLabel} to ${PRICING.pro.discountedMonthlyPriceLabel}/mo.`
+        : `Pro price dropped from ${PRICING.pro.yearlyPriceLabel} to ${PRICING.pro.discountedYearlyPriceLabel}/yr.`
     );
   };
 
@@ -198,8 +204,12 @@ export default function PricingPlans({
         router.push(`/register?plan=pro-${billingCycle}`);
         return;
       }
+      const discountedLabel =
+        billingCycle === "monthly"
+          ? `${PRICING.pro.discountedMonthlyPriceLabel}/mo`
+          : `${PRICING.pro.discountedYearlyPriceLabel}/yr`;
       const priceNote = isDiscountApplied
-        ? ` (Discount code ${appliedDiscountCode} applied for ${PRICING.pro.discountedMonthlyPriceLabel}/mo)`
+        ? ` (Discount code ${appliedDiscountCode} applied for ${discountedLabel})`
         : "";
       const message = `StudyTracker Pro checkout is activating soon${priceNote}. Need early access? Email ${SUPPORT_EMAIL}.`;
       setCheckoutNotice(message);
@@ -227,9 +237,13 @@ export default function PricingPlans({
         },
       };
 
-      if (isDiscountApplied && !PADDLE_PRICE_MONTHLY_1USD) {
-        if (PADDLE_DISCOUNT_ID_1USD) {
-          checkoutOptions.discountId = PADDLE_DISCOUNT_ID_1USD;
+      if (isDiscountApplied && !activeDiscountedPriceId) {
+        const discountIdForCycle =
+          billingCycle === "yearly"
+            ? PADDLE_DISCOUNT_ID_YEARLY_12USD || PADDLE_DISCOUNT_ID_1USD
+            : PADDLE_DISCOUNT_ID_1USD;
+        if (discountIdForCycle) {
+          checkoutOptions.discountId = discountIdForCycle;
         } else if (appliedDiscountCode) {
           checkoutOptions.discountCode = appliedDiscountCode;
         }
@@ -359,7 +373,9 @@ export default function PricingPlans({
           <div className="mt-5 flex flex-wrap items-baseline gap-x-2 gap-y-1">
             {isDiscountApplied && (
               <span className="text-xl font-semibold text-white/35 line-through sm:text-2xl">
-                {PRICING.pro.monthlyPriceLabel}
+                {billingCycle === "monthly"
+                  ? PRICING.pro.monthlyPriceLabel
+                  : PRICING.pro.yearlyPriceLabel}
               </span>
             )}
             <span
@@ -371,19 +387,26 @@ export default function PricingPlans({
                 ? isDiscountApplied
                   ? PRICING.pro.discountedMonthlyPriceLabel
                   : PRICING.pro.monthlyPriceLabel
-                : PRICING.pro.yearlyPriceLabel}
+                : isDiscountApplied
+                  ? PRICING.pro.discountedYearlyPriceLabel
+                  : PRICING.pro.yearlyPriceLabel}
             </span>
             <span className="text-xs text-white/50 sm:text-sm">
               / {billingCycle === "monthly" ? "month" : "year"}
             </span>
             {isDiscountApplied && (
               <span className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
-                Code {appliedDiscountCode} applied &middot; Save $2/mo
+                Code {appliedDiscountCode} applied &middot;{" "}
+                {billingCycle === "monthly" ? "Save $2/mo" : "Save $18/yr"}
               </span>
             )}
             {billingCycle === "yearly" && (
               <span className="text-xs font-medium text-emerald-300">
-                (${PRICING.pro.yearlyMonthlyEquivalent}/mo billed annually)
+                ($
+                {isDiscountApplied
+                  ? PRICING.pro.discountedYearlyMonthlyEquivalent
+                  : PRICING.pro.yearlyMonthlyEquivalent}
+                /mo billed annually)
               </span>
             )}
           </div>
@@ -472,7 +495,9 @@ export default function PricingPlans({
                 ? isDiscountApplied
                   ? `Upgrade to Pro — ${PRICING.pro.discountedMonthlyPriceLabel}/mo`
                   : `Upgrade to Pro — ${PRICING.pro.monthlyPriceLabel}/mo`
-                : `Upgrade to Pro — ${PRICING.pro.yearlyPriceLabel}/yr`}
+                : isDiscountApplied
+                  ? `Upgrade to Pro — ${PRICING.pro.discountedYearlyPriceLabel}/yr`
+                  : `Upgrade to Pro — ${PRICING.pro.yearlyPriceLabel}/yr`}
           </button>
 
           {userId && !billingProfile.freeTrialClaimed && !billingProfile.isPro && (
