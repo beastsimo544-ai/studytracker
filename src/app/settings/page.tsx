@@ -71,6 +71,15 @@ export default function SettingsPage() {
     DEFAULT_NOTIFICATION_PREFS
   );
 
+  const [newEmail, setNewEmail] = useState("");
+  const [confirmNewEmail, setConfirmNewEmail] = useState("");
+  const [pendingNewEmail, setPendingNewEmail] = useState<string | null>(null);
+  const [emailMessage, setEmailMessage] = useState("");
+  const [emailMessageTone, setEmailMessageTone] = useState<
+    "neutral" | "success" | "error"
+  >("neutral");
+  const [isSavingEmail, setIsSavingEmail] = useState(false);
+
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [passwordMessage, setPasswordMessage] = useState("");
@@ -102,6 +111,7 @@ export default function SettingsPage() {
 
       setUserId(user.id);
       setEmail(user.email ?? "");
+      setPendingNewEmail(user.new_email ?? null);
       setNotifPrefs(loadNotificationPrefs());
       setNotifPermission(await getNotificationPermissionState());
 
@@ -222,11 +232,25 @@ export default function SettingsPage() {
       "challenge-effects-updated",
       handleChallengeEffectsUpdate
     );
-    return () =>
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      const updatedUser = session?.user;
+      if (!updatedUser) return;
+      if (updatedUser.email) {
+        setEmail(updatedUser.email);
+      }
+      setPendingNewEmail(updatedUser.new_email ?? null);
+    });
+
+    return () => {
+      subscription.unsubscribe();
       window.removeEventListener(
         "challenge-effects-updated",
         handleChallengeEffectsUpdate
       );
+    };
   }, [router]);
 
   const updatePref = async (patch: Partial<NotificationPrefs>) => {
@@ -345,6 +369,76 @@ export default function SettingsPage() {
     } finally {
       input.value = "";
     }
+  };
+
+  const handleChangeEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSavingEmail) return;
+
+    const normalizedEmail = newEmail.trim().toLowerCase();
+    const normalizedConfirm = confirmNewEmail.trim().toLowerCase();
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      setEmailMessageTone("error");
+      setEmailMessage("Please enter a valid email address.");
+      return;
+    }
+
+    if (normalizedEmail === email.trim().toLowerCase()) {
+      setEmailMessageTone("error");
+      setEmailMessage("That is already your current account email.");
+      return;
+    }
+
+    if (normalizedEmail !== normalizedConfirm) {
+      setEmailMessageTone("error");
+      setEmailMessage("Email addresses do not match.");
+      return;
+    }
+
+    setIsSavingEmail(true);
+    setEmailMessageTone("neutral");
+    setEmailMessage("Sending confirmation link...");
+
+    const emailRedirectTo =
+      typeof window !== "undefined" &&
+      window.location.protocol.startsWith("http")
+        ? `${window.location.origin}/settings`
+        : undefined;
+
+    const { data, error } = await supabase.auth.updateUser(
+      { email: normalizedEmail },
+      emailRedirectTo ? { emailRedirectTo } : undefined
+    );
+
+    setIsSavingEmail(false);
+
+    if (error) {
+      setEmailMessageTone("error");
+      setEmailMessage(error.message);
+      return;
+    }
+
+    if (data.user?.email?.toLowerCase() === normalizedEmail) {
+      setEmail(data.user.email);
+      setPendingNewEmail(null);
+      setNewEmail("");
+      setConfirmNewEmail("");
+      setEmailMessageTone("success");
+      setEmailMessage(`Email updated to ${data.user.email}.`);
+      toast.success("Email updated!", data.user.email);
+      return;
+    }
+
+    const nextPending = data.user?.new_email ?? normalizedEmail;
+    setPendingNewEmail(nextPending);
+    setNewEmail("");
+    setConfirmNewEmail("");
+    setEmailMessageTone("success");
+    setEmailMessage(
+      `Confirmation link sent to ${nextPending}. Click the verification link in your inbox to finish changing your email.`
+    );
+    toast.success("Confirmation link sent!", nextPending);
   };
 
   const handleChangePassword = async (e: React.FormEvent) => {
@@ -821,6 +915,93 @@ export default function SettingsPage() {
             </button>
           </div>
         </div>
+      </section>
+
+      {/* CHANGE EMAIL */}
+      <section className="mt-4 rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold">Change Email</h2>
+            <p className="mt-0.5 text-xs text-white/50">
+              Current email:{" "}
+              <span className="font-medium text-white/80">
+                {email || "Not set"}
+              </span>
+            </p>
+          </div>
+        </div>
+
+        {pendingNewEmail && (
+          <div className="mt-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-100">
+            Pending confirmation for{" "}
+            <span className="font-semibold text-white">{pendingNewEmail}</span>{" "}
+            &mdash; check your inbox to complete the change.
+          </div>
+        )}
+
+        <form onSubmit={handleChangeEmail} className="mt-3.5 space-y-3.5">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="settings-new-email"
+                className="text-xs text-white/60"
+              >
+                New email
+              </label>
+              <input
+                id="settings-new-email"
+                type="email"
+                autoComplete="email"
+                value={newEmail}
+                onChange={(e) => setNewEmail(e.target.value)}
+                required
+                placeholder="new@example.com"
+                className="mt-1 h-10 w-full rounded-xl border border-white/10 bg-[#09090b] px-3.5 text-sm outline-none focus:border-white/25"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="settings-confirm-email"
+                className="text-xs text-white/60"
+              >
+                Confirm new email
+              </label>
+              <input
+                id="settings-confirm-email"
+                type="email"
+                autoComplete="email"
+                value={confirmNewEmail}
+                onChange={(e) => setConfirmNewEmail(e.target.value)}
+                required
+                placeholder="Repeat new email"
+                className="mt-1 h-10 w-full rounded-xl border border-white/10 bg-[#09090b] px-3.5 text-sm outline-none focus:border-white/25"
+              />
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={isSavingEmail}
+            className="h-10 rounded-xl bg-white px-4 text-xs font-semibold text-black transition hover:bg-white/90 disabled:opacity-50 sm:text-sm"
+          >
+            {isSavingEmail ? "Updating..." : "Update Email"}
+          </button>
+
+          {emailMessage && (
+            <p
+              className={`text-xs ${
+                emailMessageTone === "error"
+                  ? "text-rose-300"
+                  : emailMessageTone === "success"
+                    ? "text-emerald-300"
+                    : "text-white/70"
+              }`}
+            >
+              {emailMessage}
+            </p>
+          )}
+        </form>
       </section>
 
       {/* CHANGE PASSWORD */}
