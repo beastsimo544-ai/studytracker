@@ -5,8 +5,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
 import {
   isAndroidNative,
+  loadAndroidTrackingMode,
+  openAndroidAppInfoSettings,
   openAndroidUsageSettings,
+  saveAndroidTrackingMode,
   syncAndroidUsageToSupabase,
+  type AndroidTrackingMode,
 } from "@/lib/android-screen-time";
 import { sendInstantSystemNotification } from "@/lib/notifications";
 import {
@@ -90,6 +94,8 @@ export default function ScreenTimeCard({
   const [isAndroid, setIsAndroid] = useState(false);
   const [androidPermissionGranted, setAndroidPermissionGranted] =
     useState(false);
+  const [androidTrackingMode, setAndroidTrackingMode] =
+    useState<AndroidTrackingMode>("all_day");
   const [setupRequired, setSetupRequired] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [extSyncError, setExtSyncError] = useState("");
@@ -124,29 +130,37 @@ export default function ScreenTimeCard({
     window.postMessage({ type: "STUDYTRACKER_EXT_PING" }, window.location.origin);
   }, []);
 
-  const loadAllUsage = useCallback(async () => {
-    if (!userId) return;
-    setIsRefreshing(true);
-    setLoadError("");
-    syncLocalTimerStatus();
-    pingBrowserExtension();
+  const loadAllUsage = useCallback(
+    async (overrideMode?: AndroidTrackingMode) => {
+      if (!userId) return;
+      setIsRefreshing(true);
+      setLoadError("");
+      syncLocalTimerStatus();
+      pingBrowserExtension();
 
-    const nativeAndroid = isAndroidNative();
-    setIsAndroid(nativeAndroid);
-    const localOverrides = loadCategoryOverrides();
-    setOverrides(localOverrides);
+      const nativeAndroid = isAndroidNative();
+      setIsAndroid(nativeAndroid);
+      const effectiveMode = overrideMode ?? loadAndroidTrackingMode();
+      setAndroidTrackingMode(effectiveMode);
+      const localOverrides = loadCategoryOverrides();
+      setOverrides(localOverrides);
 
-    let nextAndroidApps: TrackedAppEntry[] = [];
-    let tableMissing = false;
+      let nextAndroidApps: TrackedAppEntry[] = [];
+      let tableMissing = false;
 
-    if (nativeAndroid) {
-      const nativeRes = await syncAndroidUsageToSupabase(userId);
-      setAndroidPermissionGranted(nativeRes.granted);
-      if (nativeRes.setupRequired) tableMissing = true;
-      if (nativeRes.granted) {
-        nextAndroidApps = nativeRes.apps;
+      if (nativeAndroid) {
+        const nativeRes = await syncAndroidUsageToSupabase(userId, {
+          scope: effectiveMode,
+        });
+        setAndroidPermissionGranted(nativeRes.granted);
+        if (nativeRes.setupRequired) tableMissing = true;
+        if (nativeRes.syncError) {
+          setLoadError(nativeRes.syncError);
+        }
+        if (nativeRes.granted) {
+          nextAndroidApps = nativeRes.apps;
+        }
       }
-    }
 
     const [{ data: userData }, { data, error }] = await Promise.all([
       supabase.auth.getUser(),
@@ -206,6 +220,13 @@ export default function ScreenTimeCard({
     setSetupRequired(tableMissing);
     setIsRefreshing(false);
   }, [userId, pingBrowserExtension, syncLocalTimerStatus]);
+
+  const handleAndroidModeChange = (nextMode: AndroidTrackingMode) => {
+    if (nextMode === androidTrackingMode) return;
+    saveAndroidTrackingMode(nextMode);
+    setAndroidTrackingMode(nextMode);
+    void loadAllUsage(nextMode);
+  };
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -439,12 +460,43 @@ export default function ScreenTimeCard({
             </div>
             <p className="mt-1 text-xs text-white/60">
               {combined.totalSeconds === 0
-                ? "Tracks distractions only while your Focus Timer is running."
+                ? isAndroid &&
+                  androidTrackingMode === "all_day" &&
+                  androidPermissionGranted
+                  ? "Tracking your phone app distractions today."
+                  : "Tracks distractions only while your Focus Timer is running."
                 : combined.risk.headline}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {isAndroid && (
+              <div className="inline-flex h-8 items-center rounded-xl border border-white/15 bg-[#09090b] p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => handleAndroidModeChange("all_day")}
+                  className={`h-full rounded-lg px-2.5 font-medium transition ${
+                    androidTrackingMode === "all_day"
+                      ? "bg-white text-black"
+                      : "text-white/65 hover:text-white"
+                  }`}
+                >
+                  All Day
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleAndroidModeChange("during_study")}
+                  className={`h-full rounded-lg px-2.5 font-medium transition ${
+                    androidTrackingMode === "during_study"
+                      ? "bg-white text-black"
+                      : "text-white/65 hover:text-white"
+                  }`}
+                >
+                  Timer Only
+                </button>
+              </div>
+            )}
+
             {showDangerStartTimer && (
               <Link
                 href="/timer"
@@ -457,7 +509,7 @@ export default function ScreenTimeCard({
             <button
               type="button"
               disabled={isRefreshing}
-              onClick={loadAllUsage}
+              onClick={() => void loadAllUsage()}
               className="h-8 rounded-xl border border-white/15 bg-[#09090b] px-3 text-xs font-medium text-white/80 transition hover:border-white/30 hover:text-white disabled:opacity-50"
             >
               {isRefreshing ? "Syncing..." : "Refresh"}
@@ -529,6 +581,12 @@ export default function ScreenTimeCard({
               <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" />
               Tracking live · {activeSubject || "Focus Timer"}
             </span>
+          ) : isAndroid &&
+            androidTrackingMode === "all_day" &&
+            androidPermissionGranted ? (
+            <span className="inline-flex h-7 items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 text-[11px] font-medium text-emerald-300">
+              📱 All-Day Phone Monitoring Active
+            </span>
           ) : (
             <span className="inline-flex h-7 items-center gap-1.5 rounded-full border border-white/12 bg-[#09090b] px-2.5 text-[11px] font-medium text-white/65">
               ⏸️ Standby · tracks only while timer runs
@@ -544,19 +602,9 @@ export default function ScreenTimeCard({
             </Link>
           )}
 
-          {isAndroid && !androidPermissionGranted && (
-            <button
-              type="button"
-              onClick={openAndroidUsageSettings}
-              className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-400/10 px-3 text-xs font-semibold text-amber-200 transition hover:bg-amber-400/20"
-            >
-              📱 Enable Android App Usage Access
-            </button>
-          )}
-
           {isAndroid && androidPermissionGranted && (
             <span className="inline-flex h-7 items-center rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 text-[11px] font-medium text-emerald-300">
-              📱 Phone apps active
+              📱 Usage Access granted
             </span>
           )}
 
@@ -573,6 +621,45 @@ export default function ScreenTimeCard({
             </Link>
           )}
         </div>
+
+        {isAndroid && !androidPermissionGranted && (
+          <div className="mt-3 rounded-xl border border-amber-400/35 bg-amber-400/10 p-3.5 text-xs text-amber-100">
+            <p className="font-semibold text-amber-200">
+              Android Usage Access Required
+            </p>
+            <p className="mt-1 leading-relaxed text-amber-100/80">
+              Grant Usage Access so StudyTracker can detect distracting apps on
+              your phone. On Android 13+, if StudyTracker is greyed out, tap{" "}
+              <strong>Open App Info</strong> &rarr;{" "}
+              <strong>&#8942; (top right)</strong> &rarr;{" "}
+              <strong>Allow restricted settings</strong> first.
+            </p>
+            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={openAndroidUsageSettings}
+                className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-amber-300 px-3 text-xs font-semibold text-black transition hover:bg-amber-200"
+              >
+                📱 Enable Android App Usage Access
+              </button>
+              <button
+                type="button"
+                onClick={openAndroidAppInfoSettings}
+                className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-amber-300/35 bg-[#09090b] px-3 text-xs font-semibold text-amber-200 transition hover:border-amber-200"
+              >
+                ⚙️ Open App Info (Android 13+)
+              </button>
+            </div>
+          </div>
+        )}
+
+        {isAndroid && androidPermissionGranted && androidApps.length === 0 && (
+          <div className="mt-3 rounded-xl border border-white/10 bg-[#09090b] px-3.5 py-2.5 text-xs text-white/60">
+            {androidTrackingMode === "during_study"
+              ? "No app usage logged during today's focus timer windows yet. Start a timer or switch to All Day mode above."
+              : "No phone app usage recorded yet today — switch to another app and return or tap Refresh to update."}
+          </div>
+        )}
 
         {setupRequired && (
           <div className="mt-3 rounded-xl border border-orange-500/30 bg-orange-500/10 p-3 text-xs text-orange-200">

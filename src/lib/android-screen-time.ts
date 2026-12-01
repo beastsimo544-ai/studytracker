@@ -11,6 +11,10 @@ import {
   type ClosedTimerWindow,
 } from "@/lib/timer-windows";
 
+export type AndroidTrackingMode = "all_day" | "during_study";
+
+const ANDROID_TRACKING_MODE_KEY = "studytracker_android_tracking_mode_v1";
+
 type NativeAppUsage = {
   id: string;
   name: string;
@@ -27,6 +31,7 @@ type NativeTodayUsageResult = {
 type ScreenTimePluginInterface = {
   checkPermission(): Promise<{ granted: boolean }>;
   openUsageAccessSettings(): Promise<void>;
+  openAppDetailsSettings(): Promise<void>;
   getTodayUsage(options?: {
     windows?: ClosedTimerWindow[];
   }): Promise<NativeTodayUsageResult>;
@@ -36,6 +41,25 @@ const ScreenTime = registerPlugin<ScreenTimePluginInterface>("ScreenTime");
 
 export function isAndroidNative(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android";
+}
+
+export function loadAndroidTrackingMode(): AndroidTrackingMode {
+  if (typeof window === "undefined") return "all_day";
+  try {
+    const raw = window.localStorage.getItem(ANDROID_TRACKING_MODE_KEY);
+    return raw === "during_study" ? "during_study" : "all_day";
+  } catch {
+    return "all_day";
+  }
+}
+
+export function saveAndroidTrackingMode(mode: AndroidTrackingMode): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(ANDROID_TRACKING_MODE_KEY, mode);
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 export async function checkAndroidUsagePermission(): Promise<boolean> {
@@ -53,7 +77,14 @@ export async function openAndroidUsageSettings(): Promise<void> {
   await ScreenTime.openUsageAccessSettings();
 }
 
-export async function getAndroidTodayUsage(): Promise<{
+export async function openAndroidAppInfoSettings(): Promise<void> {
+  if (!isAndroidNative()) return;
+  await ScreenTime.openAppDetailsSettings();
+}
+
+export async function getAndroidTodayUsage(options?: {
+  scope?: AndroidTrackingMode;
+}): Promise<{
   granted: boolean;
   dateKey: string;
   totalSeconds: number;
@@ -74,8 +105,12 @@ export async function getAndroidTodayUsage(): Promise<{
   }
 
   try {
-    const windows = getTodayTimerWindows();
-    const res = await ScreenTime.getTodayUsage({ windows });
+    const scope = options?.scope ?? loadAndroidTrackingMode();
+    const res =
+      scope === "during_study"
+        ? await ScreenTime.getTodayUsage({ windows: getTodayTimerWindows() })
+        : await ScreenTime.getTodayUsage({});
+
     const overrides = loadCategoryOverrides();
     const rawApps = Array.isArray(res?.apps) ? res.apps : [];
 
@@ -121,21 +156,31 @@ export async function getAndroidTodayUsage(): Promise<{
   }
 }
 
-export async function syncAndroidUsageToSupabase(userId: string): Promise<{
+export async function syncAndroidUsageToSupabase(
+  userId: string,
+  options?: { scope?: AndroidTrackingMode }
+): Promise<{
   granted: boolean;
   setupRequired: boolean;
+  syncError?: string;
   dateKey: string;
   totalSeconds: number;
   distractingSeconds: number;
   studySeconds: number;
   apps: TrackedAppEntry[];
 }> {
-  const usage = await getAndroidTodayUsage();
+  const scope = options?.scope ?? loadAndroidTrackingMode();
+  const usage = await getAndroidTodayUsage({ scope });
   if (!usage.granted) {
     return { ...usage, setupRequired: false };
   }
 
-  if (usage.totalSeconds === 0 && getTodayTimerWindows().length === 0) {
+  if (
+    (scope === "during_study" &&
+      usage.totalSeconds === 0 &&
+      getTodayTimerWindows().length === 0) ||
+    (scope === "all_day" && usage.totalSeconds === 0)
+  ) {
     return { ...usage, setupRequired: false };
   }
 
@@ -163,5 +208,6 @@ export async function syncAndroidUsageToSupabase(userId: string): Promise<{
   return {
     ...usage,
     setupRequired,
+    syncError: error && !setupRequired ? error.message : undefined,
   };
 }

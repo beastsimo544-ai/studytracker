@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import ChampionQuoteBanner from "@/components/champion-quote-banner";
 import ChallengesPanel from "@/components/challenges-panel";
+import GlobalDailyLeaderboard from "@/components/global-daily-leaderboard";
 import { useNotifications } from "@/components/notification-provider";
 import ProfileEffectOverlay, {
   ProfileEffectPill,
@@ -331,7 +332,25 @@ export default function FriendsPage() {
   const effectsDisabled = useEffectsDisabled();
   const avatarInputId = useId();
 
-  const [activeTab, setActiveTab] = useState<"friends" | "groups">("friends");
+  const [activeTab, setActiveTab] = useState<"friends" | "groups" | "global">(
+    "friends"
+  );
+
+  useEffect(() => {
+    let active = true;
+    const syncInitialTab = async () => {
+      await Promise.resolve();
+      if (!active || typeof window === "undefined") return;
+      const tabParam = new URLSearchParams(window.location.search).get("tab");
+      if (tabParam === "global" || tabParam === "groups") {
+        setActiveTab(tabParam);
+      }
+    };
+    void syncInitialTab();
+    return () => {
+      active = false;
+    };
+  }, []);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [myUsername, setMyUsername] = useState<string | null>(null);
   const [myAvatarUrl, setMyAvatarUrl] = useState<string | null>(null);
@@ -1033,6 +1052,28 @@ export default function FriendsPage() {
       ),
     [myEffectPref, myAchievements, myUnlockedChallengeEffects]
   );
+
+  const friendUserIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (!currentUserId) return ids;
+    for (const f of friendships) {
+      if (f.status === "accepted") {
+        ids.add(f.requester_id === currentUserId ? f.addressee_id : f.requester_id);
+      }
+    }
+    return ids;
+  }, [friendships, currentUserId]);
+
+  const pendingUserIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (!currentUserId) return ids;
+    for (const f of friendships) {
+      if (f.status === "pending") {
+        ids.add(f.requester_id === currentUserId ? f.addressee_id : f.requester_id);
+      }
+    }
+    return ids;
+  }, [friendships, currentUserId]);
 
   const acceptedFriendOptions = useMemo(() => {
     if (!currentUserId) return [];
@@ -1972,6 +2013,18 @@ export default function FriendsPage() {
             >
               Groups{myGroups.length > 0 ? ` (${myGroups.length})` : ""}
             </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab("global")}
+              className={`h-7 rounded-lg px-3.5 text-xs font-semibold transition ${
+                activeTab === "global"
+                  ? "bg-white text-black"
+                  : "text-white/60 hover:text-white"
+              }`}
+            >
+              Global Rank
+            </button>
           </div>
         </div>
       </div>
@@ -2414,6 +2467,15 @@ export default function FriendsPage() {
             )}
           </section>
         </>
+      ) : activeTab === "global" ? (
+        <GlobalDailyLeaderboard
+          currentUserId={currentUserId}
+          friendUserIds={friendUserIds}
+          pendingUserIds={pendingUserIds}
+          onSendFriendRequest={async (targetUserId) => {
+            await sendFriendRequest(targetUserId);
+          }}
+        />
       ) : (
         /* STUDY GROUPS TAB */
         <section className="mt-5 space-y-5 sm:mt-7">

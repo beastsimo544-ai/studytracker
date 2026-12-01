@@ -38,6 +38,11 @@ import java.util.Set;
 @CapacitorPlugin(name = "ScreenTime")
 public class ScreenTimePlugin extends Plugin {
 
+    private static final int EVENT_SCREEN_NON_INTERACTIVE = 16;
+    private static final int EVENT_KEYGUARD_SHOWN = 17;
+    private static final int EVENT_DEVICE_SHUTDOWN = 26;
+    private static final long MAX_OPEN_SESSION_MS = 4L * 60L * 60L * 1000L;
+
     private static final Set<String> IGNORED_PACKAGES = new HashSet<>();
 
     static {
@@ -138,6 +143,25 @@ public class ScreenTimePlugin extends Plugin {
         }
 
         call.resolve();
+    }
+
+    @PluginMethod
+    public void openAppDetailsSettings(PluginCall call) {
+        Context context = getContext();
+        if (context == null) {
+            call.reject("Android context unavailable");
+            return;
+        }
+
+        try {
+            Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            intent.setData(Uri.parse("package:" + context.getPackageName()));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+            call.resolve();
+        } catch (Exception err) {
+            call.reject("Could not open App Info settings: " + err.getMessage());
+        }
     }
 
     private void addClippedDuration(
@@ -246,7 +270,8 @@ public class ScreenTimePlugin extends Plugin {
         }
 
         Map<String, Long> durationMsByPackage = new HashMap<>();
-        Map<String, Long> activeStartByPackage = new HashMap<>();
+        String currentPkg = null;
+        long currentStartMs = 0L;
 
         UsageEvents events = usm.queryEvents(queryStart, queryEnd);
         if (events != null) {
@@ -254,49 +279,82 @@ public class ScreenTimePlugin extends Plugin {
             while (events.hasNextEvent()) {
                 events.getNextEvent(event);
                 String pkg = event.getPackageName();
-                if (isIgnoredSystemPackage(pkg)) continue;
-
+                long ts = event.getTimeStamp();
                 int type = event.getEventType();
+
                 boolean isResume = type == UsageEvents.Event.ACTIVITY_RESUMED
                     || type == UsageEvents.Event.MOVE_TO_FOREGROUND;
                 boolean isPause = type == UsageEvents.Event.ACTIVITY_PAUSED
                     || type == UsageEvents.Event.MOVE_TO_BACKGROUND
                     || type == UsageEvents.Event.ACTIVITY_STOPPED;
+                boolean isScreenOff = type == EVENT_SCREEN_NON_INTERACTIVE
+                    || type == EVENT_KEYGUARD_SHOWN
+                    || type == EVENT_DEVICE_SHUTDOWN;
 
-                if (isResume) {
-                    if (!activeStartByPackage.containsKey(pkg)) {
-                        activeStartByPackage.put(pkg, event.getTimeStamp());
-                    }
-                } else if (isPause) {
-                    Long startedAt = activeStartByPackage.remove(pkg);
-                    if (startedAt != null && event.getTimeStamp() > startedAt) {
+                if (isScreenOff) {
+                    if (currentPkg != null && !isIgnoredSystemPackage(currentPkg) && ts > currentStartMs) {
                         addClippedDuration(
                             durationMsByPackage,
-                            pkg,
-                            startedAt,
-                            event.getTimeStamp(),
+                            currentPkg,
+                            currentStartMs,
+                            ts,
                             mergedWindows
                         );
+                    }
+                    currentPkg = null;
+                    currentStartMs = 0L;
+                } else if (isResume) {
+                    if (currentPkg != null && !currentPkg.equals(pkg)) {
+                        if (!isIgnoredSystemPackage(currentPkg) && ts > currentStartMs) {
+                            addClippedDuration(
+                                durationMsByPackage,
+                                currentPkg,
+                                currentStartMs,
+                                ts,
+                                mergedWindows
+                            );
+                        }
+                        currentPkg = null;
+                        currentStartMs = 0L;
+                    }
+
+                    if (!isIgnoredSystemPackage(pkg) && currentPkg == null) {
+                        currentPkg = pkg;
+                        currentStartMs = ts;
+                    }
+                } else if (isPause) {
+                    if (currentPkg != null && currentPkg.equals(pkg)) {
+                        if (!isIgnoredSystemPackage(currentPkg) && ts > currentStartMs) {
+                            addClippedDuration(
+                                durationMsByPackage,
+                                currentPkg,
+                                currentStartMs,
+                                ts,
+                                mergedWindows
+                            );
+                        }
+                        currentPkg = null;
+                        currentStartMs = 0L;
                     }
                 }
             }
 
-            // Close any session currently in the foreground up to queryEnd
-            for (Map.Entry<String, Long> openEntry : activeStartByPackage.entrySet()) {
-                long startedAt = openEntry.getValue();
-                if (queryEnd > startedAt) {
+            // Close the active foreground app up to queryEnd (capped for safety)
+            if (currentPkg != null && !isIgnoredSystemPackage(currentPkg) && queryEnd > currentStartMs) {
+                long cappedEnd = Math.min(queryEnd, currentStartMs + MAX_OPEN_SESSION_MS);
+                if (cappedEnd > currentStartMs) {
                     addClippedDuration(
                         durationMsByPackage,
-                        openEntry.getKey(),
-                        startedAt,
-                        queryEnd,
+                        currentPkg,
+                        currentStartMs,
+                        cappedEnd,
                         mergedWindows
                     );
                 }
             }
         }
 
-        // Fallback only for unscoped whole-day queries where queryEvents is sparse
+        // Fallback for whole-day queries where queryEvents is sparse or OEM-restricted
         if (!hasExplicitWindows && durationMsByPackage.isEmpty()) {
             Map<String, UsageStats> stats = usm.queryAndAggregateUsageStats(startOfDayMs, nowMs);
             if (stats != null) {
@@ -312,10 +370,33 @@ public class ScreenTimePlugin extends Plugin {
             }
         }
 
+        if (!hasExplicitWindows && durationMsByPackage.isEmpty()) {
+            List<UsageStats> dailyStats = usm.queryUsageStats(
+                UsageStatsManager.INTERVAL_DAILY,
+                startOfDayMs,
+                nowMs
+            );
+            if (dailyStats != null) {
+                for (UsageStats stat : dailyStats) {
+                    if (stat == null) continue;
+                    if (stat.getLastTimeUsed() < startOfDayMs) continue;
+                    String pkg = stat.getPackageName();
+                    if (isIgnoredSystemPackage(pkg)) continue;
+                    long fgMs = stat.getTotalTimeInForeground();
+                    if (fgMs > 0) {
+                        durationMsByPackage.put(
+                            pkg,
+                            durationMsByPackage.getOrDefault(pkg, 0L) + fgMs
+                        );
+                    }
+                }
+            }
+        }
+
         PackageManager pm = context.getPackageManager();
         List<Map.Entry<String, Long>> entries = new ArrayList<>();
         long totalSeconds = 0L;
-        long minSeconds = hasExplicitWindows ? 3L : 10L;
+        long minSeconds = hasExplicitWindows ? 3L : 5L;
 
         for (Map.Entry<String, Long> entry : durationMsByPackage.entrySet()) {
             long secs = entry.getValue() / 1000L;

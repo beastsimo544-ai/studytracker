@@ -1,8 +1,8 @@
 {
-  "version": "1.1.0",
-  "buildCode": 2,
+  "version": "1.2.0",
+  "buildCode": 3,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Friend referral rewards, inline email editing, live friend study notifications, and automatic update alerts.",
-  "releasedAt": "2026-12-01T12:40:00Z"
+  "notes": "Fixed Android distraction tracker (All Day & Timer Only modes) and added Global Daily Rank leaderboard.",
+  "releasedAt": "2026-12-01T15:19:00Z"
 }

@@ -82,6 +82,12 @@ const DISTRACTING_KEYWORDS = [
   "hulu",
   "hbomax",
   "max.com",
+  "ss.android.ugc.trill",
+  "zhiliaoapp",
+  "callofduty",
+  "facebook.orca",
+  "instagram.barcelona",
+  "twitter.android",
 ];
 
 const STUDY_KEYWORDS = [

@@ -813,7 +813,15 @@ export default function Dashboard() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/friends?tab=global"
+            className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-white/15 bg-[#111113] px-3.5 text-xs font-semibold text-white/90 transition hover:border-white/30 hover:bg-white/[0.06] sm:h-11 sm:px-4 sm:text-sm"
+          >
+            <span aria-hidden="true">🌍</span>
+            <span>Global Rank</span>
+          </Link>
+
           <button
             type="button"
             onClick={() => setShowShareCard(true)}
