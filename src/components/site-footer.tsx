@@ -40,7 +40,7 @@ export default function SiteFooter() {
           </p>
         </div>
 
-        <div className="grid grid-cols-2 gap-8 sm:gap-12">
+        <div className="grid grid-cols-3 gap-6 sm:gap-10">
           <div className="space-y-2">
             <h3 className="text-[11px] font-semibold tracking-wider uppercase text-white/80">
               Product
@@ -68,6 +68,29 @@ export default function SiteFooter() {
               </li>
               <li>
                 <FeedbackTriggerLink />
+              </li>
+            </ul>
+          </div>
+
+          <div className="space-y-2">
+            <h3 className="text-[11px] font-semibold tracking-wider uppercase text-white/80">
+              Features
+            </h3>
+            <ul className="space-y-1.5">
+              <li>
+                <Link href="/pomodoro-timer" className="hover:text-white">
+                  Pomodoro Timer
+                </Link>
+              </li>
+              <li>
+                <Link href="/study-with-friends" className="hover:text-white">
+                  Study With Friends
+                </Link>
+              </li>
+              <li>
+                <Link href="/exam-countdown" className="hover:text-white">
+                  Exam Countdown
+                </Link>
               </li>
             </ul>
           </div>

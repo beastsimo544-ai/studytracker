@@ -26,36 +26,52 @@ export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
     default:
-      "StudyTracker — Study Time Tracker, Pomodoro Timer & Friends Leaderboard",
+      "StudyTracker — Free Study Tracker, Pomodoro Timer & Friends Leaderboard",
     template: "%s | StudyTracker",
   },
   description:
-    "Online study tracker and Android app for students. Track study hours by subject, focus with Pomodoro & Zen timers, guard screen time, count down to exams, and compete with friends on live leaderboards.",
+    "The free studying tracker and focus app for students on Web and Android. Track study hours by subject, run Pomodoro timers with calm break alarms, guard distractions, count down to exams, and compete on live friend leaderboards.",
   keywords: [
     "study tracker",
+    "studying tracker",
+    "studyingtracker",
     "study time tracker",
     "free study tracker",
     "study timer",
     "pomodoro study timer",
+    "pomodoro timer for studying",
+    "50 10 pomodoro timer",
+    "study with friends app",
     "study with friends leaderboard",
+    "study hour tracker",
     "student productivity app",
     "exam countdown tracker",
+    "study streak tracker",
     "studytracker android app",
     "suivi temps d'étude",
   ],
   applicationName: "StudyTracker",
-  alternates: {
-    canonical: "/",
-  },
+  authors: [{ name: "StudyTracker", url: SITE_URL }],
+  creator: "StudyTracker",
+  publisher: "StudyTracker",
+  category: "education",
+  manifest: "/manifest.webmanifest",
   openGraph: {
     type: "website",
+    locale: "en_US",
     url: SITE_URL,
     siteName: "StudyTracker",
     title:
-      "StudyTracker — Study Time Tracker, Pomodoro Timer & Friends Leaderboard",
+      "StudyTracker — Free Study Tracker, Pomodoro Timer & Friends Leaderboard",
     description:
-      "Track study hours by subject, stay consistent with streaks & Pomodoro blocks, and see what your friends are studying live.",
+      "Track study hours by subject, run Pomodoro blocks with calm break alarms, review Session Rapport distraction stats, and see what your friends are studying live.",
     images: [
+      {
+        url: "/og-image.png",
+        width: 1200,
+        height: 630,
+        alt: "StudyTracker — Free Study Tracker, Pomodoro Timer & Friends Leaderboard",
+      },
       {
         url: "/playstore-icon-512.png",
         width: 512,
@@ -65,12 +81,12 @@ export const metadata: Metadata = {
     ],
   },
   twitter: {
-    card: "summary",
+    card: "summary_large_image",
     title:
-      "StudyTracker — Study Time Tracker, Pomodoro Timer & Friends Leaderboard",
+      "StudyTracker — Free Study Tracker, Pomodoro Timer & Friends Leaderboard",
     description:
-      "Track study hours, focus with Pomodoro & Zen Mode, and compete on daily & weekly study leaderboards with friends.",
-    images: ["/playstore-icon-512.png"],
+      "Track study hours, focus with Pomodoro & Focus Mode, set calm break alarms, and compete on daily & weekly study leaderboards with friends.",
+    images: ["/og-image.png"],
   },
   robots: {
     index: true,
@@ -80,6 +96,7 @@ export const metadata: Metadata = {
       follow: true,
       "max-snippet": -1,
       "max-image-preview": "large",
+      "max-video-preview": -1,
     },
   },
   verification: process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION

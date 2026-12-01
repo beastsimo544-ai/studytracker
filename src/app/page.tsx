@@ -1,23 +1,35 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import MobileAppEntry from "@/components/mobile-app-entry";
 import PricingPlans from "@/components/pricing-plans";
 import SiteFooter from "@/components/site-footer";
 import { PRICING, SITE_URL } from "@/lib/site-config";
 
+export const metadata: Metadata = {
+  alternates: {
+    canonical: "/",
+  },
+};
+
 const FAQS = [
   {
     question: "Is StudyTracker free to use?",
-    answer: `Yes! StudyTracker's Free plan lets you track study time, run Pomodoro and Focus Mode timers, build daily streaks, and join friend leaderboards at no cost. You can optionally upgrade to StudyTracker Pro (${PRICING.pro.monthlyPriceLabel}/month or ${PRICING.pro.yearlyPriceLabel}/year) for unlimited subjects, advanced analytics, Screen Time Guard, and custom profile effects.`,
+    answer: `Yes! StudyTracker's Free plan lets you track study time, run Pomodoro and Focus Mode timers, set calm break alarms, build daily streaks, and join friend leaderboards at no cost. You can optionally upgrade to StudyTracker Pro (${PRICING.pro.monthlyPriceLabel}/month or ${PRICING.pro.yearlyPriceLabel}/year) for unlimited subjects, advanced analytics, Screen Time Guard, and custom profile effects.`,
   },
   {
-    question: "Does StudyTracker include a Pomodoro timer and Focus Mode?",
+    question: "Does StudyTracker include a Pomodoro timer and break alarms?",
     answer:
-      "Yes. Switch between an open-ended Stopwatch, customizable Pomodoro focus/break blocks (25/5, 50/10, or custom), and a pure black full-screen Focus Mode.",
+      "Yes. Switch between an open-ended Stopwatch, customizable Pomodoro focus/break blocks (25/5, 50/10, or custom), and a pure black full-screen Focus Mode. After finishing a session, you get an instant Session Rapport and can start a calm break alarm that reminds you on both Web and Android.",
   },
   {
-    question: "Can I track study hours with my friends?",
+    question: "Can I track study hours and compete with friends?",
     answer:
-      "Yes! Pick a unique @username, add friends, see a live indicator when friends are studying right now, and compare daily and weekly study leaderboards.",
+      "Yes! Pick a unique @username, add friends, receive live notifications showing who started studying and their daily & weekly hours, join study groups with invite codes, and compete in Friend & Group Challenges to unlock animated profile effects.",
+  },
+  {
+    question: "How does Screen Time Guard and Session Rapport work?",
+    answer:
+      "When paired with the Chrome extension or Android APK, StudyTracker measures distracting vs. study time only while your timer is active, showing your focus purity score and daily goal progress right inside your post-session Session Rapport.",
   },
   {
     question: "How do billing, taxes, and refunds work?",
@@ -27,11 +39,27 @@ const FAQS = [
   {
     question: "Can I export my study history to Excel or Google Sheets?",
     answer:
-      "Yes. Export your study sessions, subjects, durations, and notes to a clean UTF-8 CSV file anytime from History or Settings.",
+      "Yes. Export your study sessions, subjects, durations, and notes to a clean UTF-8 CSV file anytime from History or Settings on both Web and Android.",
   },
 ];
 
 export default function Home() {
+  const websiteSchema = {
+    "@context": "https://schema.org",
+    "@type": "WebSite",
+    name: "StudyTracker",
+    alternateName: ["StudyingTracker", "Study Tracker", "Studying Tracker"],
+    url: SITE_URL,
+  };
+
+  const organizationSchema = {
+    "@context": "https://schema.org",
+    "@type": "Organization",
+    name: "StudyTracker",
+    url: SITE_URL,
+    logo: `${SITE_URL}/playstore-icon-512.png`,
+  };
+
   const softwareSchema = {
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
@@ -40,8 +68,17 @@ export default function Home() {
     operatingSystem: "Web, Android",
     url: SITE_URL,
     downloadUrl: `${SITE_URL}/StudyTracker.apk`,
+    screenshot: `${SITE_URL}/og-image.png`,
     description:
-      "Study time tracker with Pomodoro timer, color-coded subjects, daily study streaks, exam countdowns, screen-time guard, CSV export, and live friends leaderboards.",
+      "Free studying tracker and Pomodoro study timer with post-session Session Rapport, calm break alarms, color-coded subjects, daily study streaks, exam countdowns, screen-time guard, CSV export, and live friends leaderboards.",
+    featureList: [
+      "Stopwatch, Pomodoro (25/5, 50/10, custom) & full-screen Focus Mode",
+      "Post-session Session Rapport with focus purity & distraction breakdown",
+      "Calm ambient break alarm reminders across Web & Android",
+      "Color-coded subjects, daily study streaks & exam countdowns",
+      "Live friend studying alerts, groups & challenges",
+      "Screen Time Guard (Chrome extension + Android app sync) & CSV export",
+    ],
     offers: [
       {
         "@type": "Offer",
@@ -79,14 +116,19 @@ export default function Home() {
             <script
               type="application/ld+json"
               dangerouslySetInnerHTML={{
-                __html: JSON.stringify([softwareSchema, faqSchema]),
+                __html: JSON.stringify([
+                  websiteSchema,
+                  organizationSchema,
+                  softwareSchema,
+                  faqSchema,
+                ]),
               }}
             />
 
             {/* HERO SECTION */}
             <section className="flex flex-col items-center justify-center py-12 text-center sm:py-20">
               <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-[11px] font-semibold tracking-wide text-emerald-300">
-                Web &amp; Android Study App
+                Free Studying Tracker &middot; Web &amp; Android App
               </span>
 
               <h1 className="mt-4 max-w-2xl text-3xl font-bold tracking-tight sm:text-5xl sm:leading-[1.12]">
@@ -95,8 +137,8 @@ export default function Home() {
 
               <p className="mt-4 max-w-xl text-sm leading-relaxed text-white/60 sm:text-base">
                 Track study hours by subject, stay focused with Pomodoro &amp;
-                Zen timers, count down to exams, and stay motivated on live
-                leaderboards with friends.
+                Zen timers, review your post-session focus rapport with calm
+                break alarms, and compete on live leaderboards with friends.
               </p>
 
               <div className="mt-7 flex w-full max-w-xs flex-col items-center justify-center gap-2.5 sm:w-auto sm:max-w-none sm:flex-row sm:gap-3">
@@ -104,7 +146,7 @@ export default function Home() {
                   href="/timer"
                   className="flex h-11 w-full items-center justify-center rounded-xl bg-white px-6 text-sm font-semibold text-black transition hover:bg-white/90 sm:w-auto"
                 >
-                  Start Studying
+                  Start Studying Free
                 </Link>
 
                 <Link
@@ -143,51 +185,126 @@ export default function Home() {
                   {
                     icon: "⏱️",
                     title: "Stopwatch, Pomodoro & Focus Mode",
-                    desc: "Open-ended timing, 25/5 or 50/10 Pomodoro blocks with background notifications, or 1-click full-screen Focus Mode.",
+                    desc: "Open-ended timing, 25/5 or 50/10 Pomodoro blocks, full-screen Focus Mode, and calm ambient break alarms across Web and Android.",
+                    href: "/pomodoro-timer",
+                    linkLabel: "Explore Pomodoro timer",
                   },
                   {
                     icon: "🟢",
-                    title: "Study With Friends & Live Status",
-                    desc: "Add classmates by @username, see a live badge when friends are studying right now, and compare daily & weekly totals.",
+                    title: "Study With Friends & Challenges",
+                    desc: "Get live notifications when friends start studying (with today & weekly totals), climb leaderboards, and race in challenges.",
+                    href: "/study-with-friends",
+                    linkLabel: "See friend features",
+                  },
+                  {
+                    icon: "📈",
+                    title: "Session Rapport & Purity Score",
+                    desc: "Every completed session shows exact focus duration, distraction time, focus purity ring, and daily goal progress.",
+                    href: "/timer",
+                    linkLabel: "Launch timer",
                   },
                   {
                     icon: "🎨",
                     title: "Color-Coded Subjects & Analytics",
-                    desc: "Organize courses by color and visualize progress across weekly stacked charts, monthly trends, and 24-hour study charts.",
-                  },
-                  {
-                    icon: "🔥",
-                    title: "Streaks, Reminders & Badges",
-                    desc: "Build daily study habits with automatic streak tracking, evening streak-saver alerts, and 8 unlockable badges.",
+                    desc: "Organize courses by color and visualize progress across weekly stacked charts, monthly trends, and 24-hour heatmaps.",
+                    href: "/register",
+                    linkLabel: "Create free account",
                   },
                   {
                     icon: "📅",
-                    title: "Exam Countdowns & Session Notes",
-                    desc: "Pin upcoming exam dates to your dashboard, attach notes to sessions, and log past offline study hours anytime.",
+                    title: "Exam Countdowns & Study Streaks",
+                    desc: "Pin upcoming exam dates with morning reminders, keep daily study streaks alive, and attach notes to every session.",
+                    href: "/exam-countdown",
+                    linkLabel: "About exam tracking",
                   },
                   {
                     icon: "📊",
                     title: "Screen Time Guard & CSV Export",
-                    desc: "Monitor distracting apps or websites during focus timers and export your full study history to Excel-ready CSV.",
+                    desc: "Monitor distracting apps or websites only during active timers and export your full study log to Excel-ready CSV.",
+                    href: "/download",
+                    linkLabel: "Get Android & Chrome tools",
                   },
                 ].map((f) => (
                   <article
                     key={f.title}
-                    className="rounded-2xl border border-white/[0.08] bg-[#111113] p-5"
+                    className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-5"
                   >
-                    <div className="flex items-center gap-2.5">
-                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/[0.06] text-sm">
-                        {f.icon}
-                      </span>
-                      <h3 className="text-sm font-semibold sm:text-base">
-                        {f.title}
-                      </h3>
+                    <div>
+                      <div className="flex items-center gap-2.5">
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/[0.06] text-sm">
+                          {f.icon}
+                        </span>
+                        <h3 className="text-sm font-semibold sm:text-base">
+                          {f.title}
+                        </h3>
+                      </div>
+                      <p className="mt-2.5 text-xs leading-relaxed text-white/60 sm:text-sm">
+                        {f.desc}
+                      </p>
                     </div>
-                    <p className="mt-2.5 text-xs leading-relaxed text-white/60 sm:text-sm">
-                      {f.desc}
-                    </p>
+                    <Link
+                      href={f.href}
+                      className="mt-3.5 inline-flex text-xs font-medium text-emerald-300/90 hover:text-emerald-200 hover:underline"
+                    >
+                      {f.linkLabel} &rarr;
+                    </Link>
                   </article>
                 ))}
+              </div>
+            </section>
+
+            {/* HOW IT WORKS */}
+            <section
+              aria-labelledby="how-it-works-heading"
+              className="py-8 sm:py-12"
+            >
+              <div className="rounded-3xl border border-white/[0.08] bg-[#111113] p-6 sm:p-8">
+                <div className="text-center">
+                  <h2
+                    id="how-it-works-heading"
+                    className="text-xl font-bold tracking-tight sm:text-2xl"
+                  >
+                    How StudyTracker Works in 3 Steps
+                  </h2>
+                  <p className="mt-1.5 text-xs text-white/55 sm:text-sm">
+                    Built to remove friction from sitting down and locking in.
+                  </p>
+                </div>
+
+                <div className="mt-7 grid gap-4 md:grid-cols-3">
+                  {[
+                    {
+                      step: "01",
+                      title: "Choose a subject & lock in",
+                      body: "Start a Stopwatch, 25/5, or 50/10 Pomodoro block on Web or Android. Your friends see you studying live.",
+                    },
+                    {
+                      step: "02",
+                      title: "Get your Session Rapport",
+                      body: "Finish to see studied time, distraction minutes, daily goal percentage, and optionally start a calm break alarm.",
+                    },
+                    {
+                      step: "03",
+                      title: "Build streaks & climb leaderboards",
+                      body: "Keep your daily study streak alive, count down to exams, and race friends or groups in study challenges.",
+                    },
+                  ].map((item) => (
+                    <div
+                      key={item.step}
+                      className="rounded-2xl border border-white/[0.06] bg-[#09090b] p-4 sm:p-5"
+                    >
+                      <span className="font-mono text-xs font-bold text-emerald-300">
+                        STEP {item.step}
+                      </span>
+                      <h3 className="mt-1.5 text-sm font-semibold text-white sm:text-base">
+                        {item.title}
+                      </h3>
+                      <p className="mt-1.5 text-xs leading-relaxed text-white/60 sm:text-sm">
+                        {item.body}
+                      </p>
+                    </div>
+                  ))}
+                </div>
               </div>
             </section>
 

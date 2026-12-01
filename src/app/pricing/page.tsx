@@ -2,14 +2,21 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import PricingPlans from "@/components/pricing-plans";
 import SiteFooter from "@/components/site-footer";
-import { PRICING, SUPPORT_EMAIL } from "@/lib/site-config";
+import { PRICING, SITE_URL, SUPPORT_EMAIL } from "@/lib/site-config";
 
 export const metadata: Metadata = {
-  title: "Pricing",
+  title: "Pricing — Free vs. StudyTracker Pro",
   description:
-    "Compare StudyTracker Free and StudyTracker Pro ($3/month or $30/year). Track study hours, Pomodoro blocks, screen-time guard, and friend leaderboards.",
+    "Compare StudyTracker Free and StudyTracker Pro ($3/month or $30/year). Track study hours, Pomodoro blocks, calm break alarms, screen-time guard, and friend leaderboards.",
   alternates: {
     canonical: "/pricing",
+  },
+  openGraph: {
+    title: "Pricing — StudyTracker Free vs. StudyTracker Pro",
+    description:
+      "Start free forever, or upgrade to StudyTracker Pro ($3/mo or $30/yr) for unlimited subjects, advanced charts, Screen Time Guard, and custom effects.",
+    url: `${SITE_URL}/pricing`,
+    images: [{ url: "/og-image.png", width: 1200, height: 630 }],
   },
 };
 
@@ -40,9 +47,28 @@ const BILLING_FAQS = [
 ];
 
 export default function PricingPage() {
+  const faqSchema = {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: BILLING_FAQS.map((item) => ({
+      "@type": "Question",
+      name: item.question,
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: item.answer,
+      },
+    })),
+  };
+
   return (
     <div className="flex flex-1 flex-col">
       <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 sm:px-6 sm:py-14">
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify(faqSchema),
+          }}
+        />
         {/* Header */}
         <section className="mx-auto max-w-2xl text-center">
           <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-[11px] font-semibold tracking-wide text-emerald-300">
