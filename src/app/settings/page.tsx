@@ -39,11 +39,13 @@ import {
   sendInstantSystemNotification,
   type NotificationPrefs,
 } from "@/lib/notifications";
+import { CURRENT_APP_VERSION } from "@/lib/app-version";
 import { supabase } from "@/lib/supabase";
 
 export default function SettingsPage() {
   const router = useRouter();
-  const { toast } = useNotifications();
+  const { toast, availableUpdate, checkForAppUpdate } = useNotifications();
+  const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
   const effectsDisabled = useEffectsDisabled();
   const avatarInputId = useId();
 
@@ -1003,7 +1005,7 @@ export default function SettingsPage() {
           </div>
 
           {/* Live Friend Activity */}
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center justify-between gap-3 border-b border-white/[0.08] pb-3.5">
             <div className="min-w-0 flex-1">
               <p className="text-sm font-medium">Live Friend Study Alerts</p>
               <p className="text-xs text-white/50">
@@ -1026,6 +1028,61 @@ export default function SettingsPage() {
             >
               {notifPrefs.friendLiveAlertsEnabled ? "On" : "Off"}
             </button>
+          </div>
+
+          {/* App Update Reminders */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium">App Update Reminders</p>
+              <p className="text-xs text-white/50">
+                Remind via notification whenever a newer version of StudyTracker
+                is released. Current version:{" "}
+                <span className="font-mono text-white/80">
+                  v{CURRENT_APP_VERSION}
+                </span>
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {availableUpdate ? (
+                <Link
+                  href="/download"
+                  className="inline-flex h-8 items-center rounded-xl border border-sky-400/40 bg-sky-400/15 px-3 text-xs font-semibold text-sky-200 transition hover:bg-sky-400/25"
+                >
+                  Update to v{availableUpdate.version} &rarr;
+                </Link>
+              ) : (
+                <button
+                  type="button"
+                  disabled={isCheckingUpdate}
+                  onClick={async () => {
+                    if (isCheckingUpdate) return;
+                    setIsCheckingUpdate(true);
+                    await checkForAppUpdate({ manual: true });
+                    setIsCheckingUpdate(false);
+                  }}
+                  className="h-8 rounded-xl border border-white/15 bg-[#09090b] px-3 text-xs font-medium text-white/75 transition hover:border-white/30 hover:text-white disabled:opacity-50"
+                >
+                  {isCheckingUpdate ? "Checking..." : "Check for Updates"}
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() =>
+                  updatePref({
+                    appUpdateAlertsEnabled: !notifPrefs.appUpdateAlertsEnabled,
+                  })
+                }
+                className={`h-8 min-w-[52px] shrink-0 rounded-full px-3 text-xs font-semibold transition ${
+                  notifPrefs.appUpdateAlertsEnabled
+                    ? "bg-emerald-400 text-black"
+                    : "border border-white/15 bg-[#09090b] text-white/60"
+                }`}
+              >
+                {notifPrefs.appUpdateAlertsEnabled ? "On" : "Off"}
+              </button>
+            </div>
           </div>
         </div>
       </section>

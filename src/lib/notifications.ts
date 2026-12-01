@@ -10,6 +10,7 @@ export type NotificationPrefs = {
   streakSaverEnabled: boolean;
   examRemindersEnabled: boolean;
   friendLiveAlertsEnabled: boolean;
+  appUpdateAlertsEnabled: boolean;
 };
 
 export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
@@ -18,6 +19,7 @@ export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
   streakSaverEnabled: true,
   examRemindersEnabled: true,
   friendLiveAlertsEnabled: true,
+  appUpdateAlertsEnabled: true,
 };
 
 const PREFS_STORAGE_KEY = "studyNotificationPrefs";
@@ -28,6 +30,7 @@ const ID_POMODORO_END = 1002;
 const ID_BREAK_ALARM = 1003;
 const ID_DAILY_REMINDER = 2001;
 const ID_STREAK_SAVER = 2002;
+const ID_APP_UPDATE = 2003;
 const ID_EXAM_BASE = 3000;
 const ID_EXAM_MAX = 3099;
 
@@ -71,6 +74,10 @@ export function loadNotificationPrefs(): NotificationPrefs {
         typeof parsed.friendLiveAlertsEnabled === "boolean"
           ? parsed.friendLiveAlertsEnabled
           : DEFAULT_NOTIFICATION_PREFS.friendLiveAlertsEnabled,
+      appUpdateAlertsEnabled:
+        typeof parsed.appUpdateAlertsEnabled === "boolean"
+          ? parsed.appUpdateAlertsEnabled
+          : DEFAULT_NOTIFICATION_PREFS.appUpdateAlertsEnabled,
     };
   } catch {
     return DEFAULT_NOTIFICATION_PREFS;
@@ -131,6 +138,7 @@ export async function sendInstantSystemNotification(options: {
   title: string;
   body: string;
   id?: number;
+  extra?: Record<string, unknown>;
 }) {
   if (typeof window === "undefined") return;
 
@@ -148,6 +156,7 @@ export async function sendInstantSystemNotification(options: {
             title: options.title,
             body: options.body,
             schedule: { at: new Date(Date.now() + 250) },
+            ...(options.extra ? { extra: options.extra } : {}),
           },
         ],
       });
@@ -167,6 +176,28 @@ export async function sendInstantSystemNotification(options: {
       // Ignore browser notification errors
     }
   }
+}
+
+export async function sendAppUpdateSystemNotification(options: {
+  version: string;
+  notes?: string;
+  apkUrl: string;
+}) {
+  const title = `StudyTracker Update Available (v${options.version}) ⬆️`;
+  const body = options.notes
+    ? `Tap to download the latest update: ${options.notes}`
+    : "A new version of StudyTracker is ready. Tap to download the latest update.";
+
+  await sendInstantSystemNotification({
+    id: ID_APP_UPDATE,
+    title,
+    body,
+    extra: {
+      type: "app_update",
+      apkUrl: options.apkUrl,
+      version: options.version,
+    },
+  });
 }
 
 export async function showOngoingTimerNotification(

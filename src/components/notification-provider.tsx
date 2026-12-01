@@ -20,6 +20,14 @@ import {
 } from "@/components/break-alarm-overlay";
 import { evaluateAchievements } from "@/lib/achievements";
 import {
+  CURRENT_APP_VERSION,
+  fetchLatestAppVersion,
+  isNewerAppVersion,
+  markUpdateReminded,
+  shouldRemindForUpdate,
+  type AppVersionManifest,
+} from "@/lib/app-version";
+import {
   primeCalmAlarmAudio,
   startCalmAlarmMusic,
   stopCalmAlarmMusic,
@@ -29,6 +37,7 @@ import {
   formatBreakDurationLabel,
   loadNotificationPrefs,
   scheduleBreakAlarmNotification,
+  sendAppUpdateSystemNotification,
   sendInstantSystemNotification,
   syncDailyAndStreakSchedules,
   syncExamReminderSchedules,
@@ -64,7 +73,13 @@ export type AppNotification = {
   read: boolean;
 };
 
-type ToastVariant = "success" | "error" | "info" | "achievement" | "friend_live";
+type ToastVariant =
+  | "success"
+  | "error"
+  | "info"
+  | "achievement"
+  | "friend_live"
+  | "update";
 
 type ToastItem = {
   id: string;
@@ -88,6 +103,10 @@ type NotificationContextValue = {
   };
   checkNewAchievements: () => Promise<void>;
   refreshSchedules: () => Promise<void>;
+  availableUpdate: AppVersionManifest | null;
+  checkForAppUpdate: (options?: {
+    manual?: boolean;
+  }) => Promise<AppVersionManifest | null>;
   breakAlarm: BreakAlarmState | null;
   startBreakAlarm: (options: {
     durationMinutes: number;
@@ -303,6 +322,8 @@ export default function NotificationProvider({
   const [breakAlarm, setBreakAlarm] = useState<BreakAlarmState | null>(null);
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [availableUpdate, setAvailableUpdate] =
+    useState<AppVersionManifest | null>(null);
 
   const userIdRef = useRef<string | null>(null);
   const prefsRef = useRef<NotificationPrefs>(loadNotificationPrefs());
@@ -310,6 +331,7 @@ export default function NotificationProvider({
   const friendLiveSeenRef = useRef<Record<string, string>>({});
   const breakAlarmRef = useRef<BreakAlarmState | null>(null);
   const triggeredAlarmIdRef = useRef<string | null>(null);
+  const lastUpdateCheckAtRef = useRef<number>(0);
 
   useEffect(() => {
     userIdRef.current = userId;
@@ -331,7 +353,8 @@ export default function NotificationProvider({
       const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       setToasts((prev) => [...prev.slice(-3), { id, variant, title, body, href }]);
 
-      const durationMs = variant === "friend_live" ? 6500 : 4500;
+      const durationMs =
+        variant === "update" ? 8000 : variant === "friend_live" ? 6500 : 4500;
       setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
       }, durationMs);
@@ -718,6 +741,8 @@ export default function NotificationProvider({
           } else {
             router.push("/timer");
           }
+        } else if (extra?.type === "app_update") {
+          router.push("/download");
         }
       }
     );
@@ -727,6 +752,119 @@ export default function NotificationProvider({
       void listenerPromise.then((handle) => handle.remove()).catch(() => {});
     };
   }, [router, triggerBreakAlarm]);
+
+  const checkForAppUpdate = useCallback(
+    async (options?: { manual?: boolean }): Promise<AppVersionManifest | null> => {
+      if (typeof window === "undefined") return null;
+
+      const now = Date.now();
+      if (!options?.manual && now - lastUpdateCheckAtRef.current < 15 * 60 * 1000) {
+        return null;
+      }
+      lastUpdateCheckAtRef.current = now;
+
+      const remote = await fetchLatestAppVersion();
+      if (!remote) {
+        if (options?.manual) {
+          pushToast(
+            "info",
+            "Could not check for updates",
+            "Check your internet connection and try again."
+          );
+        }
+        return null;
+      }
+
+      if (!isNewerAppVersion(remote)) {
+        setAvailableUpdate(null);
+        if (options?.manual) {
+          pushToast(
+            "success",
+            "You're up to date!",
+            `StudyTracker v${CURRENT_APP_VERSION} is the latest version.`
+          );
+        }
+        return null;
+      }
+
+      setAvailableUpdate(remote);
+      const isNative = Capacitor.isNativePlatform();
+
+      if (userIdRef.current) {
+        upsertNotification(userIdRef.current, {
+          id: `app_update_v${remote.buildCode}`,
+          icon: "⬆️",
+          title: `Update Available (v${remote.version})`,
+          body: isNative
+            ? remote.notes
+              ? `Tap to download the new Android APK. ${remote.notes}`
+              : "A new StudyTracker APK is ready. Tap to download & install."
+            : "A newer version of StudyTracker is live. Refresh to get the latest features.",
+          href: "/download",
+        });
+      }
+
+      if (
+        options?.manual ||
+        (prefsRef.current.appUpdateAlertsEnabled &&
+          shouldRemindForUpdate(remote.buildCode))
+      ) {
+        markUpdateReminded(remote.buildCode);
+        pushToast(
+          "update",
+          `Update Available (v${remote.version})`,
+          isNative
+            ? "Tap to download and install the latest StudyTracker APK."
+            : "Tap to refresh StudyTracker to the newest version.",
+          isNative ? "/download" : undefined
+        );
+
+        if (isNative || (typeof document !== "undefined" && document.hidden)) {
+          void sendAppUpdateSystemNotification({
+            version: remote.version,
+            notes: remote.notes,
+            apkUrl: remote.apkUrl,
+          });
+        }
+      }
+
+      return remote;
+    },
+    [pushToast, upsertNotification]
+  );
+
+  useEffect(() => {
+    const initialTimer = window.setTimeout(() => {
+      void checkForAppUpdate();
+    }, 2500);
+
+    const handleVisibleCheck = () => {
+      if (
+        typeof document !== "undefined" &&
+        document.visibilityState === "visible"
+      ) {
+        void checkForAppUpdate();
+      }
+    };
+
+    const handleFocusCheck = () => {
+      void checkForAppUpdate();
+    };
+
+    document.addEventListener("visibilitychange", handleVisibleCheck);
+    window.addEventListener("focus", handleFocusCheck);
+
+    const interval = window.setInterval(() => {
+      void checkForAppUpdate();
+    }, 30 * 60 * 1000);
+
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", handleVisibleCheck);
+      window.removeEventListener("focus", handleFocusCheck);
+    };
+  }, [checkForAppUpdate]);
 
   const markAsRead = useCallback(
     (id: string) => {
@@ -1493,6 +1631,8 @@ export default function NotificationProvider({
       toast: toastApi,
       checkNewAchievements,
       refreshSchedules,
+      availableUpdate,
+      checkForAppUpdate,
       breakAlarm,
       startBreakAlarm,
       cancelBreakAlarm,
@@ -1507,6 +1647,8 @@ export default function NotificationProvider({
       toastApi,
       checkNewAchievements,
       refreshSchedules,
+      availableUpdate,
+      checkForAppUpdate,
       breakAlarm,
       startBreakAlarm,
       cancelBreakAlarm,
@@ -1556,6 +1698,9 @@ export default function NotificationProvider({
             } else if (item.variant === "achievement") {
               borderClass =
                 "border-amber-500/45 bg-[#221a0c]/95 text-amber-100";
+            } else if (item.variant === "update") {
+              borderClass =
+                "border-sky-400/45 bg-[#0b1724]/95 text-sky-50 shadow-[0_14px_40px_-10px_rgba(56,189,248,0.28)]";
             }
 
             const inner = (
@@ -1571,6 +1716,13 @@ export default function NotificationProvider({
                       </span>
                       <span className="text-[10px] font-semibold uppercase tracking-wider text-emerald-300">
                         Friend Studying Live
+                      </span>
+                    </div>
+                  )}
+                  {item.variant === "update" && (
+                    <div className="mb-1 flex items-center gap-1.5">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-sky-300">
+                        ⬆️ App Update Ready
                       </span>
                     </div>
                   )}
@@ -1604,6 +1756,20 @@ export default function NotificationProvider({
               >
                 {inner}
               </Link>
+            ) : item.variant === "update" ? (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  dismissToast(item.id);
+                  if (typeof window !== "undefined") {
+                    window.location.reload();
+                  }
+                }}
+                className="w-full text-left"
+              >
+                {inner}
+              </button>
             ) : (
               <div key={item.id} className="w-full">
                 {inner}

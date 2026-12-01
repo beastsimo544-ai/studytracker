@@ -5,10 +5,12 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
 import SiteFooter from "@/components/site-footer";
+import { CURRENT_APP_VERSION } from "@/lib/app-version";
 
 export default function DownloadPage() {
-  const { toast } = useNotifications();
+  const { toast, availableUpdate, checkForAppUpdate } = useNotifications();
   const [isNativeApp, setIsNativeApp] = useState(false);
+  const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
 
   useEffect(() => {
     const detectPlatform = async () => {
@@ -34,6 +36,15 @@ export default function DownloadPage() {
     }
   };
 
+  const handleManualUpdateCheck = async () => {
+    if (isCheckingUpdate) return;
+    setIsCheckingUpdate(true);
+    await checkForAppUpdate({ manual: true });
+    setIsCheckingUpdate(false);
+  };
+
+  const displayVersion = availableUpdate?.version ?? CURRENT_APP_VERSION;
+
   return (
     <div className="flex flex-1 flex-col">
       <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-6 sm:px-6 sm:py-12">
@@ -50,10 +61,10 @@ export default function DownloadPage() {
           <div className="flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
-                Android App · v1.0
+                Android App &middot; v{displayVersion}
               </span>
               <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[11px] text-white/60">
-                Android 7.0+ · ~5.3 MB
+                Android 7.0+ &middot; ~6.7 MB
               </span>
             </div>
 
@@ -70,25 +81,78 @@ export default function DownloadPage() {
         </div>
 
         {isNativeApp ? (
-          <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-4">
-            <div>
-              <p className="text-xs font-semibold text-emerald-300 sm:text-sm">
-                You&apos;re using the StudyTracker Android App ✓
-              </p>
-              <p className="mt-0.5 text-xs text-white/70">
-                Want to invite a friend? Copy the download link below and send
-                it to them!
-              </p>
-            </div>
+          availableUpdate ? (
+            <div className="mt-6 rounded-xl border border-sky-400/35 bg-sky-500/10 p-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded-full border border-sky-400/35 bg-sky-400/15 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-sky-200">
+                      Update Available
+                    </span>
+                    <span className="font-mono text-xs text-sky-200">
+                      v{CURRENT_APP_VERSION} &rarr; v{availableUpdate.version}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-xs font-semibold text-white sm:text-sm">
+                    A newer version of StudyTracker is ready to install!
+                  </p>
+                  {availableUpdate.notes && (
+                    <p className="mt-1 text-xs leading-relaxed text-white/75">
+                      {availableUpdate.notes}
+                    </p>
+                  )}
+                </div>
+              </div>
 
-            <button
-              type="button"
-              onClick={handleCopyDownloadLink}
-              className="h-10 rounded-xl bg-white px-4 text-xs font-semibold text-black transition hover:bg-white/90 sm:text-sm"
-            >
-              Copy Link for a Friend
-            </button>
-          </div>
+              <div className="mt-3.5 flex flex-wrap items-center gap-2.5">
+                <a
+                  href={availableUpdate.apkUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex h-10 items-center justify-center rounded-xl bg-white px-4 text-xs font-semibold text-black transition hover:bg-white/90 sm:text-sm"
+                >
+                  Download &amp; Install Update
+                </a>
+                <button
+                  type="button"
+                  onClick={handleCopyDownloadLink}
+                  className="h-10 rounded-xl border border-white/15 bg-[#09090b] px-4 text-xs font-medium text-white/85 transition hover:border-white/30 hover:text-white sm:text-sm"
+                >
+                  Copy Link for a Friend
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-4">
+              <div>
+                <p className="text-xs font-semibold text-emerald-300 sm:text-sm">
+                  You&apos;re using StudyTracker v{CURRENT_APP_VERSION} ✓
+                </p>
+                <p className="mt-0.5 text-xs text-white/70">
+                  We&apos;ll notify you automatically whenever a new app update
+                  is released.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isCheckingUpdate}
+                  onClick={handleManualUpdateCheck}
+                  className="h-10 rounded-xl border border-white/15 bg-[#09090b] px-3.5 text-xs font-semibold text-white/85 transition hover:border-white/30 hover:text-white disabled:opacity-50"
+                >
+                  {isCheckingUpdate ? "Checking..." : "Check for Updates"}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCopyDownloadLink}
+                  className="h-10 rounded-xl bg-white px-4 text-xs font-semibold text-black transition hover:bg-white/90 sm:text-sm"
+                >
+                  Copy Link for a Friend
+                </button>
+              </div>
+            </div>
+          )
         ) : (
           <div className="mt-6 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center">
             <a

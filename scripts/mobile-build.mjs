@@ -2,6 +2,30 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
+const versionPath = path.resolve("public/app-version.json");
+const gradlePath = path.resolve("android/app/build.gradle");
+if (fs.existsSync(versionPath) && fs.existsSync(gradlePath)) {
+  try {
+    const versionData = JSON.parse(fs.readFileSync(versionPath, "utf8"));
+    const buildCode = Number(versionData.buildCode);
+    const versionName =
+      typeof versionData.version === "string" ? versionData.version.trim() : "";
+
+    if (Number.isInteger(buildCode) && buildCode > 0 && versionName) {
+      const prevGradle = fs.readFileSync(gradlePath, "utf8");
+      const nextGradle = prevGradle
+        .replace(/versionCode\s+\d+/, `versionCode ${buildCode}`)
+        .replace(/versionName\s+"[^"]+"/, `versionName "${versionName}"`);
+
+      if (nextGradle !== prevGradle) {
+        fs.writeFileSync(gradlePath, nextGradle, "utf8");
+      }
+    }
+  } catch (err) {
+    console.warn("Could not sync app-version.json to build.gradle:", err);
+  }
+}
+
 const nextBin = path.resolve("node_modules/next/dist/bin/next");
 
 const stashTargets = [
