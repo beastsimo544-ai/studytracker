@@ -26,6 +26,7 @@ export default function robots(): MetadataRoute.Robots {
         ],
         disallow: [
           "/api/",
+          "/invite/",
           "/dashboard",
           "/history",
           "/subject",

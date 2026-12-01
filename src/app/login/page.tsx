@@ -3,6 +3,10 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import {
+  normalizeReferralCode,
+  savePendingReferralCode,
+} from "@/lib/referrals";
 import { supabase } from "@/lib/supabase";
 
 export default function Login() {
@@ -15,6 +19,15 @@ export default function Login() {
   const [isResending, setIsResending] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
   const [isResetMode, setIsResetMode] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const refParam = params.get("ref");
+    if (refParam) {
+      savePendingReferralCode(normalizeReferralCode(refParam));
+    }
+  }, []);
 
   useEffect(() => {
     if (resendCooldown <= 0) return;

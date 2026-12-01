@@ -8,6 +8,8 @@ export interface BillingProfile {
   currentPeriodEnd: string | null;
   cancelAtPeriodEnd: boolean;
   isComped: boolean;
+  premiumExpiresAt: string | null;
+  hasReferralPremium: boolean;
   isPro: boolean;
 }
 
@@ -19,6 +21,8 @@ export const DEFAULT_BILLING_PROFILE: BillingProfile = {
   currentPeriodEnd: null,
   cancelAtPeriodEnd: false,
   isComped: false,
+  premiumExpiresAt: null,
+  hasReferralPremium: false,
   isPro: false,
 };
 
@@ -26,20 +30,51 @@ export async function loadUserBillingProfile(
   userId: string
 ): Promise<BillingProfile> {
   try {
-    const { data, error } = await supabase
+    type RawBillingRow = {
+      plan?: unknown;
+      subscription_status?: unknown;
+      paddle_customer_id?: unknown;
+      paddle_subscription_id?: unknown;
+      current_period_end?: unknown;
+      cancel_at_period_end?: unknown;
+      is_comped?: unknown;
+      premium_expires_at?: unknown;
+    };
+
+    let res = await supabase
       .from("profiles")
       .select(
-        "plan, subscription_status, paddle_customer_id, paddle_subscription_id, current_period_end, cancel_at_period_end, is_comped"
+        "plan, subscription_status, paddle_customer_id, paddle_subscription_id, current_period_end, cancel_at_period_end, is_comped, premium_expires_at"
       )
       .eq("user_id", userId)
       .maybeSingle();
 
-    if (error || !data) {
+    if (
+      res.error &&
+      res.error.message.toLowerCase().includes("premium_expires_at")
+    ) {
+      res = (await supabase
+        .from("profiles")
+        .select(
+          "plan, subscription_status, paddle_customer_id, paddle_subscription_id, current_period_end, cancel_at_period_end, is_comped"
+        )
+        .eq("user_id", userId)
+        .maybeSingle()) as typeof res;
+    }
+
+    const data = res.data as RawBillingRow | null;
+    if (res.error || !data) {
       return DEFAULT_BILLING_PROFILE;
     }
 
     const plan = data.plan === "pro" ? "pro" : "free";
     const isComped = Boolean(data.is_comped);
+    const premiumExpiresAt =
+      typeof data.premium_expires_at === "string"
+        ? data.premium_expires_at
+        : null;
+    const expiryMs = premiumExpiresAt ? new Date(premiumExpiresAt).getTime() : NaN;
+    const hasReferralPremium = Number.isFinite(expiryMs) && expiryMs > Date.now();
 
     return {
       plan,
@@ -61,7 +96,9 @@ export async function loadUserBillingProfile(
           : null,
       cancelAtPeriodEnd: Boolean(data.cancel_at_period_end),
       isComped,
-      isPro: plan === "pro" || isComped,
+      premiumExpiresAt,
+      hasReferralPremium,
+      isPro: plan === "pro" || isComped || hasReferralPremium,
     };
   } catch {
     return DEFAULT_BILLING_PROFILE;

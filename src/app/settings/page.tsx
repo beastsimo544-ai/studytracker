@@ -7,6 +7,7 @@ import { useNotifications } from "@/components/notification-provider";
 import BillingSettingsCard from "@/components/billing-settings-card";
 import { openFeedbackModal } from "@/components/feedback-modal";
 import ProfileEffectPicker from "@/components/profile-effect-picker";
+import ReferralHubCard from "@/components/referral-hub-card";
 import { useEffectsDisabled } from "@/components/use-effects-disabled";
 import UserAvatar from "@/components/user-avatar";
 import {
@@ -817,6 +818,8 @@ export default function SettingsPage() {
       </section>
 
       {userId && <BillingSettingsCard userId={userId} />}
+
+      {userId && <ReferralHubCard userId={userId} id="referrals" />}
 
       {/* PROFILE EFFECTS (UNLOCKED BY ACHIEVEMENTS) */}
       <section className="mt-4 rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-6">

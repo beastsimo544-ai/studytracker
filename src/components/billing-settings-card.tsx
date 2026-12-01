@@ -10,6 +10,7 @@ import {
   openPaddleBillingPortal,
   type BillingProfile,
 } from "@/lib/billing";
+import { REFERRAL_UPDATED_EVENT } from "@/lib/referrals";
 import { PRICING, SUPPORT_EMAIL } from "@/lib/site-config";
 
 function formatDateLabel(iso: string | null): string | null {
@@ -69,10 +70,19 @@ export default function BillingSettingsCard({ userId }: { userId: string }) {
       }
     };
 
+    const handleReferralUpdated = async () => {
+      const updated = await loadUserBillingProfile(userId);
+      if (active) {
+        setBilling(updated);
+      }
+    };
+
+    window.addEventListener(REFERRAL_UPDATED_EVENT, handleReferralUpdated);
     init();
 
     return () => {
       active = false;
+      window.removeEventListener(REFERRAL_UPDATED_EVENT, handleReferralUpdated);
       for (const timer of timers) {
         window.clearTimeout(timer);
       }
@@ -97,6 +107,7 @@ export default function BillingSettingsCard({ userId }: { userId: string }) {
   };
 
   const formattedEndDate = formatDateLabel(billing.currentPeriodEnd);
+  const formattedReferralEndDate = formatDateLabel(billing.premiumExpiresAt);
 
   return (
     <section className="mt-4 rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-6">
@@ -107,7 +118,7 @@ export default function BillingSettingsCard({ userId }: { userId: string }) {
             {!isLoading && (
               <span
                 className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
-                  billing.isComped || billing.plan === "pro"
+                  billing.isPro
                     ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-300"
                     : "border-white/15 bg-white/[0.04] text-white/75"
                 }`}
@@ -116,7 +127,9 @@ export default function BillingSettingsCard({ userId }: { userId: string }) {
                   ? "Pro · Lifetime VIP"
                   : billing.plan === "pro"
                     ? "StudyTracker Pro"
-                    : "Free Plan"}
+                    : billing.hasReferralPremium
+                      ? "Pro · Referral Reward"
+                      : "Free Plan"}
               </span>
             )}
           </div>
@@ -134,8 +147,22 @@ export default function BillingSettingsCard({ userId }: { userId: string }) {
                       : formattedEndDate
                         ? `Active subscription · Next renewal on ${formattedEndDate}.`
                         : "Your StudyTracker Pro subscription is active."
-                  : `You are on the Free plan. Upgrade anytime to ${PRICING.pro.name} (${PRICING.pro.monthlyPriceLabel}/mo or ${PRICING.pro.yearlyPriceLabel}/yr) on the web.`}
+                  : billing.hasReferralPremium
+                    ? formattedReferralEndDate
+                      ? `Free StudyTracker Pro active until ${formattedReferralEndDate} from your Friend Referral rewards.`
+                      : "Free StudyTracker Pro active from your Friend Referral rewards."
+                    : `You are on the Free plan. Upgrade anytime to ${PRICING.pro.name} (${PRICING.pro.monthlyPriceLabel}/mo or ${PRICING.pro.yearlyPriceLabel}/yr) on the web.`}
           </p>
+
+          {!isLoading &&
+            billing.plan === "pro" &&
+            !billing.isComped &&
+            billing.hasReferralPremium &&
+            formattedReferralEndDate && (
+              <p className="mt-1 text-[11px] text-emerald-300/90">
+                Referral bonus Pro credits banked until {formattedReferralEndDate}.
+              </p>
+            )}
         </div>
 
         {!isNativeApp && !isLoading && (

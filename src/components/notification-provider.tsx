@@ -34,7 +34,25 @@ import {
   syncExamReminderSchedules,
   type NotificationPrefs,
 } from "@/lib/notifications";
+import {
+  clearPendingReferralCode,
+  dispatchReferralUpdated,
+  readPendingReferralCode,
+  redeemReferralCode,
+} from "@/lib/referrals";
 import { getFastSessionUser, supabase } from "@/lib/supabase";
+
+type CompletedReferralNotificationRow = {
+  id: string;
+  referrer_id: string;
+  referee_id: string;
+  status: string;
+  invitee_reward_granted: boolean;
+  referrer_reward_granted: boolean;
+  completed_at: string | null;
+};
+
+const REFERRAL_SILENT_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 export type AppNotification = {
   id: string;
@@ -361,6 +379,146 @@ export default function NotificationProvider({
     [persistNotifications]
   );
 
+  const announceCompletedReferralRewards = useCallback(
+    async (
+      uid: string,
+      rows: CompletedReferralNotificationRow[],
+      options?: { suppressOldInitial?: boolean }
+    ) => {
+      if (typeof window === "undefined" || !uid || rows.length === 0) return;
+
+      const seenKey = `studytracker_seen_referral_rewards_${uid}`;
+      const hadSeenBefore = Boolean(localStorage.getItem(seenKey));
+      let seenSet = new Set<string>();
+      try {
+        const raw = localStorage.getItem(seenKey);
+        if (raw) {
+          seenSet = new Set(JSON.parse(raw) as string[]);
+        }
+      } catch {
+        seenSet = new Set<string>();
+      }
+
+      const pendingAlerts: Array<{
+        key: string;
+        notifId: string;
+        title: string;
+        body: string;
+        isOldOnInitialLoad: boolean;
+      }> = [];
+
+      const referrerLookupIds = new Set<string>();
+      for (const row of rows) {
+        if (row.status !== "completed") continue;
+        if (row.referrer_id === uid && row.referrer_reward_granted) {
+          const key = `referrer_${row.id}`;
+          if (!seenSet.has(key)) {
+            referrerLookupIds.add(row.referee_id);
+          }
+        }
+      }
+
+      const usernameMap: Record<string, string> = {};
+      if (referrerLookupIds.size > 0) {
+        const { data: profs } = await supabase
+          .from("profiles")
+          .select("user_id, username")
+          .in("user_id", Array.from(referrerLookupIds));
+        if (profs) {
+          for (const p of profs) {
+            if (p.username) usernameMap[p.user_id] = p.username;
+          }
+        }
+      }
+
+      const nowMs = Date.now();
+      for (const row of rows) {
+        if (row.status !== "completed") continue;
+
+        const completedMs = row.completed_at
+          ? new Date(row.completed_at).getTime()
+          : nowMs;
+        const isOld =
+          Boolean(options?.suppressOldInitial) &&
+          !hadSeenBefore &&
+          Number.isFinite(completedMs) &&
+          nowMs - completedMs > REFERRAL_SILENT_AGE_MS;
+
+        if (row.referee_id === uid && row.invitee_reward_granted) {
+          const key = `invitee_${row.id}`;
+          if (!seenSet.has(key)) {
+            seenSet.add(key);
+            pendingAlerts.push({
+              key,
+              notifId: `ref_invitee_${row.id}`,
+              title: "+1 Month Free Pro Unlocked!",
+              body: "You completed 5 study days & 10 hours! 30 days of StudyTracker Pro were added to your account.",
+              isOldOnInitialLoad: isOld,
+            });
+          }
+        }
+
+        if (row.referrer_id === uid && row.referrer_reward_granted) {
+          const key = `referrer_${row.id}`;
+          if (!seenSet.has(key)) {
+            seenSet.add(key);
+            const friendName = usernameMap[row.referee_id];
+            pendingAlerts.push({
+              key,
+              notifId: `ref_referrer_${row.id}`,
+              title: "+1 Month Free Pro Unlocked!",
+              body: friendName
+                ? `Your invited friend (@${friendName}) hit 5 study days & 10 hours! 30 days of StudyTracker Pro were added to your account.`
+                : "Your invited friend hit 5 study days & 10 hours! 30 days of StudyTracker Pro were added to your account.",
+              isOldOnInitialLoad: isOld,
+            });
+          }
+        }
+      }
+
+      if (pendingAlerts.length === 0) return;
+
+      try {
+        localStorage.setItem(seenKey, JSON.stringify(Array.from(seenSet)));
+      } catch {
+        // Ignore storage quota errors
+      }
+
+      let announcedAny = false;
+      for (const alert of pendingAlerts) {
+        if (alert.isOldOnInitialLoad) continue;
+        announcedAny = true;
+        pushToast(
+          "achievement",
+          `🎁 ${alert.title}`,
+          alert.body,
+          "/settings#referrals"
+        );
+        upsertNotification(uid, {
+          id: alert.notifId,
+          icon: "🎁",
+          title: alert.title,
+          body: alert.body,
+          href: "/settings#referrals",
+        });
+        if (
+          Capacitor.isNativePlatform() ||
+          (typeof document !== "undefined" && document.hidden)
+        ) {
+          void sendInstantSystemNotification({
+            title: `🎁 ${alert.title}`,
+            body: alert.body,
+          });
+        }
+      }
+
+      if (announcedAny) {
+        dispatchReferralUpdated();
+      }
+    },
+    [pushToast, upsertNotification]
+  );
+
   const triggerBreakAlarm = useCallback(
     (alarm: BreakAlarmState) => {
       if (triggeredAlarmIdRef.current === alarm.id) {
@@ -654,7 +812,28 @@ export default function NotificationProvider({
       currentStreak,
       studiedToday,
     });
-  }, [pushToast, upsertNotification]);
+
+    // Check if this session completed a pending referral milestone for the current user
+    try {
+      const { data: completedReferrals } = await supabase
+        .from("referrals")
+        .select(
+          "id, referrer_id, referee_id, status, invitee_reward_granted, referrer_reward_granted, completed_at"
+        )
+        .eq("referee_id", user.id)
+        .eq("status", "completed");
+
+      if (completedReferrals && completedReferrals.length > 0) {
+        await announceCompletedReferralRewards(
+          user.id,
+          completedReferrals as CompletedReferralNotificationRow[]
+        );
+      }
+      dispatchReferralUpdated();
+    } catch {
+      // Ignore if referral schema is not yet applied
+    }
+  }, [announceCompletedReferralRewards, pushToast, upsertNotification]);
 
   const refreshSchedules = useCallback(async () => {
     const prefs = loadNotificationPrefs();
@@ -772,8 +951,28 @@ export default function NotificationProvider({
         setNotifications([]);
       }
 
-      // 1-3. Load friendships, study sessions & exams in parallel
-      const [{ data: friendshipRows }, { data: mySessions }, examsRes] =
+      // 0. Auto-claim pending referral code captured from /invite/[code] or ?ref=
+      const pendingReferralCode = readPendingReferralCode();
+      if (pendingReferralCode) {
+        clearPendingReferralCode();
+        void redeemReferralCode(pendingReferralCode).then((res) => {
+          if (isUnmounted || gen !== setupGeneration) return;
+          if (res.ok) {
+            pushToast(
+              "success",
+              "🎁 Referral invite linked!",
+              res.referrerUsername
+                ? `Linked to @${res.referrerUsername}. Study 5 days & 10 hrs to unlock 1 Month Free Pro!`
+                : "Study 5 days & 10 hrs to unlock 1 Month Free Pro!",
+              "/settings#referrals"
+            );
+            dispatchReferralUpdated();
+          }
+        });
+      }
+
+      // 1-3b. Load friendships, study sessions, exams & completed referral rewards in parallel
+      const [{ data: friendshipRows }, { data: mySessions }, examsRes, referralsRes] =
         await Promise.all([
           supabase
             .from("friendships")
@@ -786,9 +985,23 @@ export default function NotificationProvider({
             .from("exams")
             .select("id, title, subject, exam_date")
             .eq("user_id", uid),
+          supabase
+            .from("referrals")
+            .select(
+              "id, referrer_id, referee_id, status, invitee_reward_granted, referrer_reward_granted, completed_at"
+            )
+            .eq("status", "completed"),
         ]);
 
       if (isUnmounted || gen !== setupGeneration) return;
+
+      if (!referralsRes.error && referralsRes.data) {
+        await announceCompletedReferralRewards(
+          uid,
+          referralsRes.data as CompletedReferralNotificationRow[],
+          { suppressOldInitial: true }
+        );
+      }
 
       if (friendshipRows) {
         const acceptedSet = new Set<string>();
@@ -1130,6 +1343,41 @@ export default function NotificationProvider({
           });
         }
 
+        // Realtime updates for referral progress & milestone completion rewards
+        baseChannel
+          .on(
+            "postgres_changes",
+            {
+              event: "UPDATE",
+              schema: "public",
+              table: "referrals",
+              filter: `referrer_id=eq.${uid}`,
+            },
+            (payload) => {
+              const row = payload.new as CompletedReferralNotificationRow;
+              dispatchReferralUpdated();
+              if (row.status === "completed") {
+                void announceCompletedReferralRewards(uid, [row]);
+              }
+            }
+          )
+          .on(
+            "postgres_changes",
+            {
+              event: "UPDATE",
+              schema: "public",
+              table: "referrals",
+              filter: `referee_id=eq.${uid}`,
+            },
+            (payload) => {
+              const row = payload.new as CompletedReferralNotificationRow;
+              dispatchReferralUpdated();
+              if (row.status === "completed") {
+                void announceCompletedReferralRewards(uid, [row]);
+              }
+            }
+          );
+
         realtimeChannel = baseChannel.subscribe();
       };
 
@@ -1210,7 +1458,7 @@ export default function NotificationProvider({
         realtimeChannel = null;
       }
     };
-  }, [pushToast, upsertNotification]);
+  }, [announceCompletedReferralRewards, pushToast, upsertNotification]);
 
   const unreadCount = useMemo(
     () => notifications.filter((n) => !n.read).length,

@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import MonthlyStudyTrendChart from "@/components/monthly-study-trend-chart";
 import { useNotifications } from "@/components/notification-provider";
 import ProfileEffectPicker from "@/components/profile-effect-picker";
+import ReferralHubCard from "@/components/referral-hub-card";
 import ScreenTimeCard from "@/components/screen-time-card";
 import StudyCardModal from "@/components/study-card-modal";
 import StudyHeatmap from "@/components/study-heatmap";
@@ -1344,6 +1345,8 @@ export default function Dashboard() {
           })}
         </div>
       </section>
+
+      <ReferralHubCard userId={currentUserId} compact />
 
       {/* RECENT SESSIONS */}
       <section className="mt-6 sm:mt-8">

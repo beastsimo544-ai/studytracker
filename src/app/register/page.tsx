@@ -2,11 +2,24 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import {
+  clearPendingReferralCode,
+  lookupReferralCode,
+  normalizeReferralCode,
+  readPendingReferralCode,
+  redeemReferralCode,
+  savePendingReferralCode,
+  type ReferralLookupResult,
+} from "@/lib/referrals";
 import { supabase } from "@/lib/supabase";
 
 export default function Register() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [referralCode, setReferralCode] = useState("");
+  const [referralLookup, setReferralLookup] =
+    useState<ReferralLookupResult | null>(null);
+  const [isCheckingCode, setIsCheckingCode] = useState(false);
   const [message, setMessage] = useState("");
   const [isError, setIsError] = useState(false);
   const [needsVerification, setNeedsVerification] = useState(false);
@@ -14,6 +27,66 @@ export default function Register() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isResending, setIsResending] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+
+    const loadInitialRef = async () => {
+      await Promise.resolve();
+      if (!active || typeof window === "undefined") return;
+
+      const params = new URLSearchParams(window.location.search);
+      const refParam = params.get("ref");
+      const normalized = refParam ? normalizeReferralCode(refParam) : null;
+
+      if (normalized) {
+        savePendingReferralCode(normalized);
+        setReferralCode(normalized);
+        return;
+      }
+
+      const saved = readPendingReferralCode();
+      if (saved) {
+        setReferralCode(saved);
+      }
+    };
+
+    void loadInitialRef();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const cleaned = normalizeReferralCode(referralCode);
+    if (!cleaned || cleaned.length < 4) {
+      let active = true;
+      void Promise.resolve().then(() => {
+        if (active) {
+          setReferralLookup(null);
+          setIsCheckingCode(false);
+        }
+      });
+      return () => {
+        active = false;
+      };
+    }
+
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      setIsCheckingCode(true);
+      const res = await lookupReferralCode(cleaned);
+      if (!active) return;
+      setReferralLookup(res);
+      setIsCheckingCode(false);
+    }, 300);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [referralCode]);
 
   useEffect(() => {
     if (resendCooldown <= 0) return;
@@ -45,20 +118,33 @@ export default function Register() {
     setNeedsVerification(false);
     setMessage("Creating account...");
 
+    const cleanedReferralCode = normalizeReferralCode(referralCode);
     const redirectTo =
       typeof window !== "undefined" && window.location.protocol.startsWith("http")
         ? `${window.location.origin}/login`
         : undefined;
 
+    const signUpOptions: {
+      emailRedirectTo?: string;
+      data?: Record<string, string>;
+    } = {};
+    if (redirectTo) {
+      signUpOptions.emailRedirectTo = redirectTo;
+    }
+    if (cleanedReferralCode) {
+      signUpOptions.data = { referral_code: cleanedReferralCode };
+      savePendingReferralCode(cleanedReferralCode);
+    }
+
     const { data, error } = await supabase.auth.signUp({
       email: normalizedEmail,
       password,
-      options: redirectTo ? { emailRedirectTo: redirectTo } : undefined,
+      options:
+        Object.keys(signUpOptions).length > 0 ? signUpOptions : undefined,
     });
 
-    setIsSubmitting(false);
-
     if (error) {
+      setIsSubmitting(false);
       setIsError(true);
       setMessage(error.message);
       return;
@@ -66,12 +152,20 @@ export default function Register() {
 
     // Supabase returns empty identities when email is already registered with confirmation enabled
     if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+      setIsSubmitting(false);
       setIsError(true);
       setMessage(
         "An account with this email already exists. Try signing in or resetting your password."
       );
       return;
     }
+
+    if (data.session && cleanedReferralCode) {
+      await redeemReferralCode(cleanedReferralCode);
+      clearPendingReferralCode();
+    }
+
+    setIsSubmitting(false);
 
     if (data.user && !data.session) {
       setNeedsVerification(true);
@@ -157,6 +251,52 @@ export default function Register() {
               className="mt-1.5 h-10 w-full rounded-xl border border-white/10 bg-[#09090b] px-3.5 text-sm outline-none focus:border-white/25"
               placeholder="At least 8 characters"
             />
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="register-referral-code"
+                className="text-xs font-medium text-white/70"
+              >
+                Referral code <span className="text-white/40">(optional)</span>
+              </label>
+              {isCheckingCode && (
+                <span className="text-[11px] text-white/45">Checking...</span>
+              )}
+            </div>
+
+            <input
+              id="register-referral-code"
+              type="text"
+              value={referralCode}
+              onChange={(e) =>
+                setReferralCode(e.target.value.toUpperCase().replace(/\s+/g, ""))
+              }
+              maxLength={24}
+              className="mt-1.5 h-10 w-full rounded-xl border border-white/10 bg-[#09090b] px-3.5 font-mono text-sm uppercase tracking-wider outline-none focus:border-white/25"
+              placeholder="STUDY-XXXX"
+            />
+
+            {!isCheckingCode && referralLookup?.valid && (
+              <p className="mt-1.5 text-[11px] text-emerald-300">
+                ✓ Valid invite
+                {referralLookup.referrerUsername
+                  ? ` from @${referralLookup.referrerUsername}`
+                  : ""}{" "}
+                &mdash; study 5 days &amp; 10 hrs to earn 1 month free Pro.
+              </p>
+            )}
+
+            {!isCheckingCode &&
+              normalizeReferralCode(referralCode).length >= 4 &&
+              referralLookup &&
+              !referralLookup.valid &&
+              !referralLookup.schemaMissing && (
+                <p className="mt-1.5 text-[11px] text-amber-300/90">
+                  Referral code not found — double-check with your friend or leave blank.
+                </p>
+              )}
           </div>
 
           <button
