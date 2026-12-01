@@ -10,6 +10,8 @@ export interface BillingProfile {
   isComped: boolean;
   premiumExpiresAt: string | null;
   hasReferralPremium: boolean;
+  freeTrialClaimed: boolean;
+  freeTrialStartedAt: string | null;
   isPro: boolean;
 }
 
@@ -23,6 +25,8 @@ export const DEFAULT_BILLING_PROFILE: BillingProfile = {
   isComped: false,
   premiumExpiresAt: null,
   hasReferralPremium: false,
+  freeTrialClaimed: false,
+  freeTrialStartedAt: null,
   isPro: false,
 };
 
@@ -39,15 +43,31 @@ export async function loadUserBillingProfile(
       cancel_at_period_end?: unknown;
       is_comped?: unknown;
       premium_expires_at?: unknown;
+      free_trial_claimed?: unknown;
+      free_trial_started_at?: unknown;
     };
 
     let res = await supabase
       .from("profiles")
       .select(
-        "plan, subscription_status, paddle_customer_id, paddle_subscription_id, current_period_end, cancel_at_period_end, is_comped, premium_expires_at"
+        "plan, subscription_status, paddle_customer_id, paddle_subscription_id, current_period_end, cancel_at_period_end, is_comped, premium_expires_at, free_trial_claimed, free_trial_started_at"
       )
       .eq("user_id", userId)
       .maybeSingle();
+
+    if (
+      res.error &&
+      (res.error.message.toLowerCase().includes("free_trial_claimed") ||
+        res.error.message.toLowerCase().includes("free_trial_started_at"))
+    ) {
+      res = (await supabase
+        .from("profiles")
+        .select(
+          "plan, subscription_status, paddle_customer_id, paddle_subscription_id, current_period_end, cancel_at_period_end, is_comped, premium_expires_at"
+        )
+        .eq("user_id", userId)
+        .maybeSingle()) as typeof res;
+    }
 
     if (
       res.error &&
@@ -75,6 +95,11 @@ export async function loadUserBillingProfile(
         : null;
     const expiryMs = premiumExpiresAt ? new Date(premiumExpiresAt).getTime() : NaN;
     const hasReferralPremium = Number.isFinite(expiryMs) && expiryMs > Date.now();
+    const freeTrialClaimed = Boolean(data.free_trial_claimed);
+    const freeTrialStartedAt =
+      typeof data.free_trial_started_at === "string"
+        ? data.free_trial_started_at
+        : null;
 
     return {
       plan,
@@ -98,10 +123,61 @@ export async function loadUserBillingProfile(
       isComped,
       premiumExpiresAt,
       hasReferralPremium,
+      freeTrialClaimed,
+      freeTrialStartedAt,
       isPro: plan === "pro" || isComped || hasReferralPremium,
     };
   } catch {
     return DEFAULT_BILLING_PROFILE;
+  }
+}
+
+export async function claimFreeTrial(): Promise<{
+  ok: boolean;
+  premiumExpiresAt?: string | null;
+  error?: string;
+  schemaMissing?: boolean;
+}> {
+  try {
+    const { data, error } = await supabase.rpc("claim_free_trial");
+
+    if (error) {
+      const lower = error.message.toLowerCase();
+      const schemaMissing =
+        lower.includes("could not find the function") ||
+        lower.includes("does not exist") ||
+        lower.includes("schema cache") ||
+        lower.includes("42883");
+
+      return {
+        ok: false,
+        schemaMissing,
+        error: error.message,
+      };
+    }
+
+    const payload = data as {
+      ok?: boolean;
+      error?: string;
+      premium_expires_at?: string | null;
+    } | null;
+
+    if (!payload?.ok) {
+      return {
+        ok: false,
+        error: payload?.error || "Could not activate your free trial.",
+      };
+    }
+
+    return {
+      ok: true,
+      premiumExpiresAt: payload.premium_expires_at ?? null,
+    };
+  } catch {
+    return {
+      ok: false,
+      error: "Network error while activating your free trial.",
+    };
   }
 }
 

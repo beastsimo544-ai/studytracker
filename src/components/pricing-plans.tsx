@@ -5,11 +5,19 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
 import {
+  DEFAULT_BILLING_PROFILE,
+  loadUserBillingProfile,
+  type BillingProfile,
+} from "@/lib/billing";
+import {
   PADDLE_CLIENT_TOKEN,
+  PADDLE_DISCOUNT_ID_1USD,
   PADDLE_ENV,
   PADDLE_PRICE_MONTHLY,
+  PADDLE_PRICE_MONTHLY_1USD,
   PADDLE_PRICE_YEARLY,
   PRICING,
+  PRO_DISCOUNT_CODE,
   SUPPORT_EMAIL,
 } from "@/lib/site-config";
 import { supabase } from "@/lib/supabase";
@@ -18,6 +26,8 @@ interface PaddleCheckoutOptions {
   items: Array<{ priceId: string; quantity: number }>;
   customer?: { email?: string };
   customData?: Record<string, string>;
+  discountCode?: string;
+  discountId?: string;
   settings?: {
     displayMode?: "overlay" | "inline";
     theme?: "light" | "dark";
@@ -105,17 +115,30 @@ export default function PricingPlans({
   );
   const [userId, setUserId] = useState<string | null>(null);
   const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [billingProfile, setBillingProfile] = useState<BillingProfile>(
+    DEFAULT_BILLING_PROFILE
+  );
   const [openingCheckout, setOpeningCheckout] = useState(false);
   const [checkoutNotice, setCheckoutNotice] = useState<string | null>(null);
+  const [discountInput, setDiscountInput] = useState("");
+  const [appliedDiscountCode, setAppliedDiscountCode] = useState<string | null>(
+    null
+  );
+  const [discountMessage, setDiscountMessage] = useState("");
+  const [discountError, setDiscountError] = useState(false);
 
   useEffect(() => {
     let mounted = true;
     supabase.auth
       .getUser()
-      .then(({ data }) => {
+      .then(async ({ data }) => {
         if (!mounted || !data.user) return;
         setUserId(data.user.id);
         setUserEmail(data.user.email ?? null);
+        const profile = await loadUserBillingProfile(data.user.id);
+        if (mounted) {
+          setBillingProfile(profile);
+        }
       })
       .catch(() => {});
     return () => {
@@ -123,9 +146,49 @@ export default function PricingPlans({
     };
   }, []);
 
+  const isDiscountApplied =
+    appliedDiscountCode !== null && billingCycle === "monthly";
   const selectedPriceId =
-    billingCycle === "monthly" ? PADDLE_PRICE_MONTHLY : PADDLE_PRICE_YEARLY;
+    billingCycle === "monthly"
+      ? isDiscountApplied && PADDLE_PRICE_MONTHLY_1USD
+        ? PADDLE_PRICE_MONTHLY_1USD
+        : PADDLE_PRICE_MONTHLY
+      : PADDLE_PRICE_YEARLY;
   const isPaddleReady = Boolean(PADDLE_CLIENT_TOKEN && selectedPriceId);
+
+  const handleApplyDiscount = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = discountInput.trim().toUpperCase();
+    if (!cleaned) {
+      setDiscountError(true);
+      setDiscountMessage("Enter a discount code.");
+      return;
+    }
+
+    if (cleaned !== PRO_DISCOUNT_CODE) {
+      setDiscountError(true);
+      setDiscountMessage("Invalid discount code. Check the code and try again.");
+      return;
+    }
+
+    setAppliedDiscountCode(cleaned);
+    setBillingCycle("monthly");
+    setDiscountError(false);
+    setDiscountMessage(
+      `Code ${cleaned} applied! StudyTracker Pro is now ${PRICING.pro.discountedMonthlyPriceLabel}/mo.`
+    );
+    toast.success(
+      `Discount ${cleaned} applied!`,
+      `Pro price dropped from ${PRICING.pro.monthlyPriceLabel} to ${PRICING.pro.discountedMonthlyPriceLabel}/mo.`
+    );
+  };
+
+  const handleRemoveDiscount = () => {
+    setAppliedDiscountCode(null);
+    setDiscountInput("");
+    setDiscountError(false);
+    setDiscountMessage("");
+  };
 
   const handleProClick = async () => {
     setCheckoutNotice(null);
@@ -135,7 +198,10 @@ export default function PricingPlans({
         router.push(`/register?plan=pro-${billingCycle}`);
         return;
       }
-      const message = `StudyTracker Pro checkout is activating soon. Need early access? Email ${SUPPORT_EMAIL}.`;
+      const priceNote = isDiscountApplied
+        ? ` (Discount code ${appliedDiscountCode} applied for ${PRICING.pro.discountedMonthlyPriceLabel}/mo)`
+        : "";
+      const message = `StudyTracker Pro checkout is activating soon${priceNote}. Need early access? Email ${SUPPORT_EMAIL}.`;
       setCheckoutNotice(message);
       toast.info("Pro checkout activating soon", `Questions? Email ${SUPPORT_EMAIL}`);
       return;
@@ -144,16 +210,32 @@ export default function PricingPlans({
     setOpeningCheckout(true);
     try {
       const paddle = await loadPaddleSdk();
-      paddle.Checkout.open({
+      const customData: Record<string, string> = {};
+      if (userId) customData.userId = userId;
+      if (isDiscountApplied && appliedDiscountCode) {
+        customData.discountCode = appliedDiscountCode;
+      }
+
+      const checkoutOptions: PaddleCheckoutOptions = {
         items: [{ priceId: selectedPriceId, quantity: 1 }],
         customer: userEmail ? { email: userEmail } : undefined,
-        customData: userId ? { userId } : undefined,
+        customData: Object.keys(customData).length > 0 ? customData : undefined,
         settings: {
           displayMode: "overlay",
           theme: "dark",
           successUrl: `${window.location.origin}/settings?checkout=success`,
         },
-      });
+      };
+
+      if (isDiscountApplied && !PADDLE_PRICE_MONTHLY_1USD) {
+        if (PADDLE_DISCOUNT_ID_1USD) {
+          checkoutOptions.discountId = PADDLE_DISCOUNT_ID_1USD;
+        } else if (appliedDiscountCode) {
+          checkoutOptions.discountCode = appliedDiscountCode;
+        }
+      }
+
+      paddle.Checkout.open(checkoutOptions);
     } catch {
       toast.error(
         "Unable to open checkout",
@@ -275,14 +357,30 @@ export default function PricingPlans({
           </p>
 
           <div className="mt-5 flex flex-wrap items-baseline gap-x-2 gap-y-1">
-            <span className="text-3xl font-bold tracking-tight text-white sm:text-4xl">
+            {isDiscountApplied && (
+              <span className="text-xl font-semibold text-white/35 line-through sm:text-2xl">
+                {PRICING.pro.monthlyPriceLabel}
+              </span>
+            )}
+            <span
+              className={`text-3xl font-bold tracking-tight sm:text-4xl ${
+                isDiscountApplied ? "text-emerald-300" : "text-white"
+              }`}
+            >
               {billingCycle === "monthly"
-                ? PRICING.pro.monthlyPriceLabel
+                ? isDiscountApplied
+                  ? PRICING.pro.discountedMonthlyPriceLabel
+                  : PRICING.pro.monthlyPriceLabel
                 : PRICING.pro.yearlyPriceLabel}
             </span>
             <span className="text-xs text-white/50 sm:text-sm">
               / {billingCycle === "monthly" ? "month" : "year"}
             </span>
+            {isDiscountApplied && (
+              <span className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
+                Code {appliedDiscountCode} applied &middot; Save $2/mo
+              </span>
+            )}
             {billingCycle === "yearly" && (
               <span className="text-xs font-medium text-emerald-300">
                 (${PRICING.pro.yearlyMonthlyEquivalent}/mo billed annually)
@@ -290,7 +388,12 @@ export default function PricingPlans({
             )}
           </div>
 
-          <ul className="mt-6 flex-1 space-y-2.5 text-xs text-white/80 sm:text-sm">
+          <p className="mt-2 inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-300/90">
+            <span>🎁</span>
+            <span>Includes 1-Month Free Trial &middot; No card required</span>
+          </p>
+
+          <ul className="mt-5 flex-1 space-y-2.5 text-xs text-white/80 sm:text-sm">
             {PRICING.pro.features.map((feature) => (
               <li key={feature} className="flex items-start gap-2.5">
                 <span className="mt-0.5 text-emerald-400" aria-hidden="true">
@@ -301,18 +404,85 @@ export default function PricingPlans({
             ))}
           </ul>
 
+          {/* Discount Code Box */}
+          <form
+            onSubmit={handleApplyDiscount}
+            className="mt-5 rounded-xl border border-white/[0.08] bg-[#09090b] p-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="pro-discount-code"
+                className="text-[11px] font-medium text-white/65"
+              >
+                Have a discount code?
+              </label>
+              {appliedDiscountCode && (
+                <button
+                  type="button"
+                  onClick={handleRemoveDiscount}
+                  className="text-[11px] font-medium text-white/55 underline hover:text-white"
+                >
+                  Remove
+                </button>
+              )}
+            </div>
+
+            <div className="mt-1.5 flex items-center gap-2">
+              <input
+                id="pro-discount-code"
+                type="text"
+                value={discountInput}
+                onChange={(e) =>
+                  setDiscountInput(e.target.value.toUpperCase().replace(/\s+/g, ""))
+                }
+                disabled={Boolean(appliedDiscountCode)}
+                placeholder="Enter discount code"
+                maxLength={24}
+                className="h-9 min-w-0 flex-1 rounded-lg border border-white/10 bg-[#111113] px-3 font-mono text-xs uppercase tracking-wider text-white outline-none focus:border-white/25 disabled:opacity-60"
+              />
+              <button
+                type="submit"
+                disabled={Boolean(appliedDiscountCode)}
+                className="h-9 shrink-0 rounded-lg border border-white/15 bg-white/[0.06] px-3 text-xs font-semibold text-white transition hover:border-white/30 hover:bg-white/[0.1] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {appliedDiscountCode ? "Applied ✓" : "Apply"}
+              </button>
+            </div>
+
+            {discountMessage && (
+              <p
+                className={`mt-1.5 text-[11px] ${
+                  discountError ? "text-rose-300" : "text-emerald-300"
+                }`}
+              >
+                {discountMessage}
+              </p>
+            )}
+          </form>
+
           <button
             type="button"
             disabled={openingCheckout}
             onClick={handleProClick}
-            className="mt-7 flex h-11 w-full items-center justify-center rounded-xl bg-white px-5 text-sm font-semibold text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
+            className="mt-4 flex h-11 w-full items-center justify-center rounded-xl bg-white px-5 text-sm font-semibold text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {openingCheckout
               ? "Opening Checkout..."
               : billingCycle === "monthly"
-              ? `Upgrade to Pro — ${PRICING.pro.monthlyPriceLabel}/mo`
-              : `Upgrade to Pro — ${PRICING.pro.yearlyPriceLabel}/yr`}
+                ? isDiscountApplied
+                  ? `Upgrade to Pro — ${PRICING.pro.discountedMonthlyPriceLabel}/mo`
+                  : `Upgrade to Pro — ${PRICING.pro.monthlyPriceLabel}/mo`
+                : `Upgrade to Pro — ${PRICING.pro.yearlyPriceLabel}/yr`}
           </button>
+
+          {userId && !billingProfile.freeTrialClaimed && !billingProfile.isPro && (
+            <Link
+              href="/dashboard#free-trial"
+              className="mt-2.5 flex h-10 w-full items-center justify-center rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/20"
+            >
+              Activate 1-Month Free Trial on Dashboard (No Card) &rarr;
+            </Link>
+          )}
 
           {checkoutNotice && (
             <p className="mt-3 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-center text-xs text-emerald-200">

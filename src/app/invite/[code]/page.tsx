@@ -14,7 +14,7 @@ export async function generateMetadata({
       ? `Invite ${cleanCode} — Get 1 Month of Pro Free`
       : "Friend Invite — Get 1 Month of Pro Free",
     description:
-      "Join StudyTracker via a friend invite link and study 10 hours across 5 distinct days to unlock 1 Month of StudyTracker Pro for free.",
+      "Every new StudyTracker account starts with a 1-Month Free Pro Trial (no card required). Join via your friend's invite link to activate it on your Dashboard.",
     robots: {
       index: false,
       follow: false,

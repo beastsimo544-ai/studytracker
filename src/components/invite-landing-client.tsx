@@ -103,18 +103,19 @@ export default function InviteLandingClient({ code }: { code: string }) {
             </h1>
 
             <p className="mt-2.5 text-sm leading-relaxed text-white/65">
-              Join with this invite link and study{" "}
-              <span className="font-semibold text-white">10 hours</span> across{" "}
-              <span className="font-semibold text-white">5 distinct days</span>{" "}
-              to unlock{" "}
+              Every new StudyTracker account starts with{" "}
               <span className="font-semibold text-emerald-300">
-                1 Month of StudyTracker Pro
+                1 Month of StudyTracker Pro Free
               </span>{" "}
-              for free — and invite a friend of your own for a{" "}
+              ready to activate on your Dashboard (no credit card required). Join
+              with this invite link, and once you study{" "}
+              <span className="font-semibold text-white">10 hours</span> across{" "}
+              <span className="font-semibold text-white">5 distinct days</span>,
+              your friend unlocks a bonus{" "}
               <span className="font-semibold text-emerald-300">
-                2nd free month
-              </span>
-              .
+                1 Month Free Pro
+              </span>{" "}
+              too!
             </p>
 
             <div className="mt-5 flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#09090b] px-4 py-3">

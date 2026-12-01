@@ -28,6 +28,8 @@ export interface ReferralSummary {
   referred_by_user_id: string | null;
   invitee_reward_claimed: boolean;
   referrer_reward_claimed: boolean;
+  free_trial_claimed: boolean;
+  free_trial_started_at: string | null;
   premium_expires_at: string | null;
   account_created_at: string | null;
   can_redeem_code: boolean;
@@ -199,6 +201,8 @@ export async function loadReferralSummary(): Promise<{
         referred_by_user_id: payload.referred_by_user_id ?? null,
         invitee_reward_claimed: Boolean(payload.invitee_reward_claimed),
         referrer_reward_claimed: Boolean(payload.referrer_reward_claimed),
+        free_trial_claimed: Boolean(payload.free_trial_claimed),
+        free_trial_started_at: payload.free_trial_started_at ?? null,
         premium_expires_at: payload.premium_expires_at ?? null,
         account_created_at: payload.account_created_at ?? null,
         can_redeem_code: Boolean(payload.can_redeem_code),

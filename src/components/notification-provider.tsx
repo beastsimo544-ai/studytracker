@@ -44,6 +44,7 @@ import {
   type NotificationPrefs,
 } from "@/lib/notifications";
 import {
+  REFERRAL_UPDATED_EVENT,
   clearPendingReferralCode,
   dispatchReferralUpdated,
   readPendingReferralCode,
@@ -1024,6 +1025,20 @@ export default function NotificationProvider({
       );
   }, [refreshSchedules]);
 
+  // Mark the welcome free-trial notification read once activated
+  useEffect(() => {
+    const handleReferralUpdated = () => {
+      const uid = userIdRef.current;
+      if (uid) {
+        markAsRead(`welcome_free_trial_${uid}`);
+      }
+    };
+
+    window.addEventListener(REFERRAL_UPDATED_EVENT, handleReferralUpdated);
+    return () =>
+      window.removeEventListener(REFERRAL_UPDATED_EVENT, handleReferralUpdated);
+  }, [markAsRead]);
+
   // Web-browser fallback reminder checker (every 30s when tab is open on desktop/web)
   useEffect(() => {
     if (Capacitor.isNativePlatform()) return;
@@ -1100,8 +1115,8 @@ export default function NotificationProvider({
               "success",
               "🎁 Referral invite linked!",
               res.referrerUsername
-                ? `Linked to @${res.referrerUsername}. Study 5 days & 10 hrs to unlock 1 Month Free Pro!`
-                : "Study 5 days & 10 hrs to unlock 1 Month Free Pro!",
+                ? `Linked to @${res.referrerUsername}. Studying 5 days & 10 hrs unlocks their bonus month.`
+                : "Studying 5 days & 10 hrs unlocks a bonus month for your friend.",
               "/settings#referrals"
             );
             dispatchReferralUpdated();
@@ -1109,27 +1124,37 @@ export default function NotificationProvider({
         });
       }
 
-      // 1-3b. Load friendships, study sessions, exams & completed referral rewards in parallel
-      const [{ data: friendshipRows }, { data: mySessions }, examsRes, referralsRes] =
-        await Promise.all([
-          supabase
-            .from("friendships")
-            .select("id, requester_id, addressee_id, status, created_at"),
-          supabase
-            .from("study_sessions")
-            .select("duration, created_at")
-            .eq("user_id", uid),
-          supabase
-            .from("exams")
-            .select("id, title, subject, exam_date")
-            .eq("user_id", uid),
-          supabase
-            .from("referrals")
-            .select(
-              "id, referrer_id, referee_id, status, invitee_reward_granted, referrer_reward_granted, completed_at"
-            )
-            .eq("status", "completed"),
-        ]);
+      // 1-3c. Load friendships, study sessions, exams, completed referrals & free trial status in parallel
+      const [
+        { data: friendshipRows },
+        { data: mySessions },
+        examsRes,
+        referralsRes,
+        trialStatusRes,
+      ] = await Promise.all([
+        supabase
+          .from("friendships")
+          .select("id, requester_id, addressee_id, status, created_at"),
+        supabase
+          .from("study_sessions")
+          .select("duration, created_at")
+          .eq("user_id", uid),
+        supabase
+          .from("exams")
+          .select("id, title, subject, exam_date")
+          .eq("user_id", uid),
+        supabase
+          .from("referrals")
+          .select(
+            "id, referrer_id, referee_id, status, invitee_reward_granted, referrer_reward_granted, completed_at"
+          )
+          .eq("status", "completed"),
+        supabase
+          .from("profiles")
+          .select("free_trial_claimed, plan, is_comped")
+          .eq("user_id", uid)
+          .maybeSingle(),
+      ]);
 
       if (isUnmounted || gen !== setupGeneration) return;
 
@@ -1139,6 +1164,37 @@ export default function NotificationProvider({
           referralsRes.data as CompletedReferralNotificationRow[],
           { suppressOldInitial: true }
         );
+      }
+
+      if (
+        !trialStatusRes.error &&
+        trialStatusRes.data &&
+        !trialStatusRes.data.free_trial_claimed &&
+        !trialStatusRes.data.is_comped &&
+        trialStatusRes.data.plan !== "pro"
+      ) {
+        upsertNotification(uid, {
+          id: `welcome_free_trial_${uid}`,
+          icon: "🎁",
+          title: "1-Month Free Pro Trial Ready!",
+          body: "Activate 30 days of StudyTracker Pro free in your Dashboard — no card required.",
+          href: "/dashboard#free-trial",
+        });
+
+        try {
+          const shownKey = `studytracker_trial_toast_shown_${uid}`;
+          if (!sessionStorage.getItem(shownKey)) {
+            sessionStorage.setItem(shownKey, "1");
+            pushToast(
+              "achievement",
+              "🎁 1-Month Free Pro Trial Ready!",
+              "Tap to activate 30 days of Pro free — no card needed.",
+              "/dashboard#free-trial"
+            );
+          }
+        } catch {
+          // Ignore sessionStorage errors
+        }
       }
 
       if (friendshipRows) {

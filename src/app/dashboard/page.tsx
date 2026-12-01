@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import FreeTrialBanner from "@/components/free-trial-banner";
 import MonthlyStudyTrendChart from "@/components/monthly-study-trend-chart";
 import { useNotifications } from "@/components/notification-provider";
 import ProfileEffectPicker from "@/components/profile-effect-picker";
@@ -867,6 +868,8 @@ export default function Dashboard() {
           </article>
         ))}
       </section>
+
+      <FreeTrialBanner userId={currentUserId} />
 
       {/* STREAKS (2-COL ON MOBILE) & DAILY GOAL */}
       <section className="mt-4 grid gap-4 sm:mt-6 lg:grid-cols-2">

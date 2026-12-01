@@ -37,6 +37,20 @@ export const PADDLE_PRICE_YEARLY = (
   process.env.NEXT_PUBLIC_PADDLE_PRICE_YEARLY || ""
 ).trim();
 
+export const PRO_DISCOUNT_CODE = (
+  process.env.NEXT_PUBLIC_PRO_DISCOUNT_CODE || "STUDY1"
+)
+  .trim()
+  .toUpperCase();
+
+export const PADDLE_DISCOUNT_ID_1USD = (
+  process.env.NEXT_PUBLIC_PADDLE_DISCOUNT_ID || ""
+).trim();
+
+export const PADDLE_PRICE_MONTHLY_1USD = (
+  process.env.NEXT_PUBLIC_PADDLE_PRICE_MONTHLY_1USD || ""
+).trim();
+
 export const PRICING = {
   currency: "USD",
   free: {
@@ -59,6 +73,8 @@ export const PRICING = {
     badge: "Most Popular",
     monthlyPrice: 3,
     monthlyPriceLabel: "$3",
+    discountedMonthlyPrice: 1,
+    discountedMonthlyPriceLabel: "$1",
     yearlyPrice: 30,
     yearlyPriceLabel: "$30",
     yearlyMonthlyEquivalent: "2.50",

@@ -284,7 +284,8 @@ export default function Register() {
                 {referralLookup.referrerUsername
                   ? ` from @${referralLookup.referrerUsername}`
                   : ""}{" "}
-                &mdash; study 5 days &amp; 10 hrs to earn 1 month free Pro.
+                &mdash; plus your 1-month free Pro welcome trial is waiting on
+                the Dashboard (no card needed).
               </p>
             )}
 

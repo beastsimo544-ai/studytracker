@@ -128,7 +128,9 @@ export default function BillingSettingsCard({ userId }: { userId: string }) {
                   : billing.plan === "pro"
                     ? "StudyTracker Pro"
                     : billing.hasReferralPremium
-                      ? "Pro · Referral Reward"
+                      ? billing.freeTrialClaimed
+                        ? "Pro · Free Trial Active"
+                        : "Pro · Free Reward"
                       : "Free Plan"}
               </span>
             )}
@@ -149,8 +151,8 @@ export default function BillingSettingsCard({ userId }: { userId: string }) {
                         : "Your StudyTracker Pro subscription is active."
                   : billing.hasReferralPremium
                     ? formattedReferralEndDate
-                      ? `Free StudyTracker Pro active until ${formattedReferralEndDate} from your Friend Referral rewards.`
-                      : "Free StudyTracker Pro active from your Friend Referral rewards."
+                      ? `Free StudyTracker Pro active until ${formattedReferralEndDate} (no card required).`
+                      : "Free StudyTracker Pro active (no card required)."
                     : `You are on the Free plan. Upgrade anytime to ${PRICING.pro.name} (${PRICING.pro.monthlyPriceLabel}/mo or ${PRICING.pro.yearlyPriceLabel}/yr) on the web.`}
           </p>
 
