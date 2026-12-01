@@ -20,6 +20,7 @@ import {
   PADDLE_PRICE_YEARLY_12USD,
   PRICING,
   PRO_DISCOUNT_CODE,
+  PRO_YEARLY_DISCOUNT_CODE,
   SUPPORT_EMAIL,
 } from "@/lib/site-config";
 import { supabase } from "@/lib/supabase";
@@ -149,6 +150,11 @@ export default function PricingPlans({
   }, []);
 
   const isDiscountApplied = appliedDiscountCode !== null;
+  const effectivePaddleDiscountCode = isDiscountApplied
+    ? billingCycle === "yearly"
+      ? PRO_YEARLY_DISCOUNT_CODE
+      : PRO_DISCOUNT_CODE
+    : null;
   const activeDiscountedPriceId =
     billingCycle === "monthly"
       ? PADDLE_PRICE_MONTHLY_1USD
@@ -170,10 +176,16 @@ export default function PricingPlans({
       return;
     }
 
-    if (cleaned !== PRO_DISCOUNT_CODE) {
+    if (cleaned !== PRO_DISCOUNT_CODE && cleaned !== PRO_YEARLY_DISCOUNT_CODE) {
       setDiscountError(true);
       setDiscountMessage("Invalid discount code. Check the code and try again.");
       return;
+    }
+
+    const nextCycle =
+      cleaned === PRO_YEARLY_DISCOUNT_CODE ? "yearly" : billingCycle;
+    if (cleaned === PRO_YEARLY_DISCOUNT_CODE && billingCycle !== "yearly") {
+      setBillingCycle("yearly");
     }
 
     setAppliedDiscountCode(cleaned);
@@ -183,7 +195,7 @@ export default function PricingPlans({
     );
     toast.success(
       `Discount ${cleaned} applied!`,
-      billingCycle === "monthly"
+      nextCycle === "monthly"
         ? `Pro price dropped from ${PRICING.pro.monthlyPriceLabel} to ${PRICING.pro.discountedMonthlyPriceLabel}/mo.`
         : `Pro price dropped from ${PRICING.pro.yearlyPriceLabel} to ${PRICING.pro.discountedYearlyPriceLabel}/yr.`
     );
@@ -208,8 +220,8 @@ export default function PricingPlans({
         billingCycle === "monthly"
           ? `${PRICING.pro.discountedMonthlyPriceLabel}/mo`
           : `${PRICING.pro.discountedYearlyPriceLabel}/yr`;
-      const priceNote = isDiscountApplied
-        ? ` (Discount code ${appliedDiscountCode} applied for ${discountedLabel})`
+      const priceNote = effectivePaddleDiscountCode
+        ? ` (Discount code ${effectivePaddleDiscountCode} applied for ${discountedLabel})`
         : "";
       const message = `StudyTracker Pro checkout is activating soon${priceNote}. Need early access? Email ${SUPPORT_EMAIL}.`;
       setCheckoutNotice(message);
@@ -222,8 +234,8 @@ export default function PricingPlans({
       const paddle = await loadPaddleSdk();
       const customData: Record<string, string> = {};
       if (userId) customData.userId = userId;
-      if (isDiscountApplied && appliedDiscountCode) {
-        customData.discountCode = appliedDiscountCode;
+      if (effectivePaddleDiscountCode) {
+        customData.discountCode = effectivePaddleDiscountCode;
       }
 
       const checkoutOptions: PaddleCheckoutOptions = {
@@ -240,12 +252,12 @@ export default function PricingPlans({
       if (isDiscountApplied && !activeDiscountedPriceId) {
         const discountIdForCycle =
           billingCycle === "yearly"
-            ? PADDLE_DISCOUNT_ID_YEARLY_12USD || PADDLE_DISCOUNT_ID_1USD
+            ? PADDLE_DISCOUNT_ID_YEARLY_12USD
             : PADDLE_DISCOUNT_ID_1USD;
         if (discountIdForCycle) {
           checkoutOptions.discountId = discountIdForCycle;
-        } else if (appliedDiscountCode) {
-          checkoutOptions.discountCode = appliedDiscountCode;
+        } else if (effectivePaddleDiscountCode) {
+          checkoutOptions.discountCode = effectivePaddleDiscountCode;
         }
       }
 
@@ -394,9 +406,9 @@ export default function PricingPlans({
             <span className="text-xs text-white/50 sm:text-sm">
               / {billingCycle === "monthly" ? "month" : "year"}
             </span>
-            {isDiscountApplied && (
+            {effectivePaddleDiscountCode && (
               <span className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
-                Code {appliedDiscountCode} applied &middot;{" "}
+                Code {effectivePaddleDiscountCode} applied &middot;{" "}
                 {billingCycle === "monthly" ? "Save $2/mo" : "Save $18/yr"}
               </span>
             )}

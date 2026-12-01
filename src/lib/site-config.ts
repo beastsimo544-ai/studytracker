@@ -43,6 +43,12 @@ export const PRO_DISCOUNT_CODE = (
   .trim()
   .toUpperCase();
 
+export const PRO_YEARLY_DISCOUNT_CODE = (
+  process.env.NEXT_PUBLIC_PRO_YEARLY_DISCOUNT_CODE || "STUDY1YEAR"
+)
+  .trim()
+  .toUpperCase();
+
 export const PADDLE_DISCOUNT_ID_1USD = (
   process.env.NEXT_PUBLIC_PADDLE_DISCOUNT_ID || ""
 ).trim();
