@@ -800,7 +800,7 @@ export default function SettingsPage() {
             <div className="min-w-0 flex-1">
               <p className="text-sm font-medium">Live Friend Study Alerts</p>
               <p className="text-xs text-white/50">
-                Alert when an accepted friend starts studying live.
+                Notify when an accepted friend starts studying with their subject &amp; study time.
               </p>
             </div>
 

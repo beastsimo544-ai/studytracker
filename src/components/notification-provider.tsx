@@ -46,7 +46,7 @@ export type AppNotification = {
   read: boolean;
 };
 
-type ToastVariant = "success" | "error" | "info" | "achievement";
+type ToastVariant = "success" | "error" | "info" | "achievement" | "friend_live";
 
 type ToastItem = {
   id: string;
@@ -139,6 +139,107 @@ function toLocalDateKey(date: Date) {
   return `${y}-${m}-${d}`;
 }
 
+const MAX_LIVE_ALERT_AGE_MS = 6 * 60 * 60 * 1000;
+
+function formatStudySummaryDuration(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+  if (safe < 60) return `${safe}s`;
+  const hours = Math.floor(safe / 3600);
+  const minutes = Math.floor((safe % 3600) / 60);
+  if (hours > 0 && minutes > 0) return `${hours}h ${minutes}m`;
+  if (hours > 0) return `${hours}h`;
+  return `${minutes}m`;
+}
+
+function getWeekAndTodayBoundaries() {
+  const now = new Date();
+  const todayStart = new Date(now);
+  todayStart.setHours(0, 0, 0, 0);
+
+  const weekStart = new Date(now);
+  const day = now.getDay();
+  const daysSinceMonday = day === 0 ? 6 : day - 1;
+  weekStart.setDate(now.getDate() - daysSinceMonday);
+  weekStart.setHours(0, 0, 0, 0);
+
+  return { todayStart, weekStart };
+}
+
+function buildFriendStudyingBody(
+  todaySeconds: number,
+  weekSeconds: number
+): string {
+  if (todaySeconds > 0 && weekSeconds > todaySeconds) {
+    return `Studied today: ${formatStudySummaryDuration(todaySeconds)} · This week: ${formatStudySummaryDuration(weekSeconds)}`;
+  }
+  if (todaySeconds > 0) {
+    return `Studied today: ${formatStudySummaryDuration(todaySeconds)} · Jump in to study together`;
+  }
+  if (weekSeconds > 0) {
+    return `First session today · ${formatStudySummaryDuration(weekSeconds)} this week`;
+  }
+  return "Just started their first session today · Tap to join";
+}
+
+async function fetchFriendStudyTotals(friendUserId: string): Promise<{
+  todaySeconds: number;
+  weekSeconds: number;
+}> {
+  try {
+    const { todayStart, weekStart } = getWeekAndTodayBoundaries();
+    const { data, error } = await supabase
+      .from("study_sessions")
+      .select("duration, created_at")
+      .eq("user_id", friendUserId)
+      .gte("created_at", weekStart.toISOString());
+
+    if (error || !Array.isArray(data)) {
+      return { todaySeconds: 0, weekSeconds: 0 };
+    }
+
+    let todaySeconds = 0;
+    let weekSeconds = 0;
+    for (const row of data) {
+      const dur = Math.max(0, Number(row.duration) || 0);
+      weekSeconds += dur;
+      if (new Date(row.created_at) >= todayStart) {
+        todaySeconds += dur;
+      }
+    }
+    return { todaySeconds, weekSeconds };
+  } catch {
+    return { todaySeconds: 0, weekSeconds: 0 };
+  }
+}
+
+function readFriendLiveSeenMap(uid: string): Record<string, string> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = sessionStorage.getItem(`studytracker_live_seen_${uid}`);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    const clean: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === "string") clean[k] = v;
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+function writeFriendLiveSeenMap(uid: string, map: Record<string, string>) {
+  if (typeof window === "undefined") return;
+  try {
+    sessionStorage.setItem(`studytracker_live_seen_${uid}`, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 function computeStreakAndStudiedToday(sessionIsos: string[]) {
   const studiedKeys = new Set(
     sessionIsos.map((iso) => toLocalDateKey(new Date(iso)))
@@ -212,9 +313,10 @@ export default function NotificationProvider({
       const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       setToasts((prev) => [...prev.slice(-3), { id, variant, title, body, href }]);
 
+      const durationMs = variant === "friend_live" ? 6500 : 4500;
       setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 4500);
+      }, durationMs);
     },
     []
   );
@@ -644,12 +746,19 @@ export default function NotificationProvider({
     let isUnmounted = false;
     let setupGeneration = 0;
     let realtimeChannel: ReturnType<typeof supabase.channel> | null = null;
+    let friendLivePollInterval: number | null = null;
 
     const setupForUser = async (uid: string) => {
       activeUid = uid;
       const gen = ++setupGeneration;
       setUserId(uid);
       prefsRef.current = loadNotificationPrefs();
+      friendLiveSeenRef.current = readFriendLiveSeenMap(uid);
+
+      if (friendLivePollInterval !== null) {
+        window.clearInterval(friendLivePollInterval);
+        friendLivePollInterval = null;
+      }
 
       // Restore stored notifications
       const rawStored = localStorage.getItem(`studyAppNotifications_${uid}`);
@@ -742,6 +851,7 @@ export default function NotificationProvider({
               }
             }
           );
+          writeFriendLiveSeenMap(uid, friendLiveSeenRef.current);
         }
       }
 
@@ -803,168 +913,260 @@ export default function NotificationProvider({
       }
 
       // 4. Subscribe to live friend requests, accepts, and friends starting study sessions
-      if (isUnmounted || gen !== setupGeneration) return;
+      const notifyFriendStartedStudying = async (row: {
+        user_id: string;
+        username?: string | null;
+        studying_subject?: string | null;
+        studying_started_at?: string | null;
+      }) => {
+        if (isUnmounted || gen !== setupGeneration) return;
+        if (!row.user_id || row.user_id === uid) return;
+        if (!acceptedFriendIdsRef.current.has(row.user_id)) return;
+        if (!prefsRef.current.friendLiveAlertsEnabled) return;
 
-      if (realtimeChannel) {
-        const oldChannel = realtimeChannel;
-        realtimeChannel = null;
-        await supabase.removeChannel(oldChannel);
-      }
-
-      if (isUnmounted || gen !== setupGeneration) return;
-
-      const acceptedFriendIds = Array.from(acceptedFriendIdsRef.current);
-      const baseChannel = supabase
-        .channel(
-          `studytracker-notifs-${uid}-${gen}-${Math.random().toString(36).slice(2, 7)}`
-        )
-        .on(
-          "postgres_changes",
-          {
-            event: "INSERT",
-            schema: "public",
-            table: "friendships",
-            filter: `addressee_id=eq.${uid}`,
-          },
-          async (payload) => {
-            const row = payload.new as {
-              id: number;
-              requester_id: string;
-              status: string;
-            };
-            if (row.status !== "pending") return;
-
-            const { data: sender } = await supabase
-              .from("profiles")
-              .select("username")
-              .eq("user_id", row.requester_id)
-              .maybeSingle();
-
-            const uname = sender?.username || "someone";
-            const title = `New friend request from @${uname}`;
-            pushToast("info", `👋 ${title}`, "Open Friends to accept.", "/friends");
-            upsertNotification(uid, {
-              id: `freq_${row.id}`,
-              icon: "👋",
-              title,
-              body: "Tap to accept or decline.",
-              href: "/friends",
-            });
-            sendInstantSystemNotification({
-              title,
-              body: "Open StudyTracker to accept or decline.",
-            });
+        if (!row.studying_subject || !row.studying_started_at) {
+          if (friendLiveSeenRef.current[row.user_id]) {
+            delete friendLiveSeenRef.current[row.user_id];
+            writeFriendLiveSeenMap(uid, friendLiveSeenRef.current);
           }
-        )
-        .on(
-          "postgres_changes",
-          {
-            event: "UPDATE",
-            schema: "public",
-            table: "friendships",
-            filter: `requester_id=eq.${uid}`,
-          },
-          async (payload) => {
-            const row = payload.new as {
-              id: number;
-              addressee_id: string;
-              status: string;
-            };
-            if (row.status !== "accepted") return;
-
-            acceptedFriendIdsRef.current.add(row.addressee_id);
-
-            const { data: friendProfile } = await supabase
-              .from("profiles")
-              .select("username")
-              .eq("user_id", row.addressee_id)
-              .maybeSingle();
-
-            const uname = friendProfile?.username || "Your friend";
-            const title = `@${uname} accepted your friend request!`;
-            pushToast("success", `🎉 ${title}`, "Compare study times on Friends!");
-            upsertNotification(uid, {
-              id: `facc_${row.id}`,
-              icon: "🎉",
-              title,
-              body: "You can now see each other on the leaderboard.",
-              href: "/friends",
-            });
-            sendInstantSystemNotification({
-              title,
-              body: "Check the Friends leaderboard on StudyTracker!",
-            });
-          }
-        );
-
-      // Only stream profile updates if the user actually has friends, filtered when <= 50
-      if (acceptedFriendIds.length > 0) {
-        const profileSubConfig: {
-          event: "UPDATE";
-          schema: "public";
-          table: "profiles";
-          filter?: string;
-        } = {
-          event: "UPDATE",
-          schema: "public",
-          table: "profiles",
-        };
-        if (acceptedFriendIds.length <= 50) {
-          profileSubConfig.filter = `user_id=in.(${acceptedFriendIds.join(",")})`;
+          return;
         }
 
-        baseChannel.on(
-          "postgres_changes",
-          profileSubConfig,
-          (payload) => {
+        if (friendLiveSeenRef.current[row.user_id] === row.studying_started_at) {
+          return;
+        }
+
+        const startMs = new Date(row.studying_started_at).getTime();
+        if (
+          Number.isNaN(startMs) ||
+          Date.now() - startMs > MAX_LIVE_ALERT_AGE_MS
+        ) {
+          friendLiveSeenRef.current[row.user_id] = row.studying_started_at;
+          writeFriendLiveSeenMap(uid, friendLiveSeenRef.current);
+          return;
+        }
+
+        // Mark seen immediately before async lookup so Realtime + fallback never duplicate
+        friendLiveSeenRef.current[row.user_id] = row.studying_started_at;
+        writeFriendLiveSeenMap(uid, friendLiveSeenRef.current);
+
+        const [totals, profileNameRes] = await Promise.all([
+          fetchFriendStudyTotals(row.user_id),
+          row.username
+            ? Promise.resolve(null)
+            : supabase
+                .from("profiles")
+                .select("username")
+                .eq("user_id", row.user_id)
+                .maybeSingle(),
+        ]);
+
+        if (isUnmounted || gen !== setupGeneration) return;
+
+        const uname =
+          row.username || profileNameRes?.data?.username || "A friend";
+        const statsBody = buildFriendStudyingBody(
+          totals.todaySeconds,
+          totals.weekSeconds
+        );
+        const toastTitle = `@${uname} is studying ${row.studying_subject}`;
+        const bellTitle = `@${uname} started studying ${row.studying_subject}`;
+
+        pushToast("friend_live", toastTitle, statsBody, "/friends");
+        upsertNotification(uid, {
+          id: `live_${row.user_id}_${row.studying_started_at}`,
+          icon: "🟢",
+          title: bellTitle,
+          body: statsBody,
+          href: "/friends",
+        });
+
+        if (
+          Capacitor.isNativePlatform() ||
+          (typeof document !== "undefined" && document.hidden)
+        ) {
+          sendInstantSystemNotification({
+            title: `🟢 ${toastTitle}`,
+            body: statsBody,
+          });
+        }
+      };
+
+      const subscribeRealtimeChannel = async () => {
+        if (isUnmounted || gen !== setupGeneration) return;
+
+        if (realtimeChannel) {
+          const oldChannel = realtimeChannel;
+          realtimeChannel = null;
+          await supabase.removeChannel(oldChannel);
+        }
+
+        if (isUnmounted || gen !== setupGeneration) return;
+
+        const acceptedFriendIds = Array.from(acceptedFriendIdsRef.current);
+        const baseChannel = supabase
+          .channel(
+            `studytracker-notifs-${uid}-${gen}-${Math.random().toString(36).slice(2, 7)}`
+          )
+          .on(
+            "postgres_changes",
+            {
+              event: "INSERT",
+              schema: "public",
+              table: "friendships",
+              filter: `addressee_id=eq.${uid}`,
+            },
+            async (payload) => {
+              const row = payload.new as {
+                id: number;
+                requester_id: string;
+                status: string;
+              };
+              if (row.status !== "pending") return;
+
+              const { data: sender } = await supabase
+                .from("profiles")
+                .select("username")
+                .eq("user_id", row.requester_id)
+                .maybeSingle();
+
+              const uname = sender?.username || "someone";
+              const title = `New friend request from @${uname}`;
+              pushToast(
+                "info",
+                `👋 ${title}`,
+                "Open Friends to accept.",
+                "/friends"
+              );
+              upsertNotification(uid, {
+                id: `freq_${row.id}`,
+                icon: "👋",
+                title,
+                body: "Tap to accept or decline.",
+                href: "/friends",
+              });
+              sendInstantSystemNotification({
+                title,
+                body: "Open StudyTracker to accept or decline.",
+              });
+            }
+          )
+          .on(
+            "postgres_changes",
+            {
+              event: "UPDATE",
+              schema: "public",
+              table: "friendships",
+              filter: `requester_id=eq.${uid}`,
+            },
+            async (payload) => {
+              const row = payload.new as {
+                id: number;
+                addressee_id: string;
+                status: string;
+              };
+              if (row.status !== "accepted") return;
+
+              const wasAlreadyFriend = acceptedFriendIdsRef.current.has(
+                row.addressee_id
+              );
+              acceptedFriendIdsRef.current.add(row.addressee_id);
+
+              const { data: friendProfile } = await supabase
+                .from("profiles")
+                .select("username")
+                .eq("user_id", row.addressee_id)
+                .maybeSingle();
+
+              const uname = friendProfile?.username || "Your friend";
+              const title = `@${uname} accepted your friend request!`;
+              pushToast(
+                "success",
+                `🎉 ${title}`,
+                "Compare study times on Friends!"
+              );
+              upsertNotification(uid, {
+                id: `facc_${row.id}`,
+                icon: "🎉",
+                title,
+                body: "You can now see each other on the leaderboard.",
+                href: "/friends",
+              });
+              sendInstantSystemNotification({
+                title,
+                body: "Check the Friends leaderboard on StudyTracker!",
+              });
+
+              if (!wasAlreadyFriend) {
+                void subscribeRealtimeChannel();
+              }
+            }
+          );
+
+        // Only stream profile updates if the user actually has friends, filtered when <= 50
+        if (acceptedFriendIds.length > 0) {
+          const profileSubConfig: {
+            event: "UPDATE";
+            schema: "public";
+            table: "profiles";
+            filter?: string;
+          } = {
+            event: "UPDATE",
+            schema: "public",
+            table: "profiles",
+          };
+          if (acceptedFriendIds.length <= 50) {
+            profileSubConfig.filter = `user_id=in.(${acceptedFriendIds.join(",")})`;
+          }
+
+          baseChannel.on("postgres_changes", profileSubConfig, (payload) => {
             const row = payload.new as {
               user_id: string;
               username?: string | null;
               studying_subject?: string | null;
               studying_started_at?: string | null;
             };
+            void notifyFriendStartedStudying(row);
+          });
+        }
 
-            if (!row.user_id || row.user_id === uid) return;
-            if (!acceptedFriendIdsRef.current.has(row.user_id)) return;
-            if (!prefsRef.current.friendLiveAlertsEnabled) return;
+        realtimeChannel = baseChannel.subscribe();
+      };
 
-            if (row.studying_subject && row.studying_started_at) {
-              const prevStarted = friendLiveSeenRef.current[row.user_id];
-              if (prevStarted === row.studying_started_at) return;
+      await subscribeRealtimeChannel();
 
-              const startMs = new Date(row.studying_started_at).getTime();
-              if (Number.isNaN(startMs) || Date.now() - startMs > 120000) {
-                friendLiveSeenRef.current[row.user_id] = row.studying_started_at;
-                return;
-              }
+      // Lightweight fallback check every 45s while app is open in foreground
+      friendLivePollInterval = window.setInterval(() => {
+        if (
+          isUnmounted ||
+          gen !== setupGeneration ||
+          typeof document === "undefined" ||
+          document.visibilityState === "hidden" ||
+          acceptedFriendIdsRef.current.size === 0 ||
+          !prefsRef.current.friendLiveAlertsEnabled
+        ) {
+          return;
+        }
 
-              friendLiveSeenRef.current[row.user_id] = row.studying_started_at;
-              const uname = row.username || "A friend";
-              const title = `@${uname} started studying ${row.studying_subject}`;
-
-              pushToast("info", `🟢 ${title}`, "Join in on the Timer!", "/timer");
-              upsertNotification(uid, {
-                id: `live_${row.user_id}_${row.studying_started_at}`,
-                icon: "🟢",
-                title,
-                body: "Tap to start studying together!",
-                href: "/timer",
-              });
-
-              if (typeof document !== "undefined" && document.hidden) {
-                sendInstantSystemNotification({
-                  title: `🟢 ${title}`,
-                  body: "Open StudyTracker to study together!",
-                });
-              }
-            } else {
-              delete friendLiveSeenRef.current[row.user_id];
+        void supabase
+          .from("profiles")
+          .select("user_id, username, studying_subject, studying_started_at")
+          .in("user_id", Array.from(acceptedFriendIdsRef.current))
+          .not("studying_started_at", "is", null)
+          .then(({ data }) => {
+            if (!data || isUnmounted || gen !== setupGeneration) return;
+            for (const row of data) {
+              void notifyFriendStartedStudying(
+                row as {
+                  user_id: string;
+                  username?: string | null;
+                  studying_subject?: string | null;
+                  studying_started_at?: string | null;
+                }
+              );
             }
-          }
-        );
-      }
-
-      realtimeChannel = baseChannel.subscribe();
+          });
+      }, 45000);
     };
 
     const init = async () => {
@@ -999,6 +1201,10 @@ export default function NotificationProvider({
       isUnmounted = true;
       setupGeneration += 1;
       subscription.unsubscribe();
+      if (friendLivePollInterval !== null) {
+        window.clearInterval(friendLivePollInterval);
+        friendLivePollInterval = null;
+      }
       if (realtimeChannel) {
         supabase.removeChannel(realtimeChannel);
         realtimeChannel = null;
@@ -1094,6 +1300,9 @@ export default function NotificationProvider({
             if (item.variant === "success") {
               borderClass =
                 "border-emerald-500/35 bg-[#0d1f18]/95 text-emerald-100";
+            } else if (item.variant === "friend_live") {
+              borderClass =
+                "border-emerald-400/45 bg-[#0b1b16]/95 text-emerald-50 shadow-[0_14px_40px_-10px_rgba(16,185,129,0.28)]";
             } else if (item.variant === "error") {
               borderClass = "border-rose-500/35 bg-[#221014]/95 text-rose-100";
             } else if (item.variant === "achievement") {
@@ -1106,9 +1315,20 @@ export default function NotificationProvider({
                 className={`pointer-events-auto flex w-full items-start justify-between gap-3 rounded-xl border px-3.5 py-3 shadow-2xl backdrop-blur-md transition ${borderClass}`}
               >
                 <div className="min-w-0 flex-1">
+                  {item.variant === "friend_live" && (
+                    <div className="mb-1 flex items-center gap-1.5">
+                      <span className="relative flex h-2 w-2">
+                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                        <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
+                      </span>
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-emerald-300">
+                        Friend Studying Live
+                      </span>
+                    </div>
+                  )}
                   <p className="text-sm font-semibold">{item.title}</p>
                   {item.body && (
-                    <p className="mt-0.5 text-xs text-white/70">{item.body}</p>
+                    <p className="mt-0.5 text-xs text-white/75">{item.body}</p>
                   )}
                 </div>
 
