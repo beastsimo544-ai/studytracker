@@ -164,6 +164,111 @@ public class ScreenTimePlugin extends Plugin {
         }
     }
 
+    private boolean hasOverlayPermissionInternal() {
+        Context context = getContext();
+        if (context == null) return false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            return Settings.canDrawOverlays(context);
+        }
+        return true;
+    }
+
+    @PluginMethod
+    public void checkOverlayPermission(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("granted", hasOverlayPermissionInternal());
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void openOverlaySettings(PluginCall call) {
+        Context context = getContext();
+        if (context == null) {
+            call.reject("Android context unavailable");
+            return;
+        }
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Intent intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION);
+                intent.setData(Uri.parse("package:" + context.getPackageName()));
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                context.startActivity(intent);
+            }
+            call.resolve();
+        } catch (Exception err) {
+            call.reject("Could not open Overlay settings: " + err.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void startFocusBlocker(PluginCall call) {
+        Context context = getContext();
+        if (context == null) {
+            call.reject("Android context unavailable");
+            return;
+        }
+
+        if (!hasUsageAccessPermission() || !hasOverlayPermissionInternal()) {
+            JSObject ret = new JSObject();
+            ret.put("started", false);
+            ret.put("reason", "permissions_missing");
+            call.resolve(ret);
+            return;
+        }
+
+        String subject = call.getString("subject", "Focus Session");
+        ArrayList<String> customList = new ArrayList<>();
+        JSArray arr = call.getArray("blockedPackages");
+        if (arr != null) {
+            for (int i = 0; i < arr.length(); i++) {
+                try {
+                    String val = arr.getString(i);
+                    if (val != null && !val.trim().isEmpty()) {
+                        customList.add(val.trim());
+                    }
+                } catch (JSONException ignored) {
+                    // Skip invalid entry
+                }
+            }
+        }
+
+        Intent intent = new Intent(context, FocusBlockerService.class);
+        intent.setAction(FocusBlockerService.ACTION_START);
+        intent.putExtra(FocusBlockerService.EXTRA_SUBJECT, subject);
+        intent.putStringArrayListExtra(FocusBlockerService.EXTRA_CUSTOM_PACKAGES, customList);
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent);
+            } else {
+                context.startService(intent);
+            }
+            JSObject ret = new JSObject();
+            ret.put("started", true);
+            call.resolve(ret);
+        } catch (Exception err) {
+            call.reject("Could not start focus blocker: " + err.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void stopFocusBlocker(PluginCall call) {
+        Context context = getContext();
+        if (context == null) {
+            call.resolve();
+            return;
+        }
+        try {
+            Intent intent = new Intent(context, FocusBlockerService.class);
+            intent.setAction(FocusBlockerService.ACTION_STOP);
+            context.stopService(intent);
+        } catch (Exception ignored) {
+            // Ignore stop failures
+        }
+        call.resolve();
+    }
+
     private void addClippedDuration(
         Map<String, Long> durationMsByPackage,
         String pkg,

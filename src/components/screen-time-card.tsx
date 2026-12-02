@@ -5,9 +5,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
 import { ProBadge } from "@/components/pro-gate-badge";
 import {
+  checkAndroidOverlayPermission,
   isAndroidNative,
   loadAndroidTrackingMode,
   openAndroidAppInfoSettings,
+  openAndroidOverlaySettings,
   openAndroidUsageSettings,
   saveAndroidTrackingMode,
   syncAndroidUsageToSupabase,
@@ -104,6 +106,7 @@ export default function ScreenTimeCard({
   const [isAndroid, setIsAndroid] = useState(false);
   const [androidPermissionGranted, setAndroidPermissionGranted] =
     useState(false);
+  const [androidOverlayGranted, setAndroidOverlayGranted] = useState(false);
   const [androidTrackingMode, setAndroidTrackingMode] =
     useState<AndroidTrackingMode>("all_day");
   const [setupRequired, setSetupRequired] = useState(false);
@@ -159,10 +162,14 @@ export default function ScreenTimeCard({
       let tableMissing = false;
 
       if (nativeAndroid) {
-        const nativeRes = await syncAndroidUsageToSupabase(userId, {
-          scope: effectiveMode,
-        });
+        const [nativeRes, overlayGranted] = await Promise.all([
+          syncAndroidUsageToSupabase(userId, {
+            scope: effectiveMode,
+          }),
+          checkAndroidOverlayPermission(),
+        ]);
         setAndroidPermissionGranted(nativeRes.granted);
+        setAndroidOverlayGranted(overlayGranted);
         if (nativeRes.setupRequired) tableMissing = true;
         if (nativeRes.syncError) {
           setLoadError(nativeRes.syncError);
@@ -645,34 +652,66 @@ export default function ScreenTimeCard({
         </div>
 
         {/* Strict Focus Blocker Control (Pro) */}
-        <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#09090b] px-3.5 py-3">
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <p className="text-xs font-semibold text-white">
-                🛡️ Strict Distraction Blocker
+        <div className="mt-3.5 rounded-xl border border-white/[0.08] bg-[#09090b] px-3.5 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <p className="text-xs font-semibold text-white">
+                  🛡️ Strict Distraction Blocker
+                </p>
+                {!isPro && <ProBadge size="xs" />}
+              </div>
+              <p className="mt-0.5 text-[11px] text-white/55">
+                {isAndroid
+                  ? "Blocks distracting Android apps (TikTok, Instagram, YouTube) with a native lock overlay while your Focus Timer runs."
+                  : hasExtensionBridge
+                    ? "Auto-redirects distracting sites (YouTube, TikTok, IG, X) to a lock screen & triggers Android strict focus alerts while your timer runs."
+                    : "Blocks distracting phone apps & Chrome sites with a strict lock screen during active timers."}
               </p>
-              {!isPro && <ProBadge size="xs" />}
             </div>
-            <p className="mt-0.5 text-[11px] text-white/55">
-              {hasExtensionBridge
-                ? "Auto-redirects distracting sites (YouTube, TikTok, IG, X) to a lock screen & triggers Android strict focus alerts while your timer runs."
-                : "Triggers immediate focus lock alerts on distracting apps during your timer & syncs strict site blocking to the Chrome extension."}
-            </p>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={strictFocusEnabled && isPro}
+              onClick={handleToggleStrictFocus}
+              className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition ${
+                strictFocusEnabled && isPro
+                  ? "border-emerald-400/45 bg-emerald-400 text-black"
+                  : "border-white/15 bg-[#111113] text-white/75 hover:border-white/30 hover:text-white"
+              }`}
+            >
+              {strictFocusEnabled && isPro
+                ? "Shield Active ✓"
+                : isPro
+                  ? "Enable Shield"
+                  : "Unlock Pro"}
+            </button>
           </div>
 
-          <button
-            type="button"
-            role="switch"
-            aria-checked={strictFocusEnabled && isPro}
-            onClick={handleToggleStrictFocus}
-            className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition ${
-              strictFocusEnabled && isPro
-                ? "border-emerald-400/45 bg-emerald-400 text-black"
-                : "border-white/15 bg-[#111113] text-white/75 hover:border-white/30 hover:text-white"
-            }`}
-          >
-            {strictFocusEnabled && isPro ? "Shield Active ✓" : isPro ? "Enable Shield" : "Unlock Pro"}
-          </button>
+          {isAndroid && isPro && strictFocusEnabled && (
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] pt-2.5 text-[11px]">
+              {androidOverlayGranted ? (
+                <span className="font-medium text-emerald-300">
+                  📱 Native Android Lock Overlay Ready ✓
+                </span>
+              ) : (
+                <>
+                  <span className="text-amber-200/90">
+                    Allow &quot;Display over other apps&quot; so StudyTracker can
+                    lock distracting apps during your timer:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void openAndroidOverlaySettings()}
+                    className="h-7 rounded-lg bg-amber-300 px-2.5 font-semibold text-black transition hover:bg-amber-200"
+                  >
+                    Grant Overlay Permission
+                  </button>
+                </>
+              )}
+            </div>
+          )}
         </div>
 
         {/* 3 Summary Metrics */}

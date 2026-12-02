@@ -32,6 +32,13 @@ type ScreenTimePluginInterface = {
   checkPermission(): Promise<{ granted: boolean }>;
   openUsageAccessSettings(): Promise<void>;
   openAppDetailsSettings(): Promise<void>;
+  checkOverlayPermission(): Promise<{ granted: boolean }>;
+  openOverlaySettings(): Promise<void>;
+  startFocusBlocker(options?: {
+    subject?: string;
+    blockedPackages?: string[];
+  }): Promise<{ started: boolean; reason?: string }>;
+  stopFocusBlocker(): Promise<void>;
   getTodayUsage(options?: {
     windows?: ClosedTimerWindow[];
   }): Promise<NativeTodayUsageResult>;
@@ -80,6 +87,49 @@ export async function openAndroidUsageSettings(): Promise<void> {
 export async function openAndroidAppInfoSettings(): Promise<void> {
   if (!isAndroidNative()) return;
   await ScreenTime.openAppDetailsSettings();
+}
+
+export async function checkAndroidOverlayPermission(): Promise<boolean> {
+  if (!isAndroidNative()) return false;
+  try {
+    const res = await ScreenTime.checkOverlayPermission();
+    return Boolean(res?.granted);
+  } catch {
+    return false;
+  }
+}
+
+export async function openAndroidOverlaySettings(): Promise<void> {
+  if (!isAndroidNative()) return;
+  await ScreenTime.openOverlaySettings();
+}
+
+export async function startAndroidFocusBlocker(
+  subject?: string | null
+): Promise<boolean> {
+  if (!isAndroidNative()) return false;
+  try {
+    const overrides = loadCategoryOverrides();
+    const customDistracting = Object.entries(overrides)
+      .filter(([, cat]) => cat === "distracting")
+      .map(([pkg]) => pkg);
+    const res = await ScreenTime.startFocusBlocker({
+      subject: subject || "Focus Session",
+      blockedPackages: customDistracting,
+    });
+    return Boolean(res?.started);
+  } catch {
+    return false;
+  }
+}
+
+export async function stopAndroidFocusBlocker(): Promise<void> {
+  if (!isAndroidNative()) return;
+  try {
+    await ScreenTime.stopFocusBlocker();
+  } catch {
+    // Ignore stop errors
+  }
 }
 
 export async function getAndroidTodayUsage(options?: {

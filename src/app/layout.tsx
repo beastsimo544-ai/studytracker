@@ -51,6 +51,11 @@ export const metadata: Metadata = {
     "suivi temps d'étude",
   ],
   applicationName: "StudyTracker",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "StudyTracker",
+  },
   authors: [{ name: "StudyTracker", url: SITE_URL }],
   creator: "StudyTracker",
   publisher: "StudyTracker",

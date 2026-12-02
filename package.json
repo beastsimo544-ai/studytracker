@@ -9,7 +9,8 @@
     "lint": "eslint",
     "mobile:build": "node scripts/mobile-build.mjs",
     "mobile:sync": "node scripts/mobile-build.mjs && cap sync android",
-    "mobile:open": "cap open android"
+    "mobile:open": "cap open android",
+    "test:smoke": "node scripts/smoke-test.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.2",

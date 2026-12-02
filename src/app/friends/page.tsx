@@ -12,6 +12,7 @@ import ProfileEffectOverlay, {
 } from "@/components/profile-effect-overlay";
 import ProfileEffectPicker from "@/components/profile-effect-picker";
 import { ProBadge } from "@/components/pro-gate-badge";
+import StudyRoomsPanel from "@/components/study-rooms-panel";
 import { useEffectsDisabled } from "@/components/use-effects-disabled";
 import UserAvatar from "@/components/user-avatar";
 import { isProfileRowPro } from "@/lib/billing";
@@ -340,18 +341,29 @@ export default function FriendsPage() {
   const effectsDisabled = useEffectsDisabled();
   const avatarInputId = useId();
 
-  const [activeTab, setActiveTab] = useState<"friends" | "groups" | "global">(
-    "friends"
-  );
+  const [activeTab, setActiveTab] = useState<
+    "friends" | "groups" | "rooms" | "global"
+  >("friends");
+  const [initialRoomCode, setInitialRoomCode] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
     const syncInitialTab = async () => {
       await Promise.resolve();
       if (!active || typeof window === "undefined") return;
-      const tabParam = new URLSearchParams(window.location.search).get("tab");
-      if (tabParam === "global" || tabParam === "groups") {
+      const params = new URLSearchParams(window.location.search);
+      const tabParam = params.get("tab");
+      const roomParam = params.get("room");
+      if (
+        tabParam === "global" ||
+        tabParam === "groups" ||
+        tabParam === "rooms"
+      ) {
         setActiveTab(tabParam);
+      }
+      if (roomParam) {
+        setInitialRoomCode(roomParam);
+        setActiveTab("rooms");
       }
     };
     void syncInitialTab();
@@ -2053,6 +2065,18 @@ export default function FriendsPage() {
 
             <button
               type="button"
+              onClick={() => setActiveTab("rooms")}
+              className={`h-7 rounded-lg px-3.5 text-xs font-semibold transition ${
+                activeTab === "rooms"
+                  ? "bg-white text-black"
+                  : "text-white/60 hover:text-white"
+              }`}
+            >
+              Rooms
+            </button>
+
+            <button
+              type="button"
               onClick={() => setActiveTab("global")}
               className={`h-7 rounded-lg px-3.5 text-xs font-semibold transition ${
                 activeTab === "global"
@@ -2504,6 +2528,11 @@ export default function FriendsPage() {
             )}
           </section>
         </>
+      ) : activeTab === "rooms" ? (
+        <StudyRoomsPanel
+          currentUserId={currentUserId}
+          initialRoomCode={initialRoomCode}
+        />
       ) : activeTab === "global" ? (
         <GlobalDailyLeaderboard
           currentUserId={currentUserId}

@@ -12,6 +12,8 @@ import {
 } from "@/lib/billing";
 import {
   isAndroidNative,
+  startAndroidFocusBlocker,
+  stopAndroidFocusBlocker,
   syncAndroidUsageToSupabase,
 } from "@/lib/android-screen-time";
 import {
@@ -809,6 +811,17 @@ export default function TimerPage() {
       updatedAt: now,
     });
 
+    if (isAndroidNative()) {
+      const strictPref =
+        typeof window !== "undefined" &&
+        window.localStorage.getItem("studytracker_strict_focus_v1") === "1";
+      if (isFocusRunning && isPro && strictPref) {
+        void startAndroidFocusBlocker(selectedSubject);
+      } else {
+        void stopAndroidFocusBlocker();
+      }
+    }
+
     if (
       wasFocusRunningRef.current &&
       !isFocusRunning &&
@@ -827,6 +840,7 @@ export default function TimerPage() {
     pomodoroPhase,
     focusMinutes,
     selectedSubject,
+    isPro,
   ]);
 
   const completePomodoroBlock = useCallback(
