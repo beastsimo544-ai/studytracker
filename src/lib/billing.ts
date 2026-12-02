@@ -33,6 +33,7 @@ export interface BillingProfile {
   currentPeriodEnd: string | null;
   cancelAtPeriodEnd: boolean;
   isComped: boolean;
+  isAdmin: boolean;
   premiumExpiresAt: string | null;
   hasReferralPremium: boolean;
   freeTrialClaimed: boolean;
@@ -48,6 +49,7 @@ export const DEFAULT_BILLING_PROFILE: BillingProfile = {
   currentPeriodEnd: null,
   cancelAtPeriodEnd: false,
   isComped: false,
+  isAdmin: false,
   premiumExpiresAt: null,
   hasReferralPremium: false,
   freeTrialClaimed: false,
@@ -67,6 +69,7 @@ export async function loadUserBillingProfile(
       current_period_end?: unknown;
       cancel_at_period_end?: unknown;
       is_comped?: unknown;
+      is_admin?: unknown;
       premium_expires_at?: unknown;
       free_trial_claimed?: unknown;
       free_trial_started_at?: unknown;
@@ -75,10 +78,20 @@ export async function loadUserBillingProfile(
     let res = await supabase
       .from("profiles")
       .select(
-        "plan, subscription_status, paddle_customer_id, paddle_subscription_id, current_period_end, cancel_at_period_end, is_comped, premium_expires_at, free_trial_claimed, free_trial_started_at"
+        "plan, subscription_status, paddle_customer_id, paddle_subscription_id, current_period_end, cancel_at_period_end, is_comped, is_admin, premium_expires_at, free_trial_claimed, free_trial_started_at"
       )
       .eq("user_id", userId)
       .maybeSingle();
+
+    if (res.error && res.error.message.toLowerCase().includes("is_admin")) {
+      res = (await supabase
+        .from("profiles")
+        .select(
+          "plan, subscription_status, paddle_customer_id, paddle_subscription_id, current_period_end, cancel_at_period_end, is_comped, premium_expires_at, free_trial_claimed, free_trial_started_at"
+        )
+        .eq("user_id", userId)
+        .maybeSingle()) as typeof res;
+    }
 
     if (
       res.error &&
@@ -146,6 +159,7 @@ export async function loadUserBillingProfile(
           : null,
       cancelAtPeriodEnd: Boolean(data.cancel_at_period_end),
       isComped,
+      isAdmin: Boolean(data.is_admin),
       premiumExpiresAt,
       hasReferralPremium,
       freeTrialClaimed,

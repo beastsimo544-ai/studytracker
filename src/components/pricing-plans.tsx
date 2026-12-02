@@ -6,9 +6,12 @@ import { useEffect, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
 import {
   DEFAULT_BILLING_PROFILE,
+  dispatchBillingUpdated,
   loadUserBillingProfile,
   type BillingProfile,
 } from "@/lib/billing";
+import { redeemGiftPromoCode } from "@/lib/promo-codes";
+import { dispatchReferralUpdated } from "@/lib/referrals";
 import {
   PADDLE_CLIENT_TOKEN,
   PADDLE_DISCOUNT_ID_1USD,
@@ -129,9 +132,24 @@ export default function PricingPlans({
   );
   const [discountMessage, setDiscountMessage] = useState("");
   const [discountError, setDiscountError] = useState(false);
+  const [isRedeemingCode, setIsRedeemingCode] = useState(false);
 
   useEffect(() => {
     let mounted = true;
+    const prefillFromQuery = async () => {
+      await Promise.resolve();
+      if (!mounted || typeof window === "undefined") return;
+      const params = new URLSearchParams(window.location.search);
+      const qCode = (params.get("code") || params.get("gift") || "")
+        .trim()
+        .toUpperCase()
+        .replace(/\s+/g, "");
+      if (qCode) {
+        setDiscountInput(qCode);
+      }
+    };
+    void prefillFromQuery();
+
     supabase.auth
       .getUser()
       .then(async ({ data }) => {
@@ -167,38 +185,71 @@ export default function PricingPlans({
         : PADDLE_PRICE_YEARLY;
   const isPaddleReady = Boolean(PADDLE_CLIENT_TOKEN && selectedPriceId);
 
-  const handleApplyDiscount = (e: React.FormEvent) => {
+  const handleApplyDiscount = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleaned = discountInput.trim().toUpperCase();
+    if (isRedeemingCode) return;
+    const cleaned = discountInput.trim().toUpperCase().replace(/\s+/g, "");
     if (!cleaned) {
       setDiscountError(true);
-      setDiscountMessage("Enter a discount code.");
+      setDiscountMessage("Enter a discount or gift code.");
       return;
     }
 
-    if (cleaned !== PRO_DISCOUNT_CODE && cleaned !== PRO_YEARLY_DISCOUNT_CODE) {
+    if (cleaned === PRO_DISCOUNT_CODE || cleaned === PRO_YEARLY_DISCOUNT_CODE) {
+      const nextCycle =
+        cleaned === PRO_YEARLY_DISCOUNT_CODE ? "yearly" : billingCycle;
+      if (cleaned === PRO_YEARLY_DISCOUNT_CODE && billingCycle !== "yearly") {
+        setBillingCycle("yearly");
+      }
+
+      setAppliedDiscountCode(cleaned);
+      setDiscountError(false);
+      setDiscountMessage(
+        `Code ${cleaned} applied! Pro is ${PRICING.pro.discountedMonthlyPriceLabel}/mo or ${PRICING.pro.discountedYearlyPriceLabel}/yr.`
+      );
+      toast.success(
+        `Discount ${cleaned} applied!`,
+        nextCycle === "monthly"
+          ? `Pro price dropped from ${PRICING.pro.monthlyPriceLabel} to ${PRICING.pro.discountedMonthlyPriceLabel}/mo.`
+          : `Pro price dropped from ${PRICING.pro.yearlyPriceLabel} to ${PRICING.pro.discountedYearlyPriceLabel}/yr.`
+      );
+      return;
+    }
+
+    if (!userId) {
       setDiscountError(true);
-      setDiscountMessage("Invalid discount code. Check the code and try again.");
+      setDiscountMessage(
+        "Sign in first to redeem a free Pro gift code, then click Apply."
+      );
       return;
     }
 
-    const nextCycle =
-      cleaned === PRO_YEARLY_DISCOUNT_CODE ? "yearly" : billingCycle;
-    if (cleaned === PRO_YEARLY_DISCOUNT_CODE && billingCycle !== "yearly") {
-      setBillingCycle("yearly");
+    setIsRedeemingCode(true);
+    setDiscountError(false);
+    setDiscountMessage("");
+    const res = await redeemGiftPromoCode(cleaned);
+    setIsRedeemingCode(false);
+
+    if (!res.ok) {
+      setDiscountError(true);
+      setDiscountMessage(
+        res.error || "Invalid discount or gift code. Check the code and try again."
+      );
+      return;
     }
 
-    setAppliedDiscountCode(cleaned);
+    const updatedProfile = await loadUserBillingProfile(userId);
+    setBillingProfile(updatedProfile);
+    dispatchBillingUpdated();
+    dispatchReferralUpdated();
+    setDiscountInput("");
     setDiscountError(false);
-    setDiscountMessage(
-      `Code ${cleaned} applied! Pro is ${PRICING.pro.discountedMonthlyPriceLabel}/mo or ${PRICING.pro.discountedYearlyPriceLabel}/yr.`
-    );
-    toast.success(
-      `Discount ${cleaned} applied!`,
-      nextCycle === "monthly"
-        ? `Pro price dropped from ${PRICING.pro.monthlyPriceLabel} to ${PRICING.pro.discountedMonthlyPriceLabel}/mo.`
-        : `Pro price dropped from ${PRICING.pro.yearlyPriceLabel} to ${PRICING.pro.discountedYearlyPriceLabel}/yr.`
-    );
+
+    const rewardLabel = res.isLifetime
+      ? "Lifetime VIP Pro unlocked!"
+      : `${res.durationDays ?? 30} days of free StudyTracker Pro unlocked!`;
+    setDiscountMessage(`🎉 Gift code ${cleaned} redeemed — ${rewardLabel}`);
+    toast.achievement("🎁 StudyTracker Pro Unlocked!", rewardLabel);
   };
 
   const handleRemoveDiscount = () => {
@@ -439,7 +490,7 @@ export default function PricingPlans({
             ))}
           </ul>
 
-          {/* Discount Code Box */}
+          {/* Discount / Free Gift Code Box */}
           <form
             onSubmit={handleApplyDiscount}
             className="mt-5 rounded-xl border border-white/[0.08] bg-[#09090b] p-3"
@@ -449,7 +500,7 @@ export default function PricingPlans({
                 htmlFor="pro-discount-code"
                 className="text-[11px] font-medium text-white/65"
               >
-                Have a discount code?
+                Have a discount or gift code?
               </label>
               {appliedDiscountCode && (
                 <button
@@ -470,17 +521,21 @@ export default function PricingPlans({
                 onChange={(e) =>
                   setDiscountInput(e.target.value.toUpperCase().replace(/\s+/g, ""))
                 }
-                disabled={Boolean(appliedDiscountCode)}
-                placeholder="Enter discount code"
-                maxLength={24}
+                disabled={Boolean(appliedDiscountCode) || isRedeemingCode}
+                placeholder="Enter discount or gift code"
+                maxLength={32}
                 className="h-9 min-w-0 flex-1 rounded-lg border border-white/10 bg-[#111113] px-3 font-mono text-xs uppercase tracking-wider text-white outline-none focus:border-white/25 disabled:opacity-60"
               />
               <button
                 type="submit"
-                disabled={Boolean(appliedDiscountCode)}
+                disabled={Boolean(appliedDiscountCode) || isRedeemingCode}
                 className="h-9 shrink-0 rounded-lg border border-white/15 bg-white/[0.06] px-3 text-xs font-semibold text-white transition hover:border-white/30 hover:bg-white/[0.1] disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {appliedDiscountCode ? "Applied ✓" : "Apply"}
+                {isRedeemingCode
+                  ? "Checking..."
+                  : appliedDiscountCode
+                    ? "Applied ✓"
+                    : "Apply"}
               </button>
             </div>
 
@@ -490,7 +545,12 @@ export default function PricingPlans({
                   discountError ? "text-rose-300" : "text-emerald-300"
                 }`}
               >
-                {discountMessage}
+                {discountMessage}{" "}
+                {discountError && !userId && (
+                  <Link href="/login" className="font-semibold underline">
+                    Sign in &rarr;
+                  </Link>
+                )}
               </p>
             )}
           </form>

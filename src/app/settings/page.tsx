@@ -6,6 +6,7 @@ import { useEffect, useId, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
 import BillingSettingsCard from "@/components/billing-settings-card";
 import { openFeedbackModal } from "@/components/feedback-modal";
+import OwnerGiftPanel from "@/components/owner-gift-panel";
 import ProfileEffectPicker from "@/components/profile-effect-picker";
 import { ProBadge } from "@/components/pro-gate-badge";
 import ReferralHubCard from "@/components/referral-hub-card";
@@ -110,6 +111,7 @@ export default function SettingsPage() {
   const [isExportingIcs, setIsExportingIcs] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [isPro, setIsPro] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [accentTheme, setAccentTheme] = useState<ProAccentThemeId>("emerald");
 
   const handleSignOut = async () => {
@@ -138,6 +140,7 @@ export default function SettingsPage() {
       setNotifPermission(await getNotificationPermissionState());
       void loadUserBillingProfile(user.id).then((billing) => {
         setIsPro(billing.isPro);
+        setIsAdmin(billing.isAdmin);
       });
 
       const [fullRes, sessionsRes] = await Promise.all([
@@ -256,6 +259,7 @@ export default function SettingsPage() {
       if (user) {
         const billing = await loadUserBillingProfile(user.id);
         setIsPro(billing.isPro);
+        setIsAdmin(billing.isAdmin);
       }
     };
 
@@ -931,6 +935,8 @@ export default function SettingsPage() {
       </section>
 
       {userId && <BillingSettingsCard userId={userId} />}
+
+      {userId && isAdmin && <OwnerGiftPanel userId={userId} />}
 
       {userId && <ReferralHubCard userId={userId} id="referrals" />}
 

@@ -5,12 +5,18 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
 import {
+  BILLING_UPDATED_EVENT,
   DEFAULT_BILLING_PROFILE,
+  dispatchBillingUpdated,
   loadUserBillingProfile,
   openPaddleBillingPortal,
   type BillingProfile,
 } from "@/lib/billing";
-import { REFERRAL_UPDATED_EVENT } from "@/lib/referrals";
+import { redeemGiftPromoCode } from "@/lib/promo-codes";
+import {
+  REFERRAL_UPDATED_EVENT,
+  dispatchReferralUpdated,
+} from "@/lib/referrals";
 import { PRICING, SUPPORT_EMAIL } from "@/lib/site-config";
 
 function formatDateLabel(iso: string | null): string | null {
@@ -31,6 +37,12 @@ export default function BillingSettingsCard({ userId }: { userId: string }) {
   const [isNativeApp, setIsNativeApp] = useState(false);
   const [checkoutSuccess, setCheckoutSuccess] = useState(false);
   const [openingPortal, setOpeningPortal] = useState(false);
+  const [giftCodeInput, setGiftCodeInput] = useState("");
+  const [isRedeemingGift, setIsRedeemingGift] = useState(false);
+  const [giftFeedback, setGiftFeedback] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -78,11 +90,13 @@ export default function BillingSettingsCard({ userId }: { userId: string }) {
     };
 
     window.addEventListener(REFERRAL_UPDATED_EVENT, handleReferralUpdated);
+    window.addEventListener(BILLING_UPDATED_EVENT, handleReferralUpdated);
     init();
 
     return () => {
       active = false;
       window.removeEventListener(REFERRAL_UPDATED_EVENT, handleReferralUpdated);
+      window.removeEventListener(BILLING_UPDATED_EVENT, handleReferralUpdated);
       for (const timer of timers) {
         window.clearTimeout(timer);
       }
@@ -104,6 +118,37 @@ export default function BillingSettingsCard({ userId }: { userId: string }) {
     }
 
     window.open(result.url, "_blank", "noopener,noreferrer");
+  };
+
+  const handleRedeemGiftCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = giftCodeInput.trim().toUpperCase().replace(/\s+/g, "");
+    if (!cleaned || isRedeemingGift) return;
+
+    setIsRedeemingGift(true);
+    setGiftFeedback(null);
+    const res = await redeemGiftPromoCode(cleaned);
+    setIsRedeemingGift(false);
+
+    if (!res.ok) {
+      setGiftFeedback({
+        ok: false,
+        text: res.error || "Could not redeem gift code.",
+      });
+      return;
+    }
+
+    const updated = await loadUserBillingProfile(userId);
+    setBilling(updated);
+    dispatchBillingUpdated();
+    dispatchReferralUpdated();
+    setGiftCodeInput("");
+
+    const rewardLabel = res.isLifetime
+      ? "Lifetime VIP Pro unlocked!"
+      : `${res.durationDays ?? 30} days of free Pro added!`;
+    setGiftFeedback({ ok: true, text: `🎉 ${rewardLabel}` });
+    toast.achievement("🎁 Gift Code Redeemed!", rewardLabel);
   };
 
   const formattedEndDate = formatDateLabel(billing.currentPeriodEnd);
@@ -199,6 +244,49 @@ export default function BillingSettingsCard({ userId }: { userId: string }) {
             : "Checkout complete — waiting for Paddle webhook confirmation. Refresh in a few seconds if it has not updated yet."}
         </div>
       )}
+
+      {/* Redeem Gift Code Box (Works on Web & Android APK) */}
+      <form
+        onSubmit={handleRedeemGiftCode}
+        className="mt-4 rounded-xl border border-white/[0.08] bg-[#09090b] p-3.5"
+      >
+        <p className="text-xs font-semibold text-white">
+          🎁 Redeem a Free Pro Gift Code
+        </p>
+        <p className="mt-0.5 text-[11px] text-white/50">
+          Got a promo or gift code from the StudyTracker team? Enter it below to
+          unlock Pro immediately without a card.
+        </p>
+        <div className="mt-2.5 flex items-center gap-2">
+          <input
+            type="text"
+            value={giftCodeInput}
+            onChange={(e) =>
+              setGiftCodeInput(e.target.value.toUpperCase().replace(/\s+/g, ""))
+            }
+            disabled={isRedeemingGift}
+            placeholder="e.g. PRO-XXXX or VIPCODE"
+            maxLength={32}
+            className="h-9 min-w-0 flex-1 rounded-lg border border-white/10 bg-[#111113] px-3 font-mono text-xs uppercase tracking-wider text-white outline-none focus:border-white/25 disabled:opacity-60"
+          />
+          <button
+            type="submit"
+            disabled={isRedeemingGift || !giftCodeInput.trim()}
+            className="h-9 shrink-0 rounded-lg bg-white px-3.5 text-xs font-semibold text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            {isRedeemingGift ? "Redeeming..." : "Redeem"}
+          </button>
+        </div>
+        {giftFeedback && (
+          <p
+            className={`mt-2 text-xs ${
+              giftFeedback.ok ? "text-emerald-300" : "text-rose-300"
+            }`}
+          >
+            {giftFeedback.text}
+          </p>
+        )}
+      </form>
 
       <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-white/[0.06] pt-3 text-[11px] text-white/45">
         <Link href="/refund" className="hover:text-white">

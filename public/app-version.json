@@ -1,8 +1,8 @@
 {
-  "version": "1.4.0",
-  "buildCode": 5,
+  "version": "1.4.1",
+  "buildCode": 6,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "StudyTracker Pro Suite: Strict Distraction Blocker, 2 Monthly Streak Freezes, Exam Study Planner, Offline Focus Soundscapes, Pro Accent Themes, Weekly PNG Reports, Google Calendar .ics sync & Pro Badges.",
-  "releasedAt": "2026-12-02T12:55:00Z"
+  "notes": "Added Smart Free-Pro Gift Codes redemption in Settings & Pricing plus Private Owner Gift & Promo Manager.",
+  "releasedAt": "2026-12-02T13:15:00Z"
 }
