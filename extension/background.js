@@ -215,6 +215,9 @@ async function getStore() {
     "cloudTimer",
     "timerStoppedLocallyAt",
     "lastCloudCheckAt",
+    "strictBlockerEnabled",
+    "strictSnoozeUntil",
+    "isPro",
   ]);
   return {
     dailyUsage: data.dailyUsage || {},
@@ -234,6 +237,9 @@ async function getStore() {
     cloudTimer: data.cloudTimer || null,
     timerStoppedLocallyAt: data.timerStoppedLocallyAt || 0,
     lastCloudCheckAt: data.lastCloudCheckAt || 0,
+    strictBlockerEnabled: Boolean(data.strictBlockerEnabled),
+    strictSnoozeUntil: Number(data.strictSnoozeUntil) || 0,
+    isPro: Boolean(data.isPro),
   };
 }
 
@@ -495,9 +501,16 @@ async function fetchProfileRow(auth) {
   };
   const encodedId = encodeURIComponent(auth.userId);
   let res = await fetch(
-    `${CONFIG.SUPABASE_URL}/rest/v1/profiles?select=daily_goal_minutes,studying_subject,studying_started_at&user_id=eq.${encodedId}`,
+    `${CONFIG.SUPABASE_URL}/rest/v1/profiles?select=daily_goal_minutes,studying_subject,studying_started_at,plan,is_comped,premium_expires_at&user_id=eq.${encodedId}`,
     { headers }
   );
+
+  if (!res.ok && res.status === 400) {
+    res = await fetch(
+      `${CONFIG.SUPABASE_URL}/rest/v1/profiles?select=daily_goal_minutes,studying_subject,studying_started_at&user_id=eq.${encodedId}`,
+      { headers }
+    );
+  }
 
   if (!res.ok && res.status === 400) {
     res = await fetch(
@@ -509,6 +522,48 @@ async function fetchProfileRow(auth) {
   if (!res.ok) return null;
   const rows = await res.json().catch(() => []);
   return Array.isArray(rows) && rows[0] ? rows[0] : null;
+}
+
+function isProfilePro(profileRow) {
+  if (!profileRow) return false;
+  if (profileRow.plan === "pro" || Boolean(profileRow.is_comped)) return true;
+  if (profileRow.premium_expires_at) {
+    const expMs = Date.parse(profileRow.premium_expires_at);
+    if (Number.isFinite(expMs) && expMs > Date.now()) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function maybeBlockDistractingTab(tabId, url, store) {
+  if (!tabId || !url || !store) return false;
+  if (!store.strictBlockerEnabled || !store.isPro) return false;
+  const now = Date.now();
+  if (now < (store.strictSnoozeUntil || 0)) return false;
+  const timerStatus = getEffectiveTimerStatus(store, now);
+  if (!timerStatus.active) return false;
+
+  const domain = getHostnameFromUrl(url);
+  if (!domain) return false;
+  if (classifyDomain(domain, store.overrides) !== "distracting") return false;
+
+  const timerUrl = (CONFIG.DASHBOARD_URL || "https://studyingtracker.com/dashboard").replace(
+    /\/dashboard\/?$/,
+    "/timer"
+  );
+  const blockedPage = chrome.runtime.getURL(
+    `blocked.html?domain=${encodeURIComponent(domain)}&subject=${encodeURIComponent(
+      timerStatus.subject || "Focus Timer"
+    )}&timerUrl=${encodeURIComponent(timerUrl)}`
+  );
+
+  try {
+    await chrome.tabs.update(tabId, { url: blockedPage });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function applyProfileToCloudTimer(store, profileRow, now = Date.now()) {
@@ -571,7 +626,10 @@ async function checkCloudTimerStatus(force = false) {
       now
     );
 
-    const patch = { lastCloudCheckAt: now };
+    const patch = {
+      lastCloudCheckAt: now,
+      isPro: isProfilePro(profileRow),
+    };
     if (cloudTimerUpdate) {
       patch.cloudTimer = cloudTimerUpdate;
     }
@@ -650,6 +708,7 @@ async function syncTodayToSupabase(force = false) {
         dailyGoalSeconds,
       },
       lastCloudCheckAt: now,
+      isPro: isProfilePro(profileRow),
     };
     if (cloudTimerUpdate) {
       metaPatch.cloudTimer = cloudTimerUpdate;
@@ -756,6 +815,7 @@ chrome.tabs.onActivated.addListener(async (activeInfo) => {
     const tab = await chrome.tabs.get(activeInfo.tabId);
     const domain = getHostnameFromUrl(tab?.url);
     const nextStore = await flushElapsedTime(domain);
+    await maybeBlockDistractingTab(activeInfo.tabId, tab?.url, nextStore);
     if (nextStore.auth && !getEffectiveTimerStatus(nextStore).active) {
       void checkCloudTimerStatus(false);
     }
@@ -770,6 +830,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   const win = await chrome.windows.get(tab.windowId).catch(() => null);
   if (!win?.focused) return;
   const nextStore = await flushElapsedTime(getHostnameFromUrl(tab.url));
+  await maybeBlockDistractingTab(tabId, tab.url, nextStore);
   if (nextStore.auth && !getEffectiveTimerStatus(nextStore).active) {
     void checkCloudTimerStatus(false);
   }
@@ -839,7 +900,18 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           activeSession: null,
         });
         const domain = await detectCurrentFocusedDomain();
-        await flushElapsedTime(domain);
+        const startedStore = await flushElapsedTime(domain);
+        try {
+          const win = await chrome.windows.getLastFocused({ populate: false });
+          if (win?.id) {
+            const tabs = await chrome.tabs.query({ active: true, windowId: win.id });
+            if (tabs?.[0]?.id && tabs?.[0]?.url) {
+              await maybeBlockDistractingTab(tabs[0].id, tabs[0].url, startedStore);
+            }
+          }
+        } catch {
+          // Ignore tab lookup errors
+        }
       } else {
         await chrome.storage.local.set({ localTimer: nextLocalTimer });
         const refreshed = await getStore();
@@ -882,6 +954,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         lastSyncError: store.lastSyncError,
         activeDomain: domain,
         timerStatus: getEffectiveTimerStatus(store),
+        strictBlockerEnabled: Boolean(store.strictBlockerEnabled),
+        isPro: Boolean(store.isPro),
         summary,
       });
       return;
@@ -964,6 +1038,29 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       );
       await syncTodayToSupabase(true);
       sendResponse({ ok: true, summary });
+      return;
+    }
+
+    if (message?.type === "SET_STRICT_BLOCKER") {
+      const store = await getStore();
+      const wantEnabled = Boolean(message.enabled);
+      if (wantEnabled && !store.isPro) {
+        sendResponse({
+          ok: false,
+          error: "Strict Distraction Blocker requires StudyTracker Pro.",
+        });
+        return;
+      }
+      await chrome.storage.local.set({ strictBlockerEnabled: wantEnabled });
+      sendResponse({ ok: true, strictBlockerEnabled: wantEnabled });
+      return;
+    }
+
+    if (message?.type === "SNOOZE_STRICT_BLOCKER") {
+      await chrome.storage.local.set({
+        strictSnoozeUntil: Date.now() + 5 * 60 * 1000,
+      });
+      sendResponse({ ok: true });
       return;
     }
 

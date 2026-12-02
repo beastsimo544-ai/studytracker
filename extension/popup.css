@@ -386,6 +386,48 @@ body {
   color: #f87171;
 }
 
+.strict-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.strict-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.strict-title-row h2 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.pro-pill {
+  border-radius: 999px;
+  padding: 1px 6px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.18);
+  border: 1px solid rgba(251, 191, 36, 0.4);
+}
+
+.strict-desc {
+  margin: 3px 0 0;
+  font-size: 10px;
+  color: #a1a1aa;
+}
+
+.btn-strict-on {
+  background: #10b981;
+  color: #000000;
+  border-color: rgba(16, 185, 129, 0.6);
+}
+
 .hidden {
   display: none !important;
 }

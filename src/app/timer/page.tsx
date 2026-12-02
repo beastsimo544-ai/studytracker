@@ -4,7 +4,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
+import FocusSoundscapeMixer from "@/components/focus-soundscape-mixer";
 import SessionReportModal from "@/components/session-report-modal";
+import {
+  BILLING_UPDATED_EVENT,
+  loadUserBillingProfile,
+} from "@/lib/billing";
 import {
   isAndroidNative,
   syncAndroidUsageToSupabase,
@@ -226,6 +231,7 @@ export default function TimerPage() {
   const [sessionReport, setSessionReport] = useState<SessionReportData | null>(
     null
   );
+  const [isPro, setIsPro] = useState(false);
 
   const isSavingRef = useRef(false);
   const autoCompletingRef = useRef(false);
@@ -275,6 +281,19 @@ export default function TimerPage() {
     return () => {
       window.removeEventListener("message", handleExtensionState);
     };
+  }, []);
+
+  useEffect(() => {
+    const handleBillingUpdated = () => {
+      if (currentUserIdRef.current) {
+        void loadUserBillingProfile(currentUserIdRef.current).then((billing) => {
+          setIsPro(billing.isPro);
+        });
+      }
+    };
+    window.addEventListener(BILLING_UPDATED_EVENT, handleBillingUpdated);
+    return () =>
+      window.removeEventListener(BILLING_UPDATED_EVENT, handleBillingUpdated);
   }, []);
 
   const activeTask =
@@ -590,6 +609,9 @@ export default function TimerPage() {
 
       if (user) {
         reconcileTasksWithUser(user);
+        void loadUserBillingProfile(user.id).then((billing) => {
+          setIsPro(billing.isPro);
+        });
       }
 
       if (!user) {
@@ -2214,6 +2236,7 @@ export default function TimerPage() {
           )}
         </div>
       </div>
+      <FocusSoundscapeMixer isPro={isPro} />
       {resetConfirmModal}
       <SessionReportModal
         report={sessionReport}

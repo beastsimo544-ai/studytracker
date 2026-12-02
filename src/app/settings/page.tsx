@@ -7,7 +7,22 @@ import { useNotifications } from "@/components/notification-provider";
 import BillingSettingsCard from "@/components/billing-settings-card";
 import { openFeedbackModal } from "@/components/feedback-modal";
 import ProfileEffectPicker from "@/components/profile-effect-picker";
+import { ProBadge } from "@/components/pro-gate-badge";
 import ReferralHubCard from "@/components/referral-hub-card";
+import {
+  BILLING_UPDATED_EVENT,
+  loadUserBillingProfile,
+} from "@/lib/billing";
+import {
+  exportStudyCalendarIcs,
+  type CalendarExamItem,
+} from "@/lib/calendar-export";
+import {
+  PRO_ACCENT_THEMES,
+  loadSavedProTheme,
+  saveAndApplyProTheme,
+  type ProAccentThemeId,
+} from "@/lib/pro-theme";
 import { useEffectsDisabled } from "@/components/use-effects-disabled";
 import UserAvatar from "@/components/user-avatar";
 import {
@@ -92,7 +107,10 @@ export default function SettingsPage() {
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
   const [isExportingCsv, setIsExportingCsv] = useState(false);
+  const [isExportingIcs, setIsExportingIcs] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
+  const [isPro, setIsPro] = useState(false);
+  const [accentTheme, setAccentTheme] = useState<ProAccentThemeId>("emerald");
 
   const handleSignOut = async () => {
     if (isSigningOut) return;
@@ -118,6 +136,9 @@ export default function SettingsPage() {
       setPendingNewEmail(user.new_email ?? null);
       setNotifPrefs(loadNotificationPrefs());
       setNotifPermission(await getNotificationPermissionState());
+      void loadUserBillingProfile(user.id).then((billing) => {
+        setIsPro(billing.isPro);
+      });
 
       const [fullRes, sessionsRes] = await Promise.all([
         supabase
@@ -224,6 +245,21 @@ export default function SettingsPage() {
     };
 
     loadAccount();
+    void Promise.resolve().then(() => {
+      setAccentTheme(loadSavedProTheme());
+    });
+
+    const handleBillingUpdated = async () => {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (user) {
+        const billing = await loadUserBillingProfile(user.id);
+        setIsPro(billing.isPro);
+      }
+    };
+
+    window.addEventListener(BILLING_UPDATED_EVENT, handleBillingUpdated);
 
     const handleChallengeEffectsUpdate = (event: Event) => {
       const custom = event as CustomEvent<{ effects?: ProfileEffectId[] }>;
@@ -254,6 +290,7 @@ export default function SettingsPage() {
         "challenge-effects-updated",
         handleChallengeEffectsUpdate
       );
+      window.removeEventListener(BILLING_UPDATED_EVENT, handleBillingUpdated);
     };
   }, [router]);
 
@@ -483,6 +520,15 @@ export default function SettingsPage() {
 
   const handleExportAllDataCsv = async () => {
     if (!userId || isExportingCsv) return;
+    if (!isPro) {
+      toast.info(
+        "CSV Export is a StudyTracker Pro feature",
+        "Upgrade to Pro or activate your 1-month free trial to export CSV files.",
+        "/pricing"
+      );
+      router.push("/pricing");
+      return;
+    }
     setIsExportingCsv(true);
 
     const fullRes = await supabase
@@ -524,6 +570,71 @@ export default function SettingsPage() {
     const res = await exportSessionsToCsv(rows, "studytracker-all-sessions");
     if (res !== "cancelled") {
       toast.success("CSV exported!", `${rows.length} session(s) exported.`);
+    }
+  };
+
+  const handleExportCalendarIcs = async () => {
+    if (!userId || isExportingIcs) return;
+    if (!isPro) {
+      toast.info(
+        "Calendar Sync (.ics) is a StudyTracker Pro feature",
+        "Upgrade to Pro or activate your 1-month free trial to sync sessions & exams.",
+        "/pricing"
+      );
+      router.push("/pricing");
+      return;
+    }
+    setIsExportingIcs(true);
+
+    const [sessionsRes, examsRes] = await Promise.all([
+      supabase
+        .from("study_sessions")
+        .select("id, subject, duration, created_at, note")
+        .eq("user_id", userId)
+        .order("created_at", { ascending: false }),
+      supabase
+        .from("exams")
+        .select("id, title, subject, exam_date")
+        .eq("user_id", userId)
+        .order("exam_date", { ascending: true }),
+    ]);
+
+    setIsExportingIcs(false);
+
+    let sessionRows: Array<{
+      id?: number;
+      subject: string;
+      duration: number;
+      created_at: string;
+      note?: string | null;
+    }> = [];
+
+    if (sessionsRes.error && sessionsRes.error.message.includes("note")) {
+      const fb = await supabase
+        .from("study_sessions")
+        .select("id, subject, duration, created_at")
+        .eq("user_id", userId)
+        .order("created_at", { ascending: false });
+      sessionRows = (fb.data || []) as typeof sessionRows;
+    } else if (!sessionsRes.error) {
+      sessionRows = (sessionsRes.data || []) as typeof sessionRows;
+    }
+
+    const examRows: CalendarExamItem[] = !examsRes.error
+      ? ((examsRes.data || []) as CalendarExamItem[])
+      : [];
+
+    if (sessionRows.length === 0 && examRows.length === 0) {
+      toast.info("No study sessions or exams to export yet");
+      return;
+    }
+
+    const res = await exportStudyCalendarIcs(sessionRows, examRows);
+    if (res !== "cancelled") {
+      toast.success(
+        "Calendar (.ics) exported!",
+        `${sessionRows.length} session(s) & ${examRows.length} exam(s) exported.`
+      );
     }
   };
 
@@ -858,11 +969,88 @@ export default function SettingsPage() {
           unlockedChallengeEffects={unlockedChallengeEffects}
           preference={effectPref}
           customGifUrl={customGifUrl}
+          isPro={isPro}
           onBundleChange={(nextBundle) => {
             setEffectPref(nextBundle.effectPref);
             setCustomGifUrl(nextBundle.customGifUrl);
           }}
         />
+      </section>
+
+      {/* PRO ACCENT THEMES */}
+      <section className="mt-4 rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-2">
+              <h2 className="text-base font-semibold">Accent Theme</h2>
+              {!isPro && <ProBadge size="xs" />}
+            </div>
+            <p className="mt-0.5 text-xs text-white/50">
+              Customize the ambient lighting and accent palette across the app.
+            </p>
+          </div>
+          {!isPro && (
+            <Link
+              href="/pricing"
+              className="text-xs font-semibold text-amber-200 hover:underline"
+            >
+              Unlock 4 Pro Themes &rarr;
+            </Link>
+          )}
+        </div>
+
+        <div className="mt-3.5 grid gap-2 sm:grid-cols-5">
+          {PRO_ACCENT_THEMES.map((theme) => {
+            const isSelected = accentTheme === theme.id;
+            const locked = theme.proOnly && !isPro;
+            return (
+              <button
+                key={theme.id}
+                type="button"
+                onClick={() => {
+                  if (locked) {
+                    toast.info(
+                      `${theme.name} is a StudyTracker Pro theme`,
+                      "Upgrade to Pro or claim your 1-month free trial to unlock all themes.",
+                      "/pricing"
+                    );
+                    return;
+                  }
+                  setAccentTheme(theme.id);
+                  saveAndApplyProTheme(theme.id);
+                  toast.success(`${theme.name} theme applied!`);
+                }}
+                className={`flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition sm:flex-col sm:items-start ${
+                  isSelected
+                    ? "border-white/45 bg-white/[0.08]"
+                    : "border-white/10 bg-[#09090b] hover:border-white/25"
+                } ${locked ? "opacity-75" : ""}`}
+              >
+                <div className="flex w-full items-center justify-between gap-1.5">
+                  <span
+                    className="h-5 w-5 shrink-0 rounded-full ring-2 ring-white/15"
+                    style={{ backgroundColor: theme.swatch }}
+                  />
+                  {isSelected ? (
+                    <span className="rounded-full bg-white px-1.5 py-0.5 text-[9px] font-bold text-black">
+                      Active
+                    </span>
+                  ) : locked ? (
+                    <ProBadge size="xs" />
+                  ) : null}
+                </div>
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-semibold text-white">
+                    {theme.name}
+                  </p>
+                  <p className="truncate text-[10px] text-white/45">
+                    {theme.description}
+                  </p>
+                </div>
+              </button>
+            );
+          })}
+        </div>
       </section>
 
       {/* NOTIFICATIONS & REMINDERS */}
@@ -1174,9 +1362,26 @@ export default function SettingsPage() {
               type="button"
               disabled={isExportingCsv}
               onClick={handleExportAllDataCsv}
-              className="h-9 rounded-xl bg-white px-3.5 text-xs font-semibold text-black transition hover:bg-white/90 disabled:opacity-50"
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-white px-3.5 text-xs font-semibold text-black transition hover:bg-white/90 disabled:opacity-50"
             >
-              {isExportingCsv ? "Exporting..." : "Export CSV"}
+              <span>{isExportingCsv ? "Exporting..." : "Export CSV"}</span>
+              {!isPro && (
+                <span className="rounded bg-black/15 px-1 py-0.5 text-[9px] font-bold uppercase">
+                  PRO
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              disabled={isExportingIcs}
+              onClick={handleExportCalendarIcs}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/15 bg-[#09090b] px-3.5 text-xs font-medium text-white/85 transition hover:border-white/30 hover:text-white disabled:opacity-50"
+            >
+              <span>
+                {isExportingIcs ? "Exporting..." : "📅 Export Calendar (.ics)"}
+              </span>
+              {!isPro && <ProBadge size="xs" />}
             </button>
 
             <Link

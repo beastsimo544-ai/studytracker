@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import ProfileEffectOverlay, {
   ProfileEffectPill,
 } from "@/components/profile-effect-overlay";
+import { ProBadge } from "@/components/pro-gate-badge";
 import { useEffectsDisabled } from "@/components/use-effects-disabled";
 import UserAvatar from "@/components/user-avatar";
 import {
@@ -277,9 +278,12 @@ export default function GlobalDailyLeaderboard({
                 effectId={resolveExplicitEffectId(myRank.profile_effect)}
               />
               <div>
-                <p className="text-xs font-semibold text-emerald-200 sm:text-sm">
-                  Your Global Rank: #{myRank.rank} of {data.total_users}
-                </p>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <p className="text-xs font-semibold text-emerald-200 sm:text-sm">
+                    Your Global Rank: #{myRank.rank} of {data.total_users}
+                  </p>
+                  {myRank.is_pro && <ProBadge size="xs" />}
+                </div>
                 <p className="mt-0.5 text-xs text-white/65">
                   {myRank.rank === 1 && myRank.today_seconds > 0
                     ? "👑 You are #1 in the world on StudyTracker today!"
@@ -425,6 +429,7 @@ export default function GlobalDailyLeaderboard({
                             >
                               @{entry.username}
                             </Link>
+                            {entry.is_pro && <ProBadge size="xs" />}
                             {entry.is_self && (
                               <span className="rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-semibold text-white/90">
                                 You

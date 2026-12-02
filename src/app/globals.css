@@ -3,7 +3,34 @@
 :root {
   --background: #09090b;
   --foreground: #f4f4f5;
+  --st-accent: #10b981;
+  --st-accent-glow: rgba(16, 185, 129, 0.14);
+  --st-accent-border: rgba(16, 185, 129, 0.35);
   color-scheme: dark;
+}
+
+[data-accent-theme="sky"] {
+  --st-accent: #38bdf8;
+  --st-accent-glow: rgba(56, 189, 248, 0.16);
+  --st-accent-border: rgba(56, 189, 248, 0.38);
+}
+
+[data-accent-theme="violet"] {
+  --st-accent: #a855f7;
+  --st-accent-glow: rgba(168, 85, 247, 0.17);
+  --st-accent-border: rgba(168, 85, 247, 0.38);
+}
+
+[data-accent-theme="amber"] {
+  --st-accent: #f59e0b;
+  --st-accent-glow: rgba(245, 158, 11, 0.16);
+  --st-accent-border: rgba(245, 158, 11, 0.38);
+}
+
+[data-accent-theme="rose"] {
+  --st-accent: #f43f5e;
+  --st-accent-glow: rgba(244, 63, 94, 0.16);
+  --st-accent-border: rgba(244, 63, 94, 0.38);
 }
 
 @theme inline {
@@ -26,6 +53,12 @@ html {
 
 body {
   background: var(--background);
+  background-image: radial-gradient(
+    ellipse 85% 36% at 50% -8%,
+    var(--st-accent-glow),
+    transparent 70%
+  );
+  background-repeat: no-repeat;
   color: var(--foreground);
   font-family: var(--font-geist-sans), system-ui, -apple-system, sans-serif;
   -webkit-tap-highlight-color: transparent;

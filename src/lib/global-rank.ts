@@ -7,6 +7,7 @@ export interface GlobalRankEntry {
   has_custom_username: boolean;
   avatar_url: string | null;
   profile_effect: string | null;
+  is_pro?: boolean;
   today_seconds: number;
   sessions_count: number;
   top_subject: string | null;

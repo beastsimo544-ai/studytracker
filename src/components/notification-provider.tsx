@@ -50,6 +50,12 @@ import {
   readPendingReferralCode,
   redeemReferralCode,
 } from "@/lib/referrals";
+import { BILLING_UPDATED_EVENT, loadUserBillingProfile } from "@/lib/billing";
+import {
+  applyProThemeToDocument,
+  loadSavedProTheme,
+  saveAndApplyProTheme,
+} from "@/lib/pro-theme";
 import { getFastSessionUser, supabase } from "@/lib/supabase";
 
 type CompletedReferralNotificationRow = {
@@ -1071,6 +1077,28 @@ export default function NotificationProvider({
 
     return () => clearInterval(interval);
   }, [pushToast]);
+
+  // Apply saved Pro accent theme cleanly after mount
+  useEffect(() => {
+    const syncTheme = async () => {
+      await Promise.resolve();
+      applyProThemeToDocument(loadSavedProTheme());
+      if (userIdRef.current) {
+        const billing = await loadUserBillingProfile(userIdRef.current);
+        if (!billing.isPro && loadSavedProTheme() !== "emerald") {
+          saveAndApplyProTheme("emerald");
+        }
+      }
+    };
+    void syncTheme();
+
+    const handleBillingChange = () => {
+      void syncTheme();
+    };
+    window.addEventListener(BILLING_UPDATED_EVENT, handleBillingChange);
+    return () =>
+      window.removeEventListener(BILLING_UPDATED_EVENT, handleBillingChange);
+  }, []);
 
   // Auth + Realtime subscriptions for Friend Requests, Accepted Friends, Live Studying, Exams & Achievements
   useEffect(() => {

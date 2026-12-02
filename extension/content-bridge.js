@@ -120,6 +120,24 @@
       } catch {
         // Ignore invalidated extension context
       }
+      return;
+    }
+
+    if (data.type === "STUDYTRACKER_EXT_SET_STRICT_BLOCKER") {
+      try {
+        chrome.runtime.sendMessage(
+          {
+            type: "SET_STRICT_BLOCKER",
+            enabled: Boolean(data.enabled),
+          },
+          () => {
+            if (chrome.runtime.lastError) return;
+            forwardState(false);
+          }
+        );
+      } catch {
+        // Ignore invalidated extension context
+      }
     }
   });
 

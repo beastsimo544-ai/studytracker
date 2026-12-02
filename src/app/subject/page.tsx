@@ -1,8 +1,15 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
+import { ProBadge, ProFeatureLockCard } from "@/components/pro-gate-badge";
+import {
+  BILLING_UPDATED_EVENT,
+  FREE_MAX_SUBJECTS,
+  loadUserBillingProfile,
+} from "@/lib/billing";
 import {
   SUBJECT_COLOR_OPTIONS,
   resolveSubjectColor,
@@ -26,11 +33,28 @@ export default function SubjectPage() {
     SUBJECT_COLOR_OPTIONS[0].hex
   );
   const [isLoading, setIsLoading] = useState(true);
+  const [isPro, setIsPro] = useState(false);
 
   const router = useRouter();
   const { toast } = useNotifications();
 
   useEffect(() => {
+    let active = true;
+    let currentUid: string | null = null;
+
+    const refreshBilling = async (uid: string) => {
+      const profile = await loadUserBillingProfile(uid);
+      if (active) setIsPro(profile.isPro);
+    };
+
+    const handleBillingUpdated = () => {
+      if (currentUid) {
+        void refreshBilling(currentUid);
+      }
+    };
+
+    window.addEventListener(BILLING_UPDATED_EVENT, handleBillingUpdated);
+
     const fetchSubjects = async () => {
       const user = await getFastSessionUser();
 
@@ -38,6 +62,9 @@ export default function SubjectPage() {
         router.push("/login");
         return;
       }
+
+      currentUid = user.id;
+      void refreshBilling(user.id);
 
       const fullRes = await supabase
         .from("subjects")
@@ -73,10 +100,25 @@ export default function SubjectPage() {
       setIsLoading(false);
     };
 
-    fetchSubjects();
+    void fetchSubjects();
+    return () => {
+      active = false;
+      window.removeEventListener(BILLING_UPDATED_EVENT, handleBillingUpdated);
+    };
   }, [router]);
 
+  const isAtFreeLimit = !isPro && subjects.length >= FREE_MAX_SUBJECTS;
+
   const addSubject = async () => {
+    if (isAtFreeLimit) {
+      toast.info(
+        `Free plan limit reached (${FREE_MAX_SUBJECTS} subjects)`,
+        "Upgrade to StudyTracker Pro or activate your 1-month free trial for unlimited subjects.",
+        "/pricing"
+      );
+      return;
+    }
+
     const trimmedSubject = sanitizeText(newSubject, 60);
 
     if (!trimmedSubject) return;
@@ -331,27 +373,65 @@ export default function SubjectPage() {
 
       {/* ADD SUBJECT CARD */}
       <div className="mt-5 rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-5">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="text-white/55">
+            {isPro ? (
+              <span className="inline-flex items-center gap-1.5">
+                <ProBadge size="xs" />
+                <span>Unlimited subjects unlocked ({subjects.length})</span>
+              </span>
+            ) : (
+              <span className="tabular-nums">
+                {subjects.length} / {FREE_MAX_SUBJECTS} free subjects used
+              </span>
+            )}
+          </span>
+          {!isPro && (
+            <Link
+              href="/pricing"
+              className="text-[11px] font-semibold text-emerald-300 hover:underline"
+            >
+              Get unlimited with Pro &rarr;
+            </Link>
+          )}
+        </div>
+
         <div className="flex items-center gap-2.5">
           <input
             type="text"
             value={newSubject}
+            disabled={isAtFreeLimit}
             onChange={(e) => setNewSubject(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 addSubject();
               }
             }}
-            placeholder="Add a new subject..."
-            className="h-10 min-w-0 flex-1 rounded-xl border border-white/10 bg-[#09090b] px-3.5 text-sm outline-none focus:border-white/25"
+            placeholder={
+              isAtFreeLimit
+                ? "Free limit of 5 subjects reached..."
+                : "Add a new subject..."
+            }
+            className="h-10 min-w-0 flex-1 rounded-xl border border-white/10 bg-[#09090b] px-3.5 text-sm outline-none focus:border-white/25 disabled:opacity-50"
           />
 
           <button
             onClick={addSubject}
             className="h-10 shrink-0 rounded-xl bg-white px-4 text-xs font-semibold text-black transition hover:bg-white/90 sm:px-5 sm:text-sm"
           >
-            Add Subject
+            {isAtFreeLimit ? "Unlock Pro" : "Add Subject"}
           </button>
         </div>
+
+        {isAtFreeLimit && (
+          <div className="mt-3.5">
+            <ProFeatureLockCard
+              compact
+              title="Unlimited Subjects on StudyTracker Pro"
+              description={`You've reached the Free limit of ${FREE_MAX_SUBJECTS} subjects. Activate your 1-month free Pro trial or upgrade for unlimited subjects.`}
+            />
+          </div>
+        )}
 
         <div className="mt-3.5 flex flex-wrap items-center gap-2">
           <span className="text-xs text-white/50">Color:</span>

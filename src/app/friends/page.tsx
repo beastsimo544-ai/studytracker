@@ -11,8 +11,10 @@ import ProfileEffectOverlay, {
   ProfileEffectPill,
 } from "@/components/profile-effect-overlay";
 import ProfileEffectPicker from "@/components/profile-effect-picker";
+import { ProBadge } from "@/components/pro-gate-badge";
 import { useEffectsDisabled } from "@/components/use-effects-disabled";
 import UserAvatar from "@/components/user-avatar";
+import { isProfileRowPro } from "@/lib/billing";
 import { evaluateAchievements, type Achievement } from "@/lib/achievements";
 import { notifyAvatarUpdated, resizeAvatarFile } from "@/lib/avatar";
 import {
@@ -53,6 +55,9 @@ type ProfileRow = {
   studying_started_at?: string | null;
   champion_quote?: string | null;
   profile_effect?: string | null;
+  plan?: string | null;
+  is_comped?: boolean | null;
+  premium_expires_at?: string | null;
 };
 
 type FriendshipRow = {
@@ -100,6 +105,7 @@ type ProfileMeta = {
   championQuote: string | null;
   profileEffect: string | null;
   unlockedEffects?: ProfileEffectId[];
+  isPro?: boolean;
 };
 
 type LeaderboardEntry = {
@@ -107,6 +113,7 @@ type LeaderboardEntry = {
   username: string;
   avatar_url: string | null;
   is_self: boolean;
+  is_pro: boolean;
   today_seconds: number;
   week_seconds: number;
   current_streak: number;
@@ -292,6 +299,7 @@ function buildLeaderboardEntries(
       username: meta?.username || (memberId === currentUserId ? "you" : "student"),
       avatar_url: meta?.avatarUrl ?? null,
       is_self: memberId === currentUserId,
+      is_pro: Boolean(meta?.isPro),
       today_seconds: todaySeconds,
       week_seconds: weekSeconds,
       current_streak: currentStreak,
@@ -429,6 +437,21 @@ export default function FriendsPage() {
         profile: ProfileRow | null;
         setupMissing: boolean;
       }> => {
+        const billingProfileRes = await supabase
+          .from("profiles")
+          .select(
+            "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, champion_quote, profile_effect, plan, is_comped, premium_expires_at"
+          )
+          .eq("user_id", userId)
+          .maybeSingle();
+
+        if (!billingProfileRes.error) {
+          return {
+            profile: billingProfileRes.data as ProfileRow | null,
+            setupMissing: false,
+          };
+        }
+
         const fullProfileRes = await supabase
           .from("profiles")
           .select(
@@ -667,11 +690,23 @@ export default function FriendsPage() {
             resolvedMyBundle.effectPref,
             resolvedMyBundle.customGifUrl
           ),
+          isPro: isProfileRowPro(myProfile),
         },
       };
 
       const fetchRelatedProfiles = async (): Promise<ProfileRow[]> => {
         if (otherUserIds.length === 0) return [];
+        const billingRelatedRes = await supabase
+          .from("profiles")
+          .select(
+            "user_id, username, avatar_url, studying_subject, studying_started_at, champion_quote, profile_effect, plan, is_comped, premium_expires_at"
+          )
+          .in("user_id", otherUserIds);
+
+        if (!billingRelatedRes.error) {
+          return (billingRelatedRes.data || []) as ProfileRow[];
+        }
+
         const fullRelatedRes = await supabase
           .from("profiles")
           .select(
@@ -762,6 +797,7 @@ export default function FriendsPage() {
           studyingStartedAt: p.studying_started_at ?? null,
           championQuote: p.champion_quote ?? null,
           profileEffect: p.profile_effect ?? null,
+          isPro: isProfileRowPro(p),
         };
       });
 
@@ -1776,6 +1812,7 @@ export default function FriendsPage() {
                       >
                         @{entry.username}
                       </Link>
+                      {entry.is_pro && <ProBadge size="xs" />}
                       {entry.is_self && (
                         <span className="shrink-0 rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-semibold text-white/90">
                           You
@@ -2794,6 +2831,7 @@ export default function FriendsPage() {
         unlockedChallengeEffects={myUnlockedChallengeEffects}
         preference={myEffectPref}
         customGifUrl={myCustomGifUrl}
+        isPro={Boolean(currentUserId && cachedProfileLookup[currentUserId]?.isPro)}
         onBundleChange={(nextBundle, resolvedEffectId) => {
           setMyEffectPref(nextBundle.effectPref);
           setMyCustomGifUrl(nextBundle.customGifUrl);

@@ -7,13 +7,34 @@ import FreeTrialBanner from "@/components/free-trial-banner";
 import MonthlyStudyTrendChart from "@/components/monthly-study-trend-chart";
 import { useNotifications } from "@/components/notification-provider";
 import ProfileEffectPicker from "@/components/profile-effect-picker";
+import {
+  ProBadge,
+  ProChartGate,
+  ProFeatureLockCard,
+} from "@/components/pro-gate-badge";
 import ReferralHubCard from "@/components/referral-hub-card";
 import ScreenTimeCard from "@/components/screen-time-card";
 import StudyCardModal from "@/components/study-card-modal";
 import StudyHeatmap from "@/components/study-heatmap";
 import StudyHoursByDayChart from "@/components/study-hours-by-day-chart";
+import WeeklyReportModal from "@/components/weekly-report-modal";
 import { evaluateAchievements } from "@/lib/achievements";
+import {
+  BILLING_UPDATED_EVENT,
+  DEFAULT_BILLING_PROFILE,
+  FREE_MAX_EXAMS,
+  loadUserBillingProfile,
+  type BillingProfile,
+} from "@/lib/billing";
+import { buildGoogleCalendarExamUrl } from "@/lib/calendar-export";
 import { fetchUnlockedChallengeEffectsForUsers } from "@/lib/challenges";
+import {
+  activateStreakFreeze,
+  computeStreaksWithFreezes,
+  loadStreakFreezes,
+  toLocalIsoDateKey,
+  type StreakFreezeState,
+} from "@/lib/streak-freezes";
 import {
   getProfileEffectsForAchievement,
   loadLocalProfileEffectBundle,
@@ -43,7 +64,46 @@ type ExamItem = {
   title: string;
   subject: string | null;
   exam_date: string;
+  target_hours?: number | null;
 };
+
+function readLocalExamTargets(userId: string): Record<string, number> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = localStorage.getItem(`studyExamTargets_${userId}`);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === "number" && Number.isFinite(v) && v > 0) {
+        out[k] = v;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalExamTarget(
+  userId: string,
+  examId: number,
+  targetHours: number | null
+) {
+  if (typeof window === "undefined") return;
+  try {
+    const map = readLocalExamTargets(userId);
+    if (targetHours && targetHours > 0) {
+      map[String(examId)] = targetHours;
+    } else {
+      delete map[String(examId)];
+    }
+    localStorage.setItem(`studyExamTargets_${userId}`, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 function getExamDaysRemaining(examDateStr: string): number {
   const today = new Date();
@@ -71,6 +131,17 @@ export default function Dashboard() {
   const [username, setUsername] = useState<string | null>(null);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [showShareCard, setShowShareCard] = useState(false);
+  const [showWeeklyReport, setShowWeeklyReport] = useState(false);
+  const [billingProfile, setBillingProfile] = useState<BillingProfile>(
+    DEFAULT_BILLING_PROFILE
+  );
+  const [streakFreezes, setStreakFreezes] = useState<StreakFreezeState>({
+    dates: [],
+    usedThisMonth: 0,
+    remainingThisMonth: 2,
+    monthlyLimit: 2,
+  });
+  const [isApplyingFreeze, setIsApplyingFreeze] = useState(false);
   const [effectPref, setEffectPref] = useState<ProfileEffectPreference>("auto");
   const [customGifUrl, setCustomGifUrl] = useState<string | null>(null);
   const [unlockedChallengeEffects, setUnlockedChallengeEffects] = useState<
@@ -80,10 +151,16 @@ export default function Dashboard() {
 
   const [exams, setExams] = useState<ExamItem[]>([]);
   const [examsUseLocalFallback, setExamsUseLocalFallback] = useState(false);
+  const [examsTargetColMissing, setExamsTargetColMissing] = useState(false);
   const [showAddExam, setShowAddExam] = useState(false);
   const [examTitle, setExamTitle] = useState("");
   const [examSubject, setExamSubject] = useState("");
   const [examDate, setExamDate] = useState("");
+  const [examTargetHours, setExamTargetHours] = useState("");
+  const [editingTargetExamId, setEditingTargetExamId] = useState<number | null>(
+    null
+  );
+  const [editingTargetHoursVal, setEditingTargetHoursVal] = useState("");
   const [isSavingExam, setIsSavingExam] = useState(false);
 
   const router = useRouter();
@@ -232,17 +309,47 @@ export default function Dashboard() {
         return [];
       };
 
-      const [resolvedProfile, subjectRows, loadedSessions, examsRes] =
-        await Promise.all([
-          fetchProfileRow(),
-          fetchSubjects(),
-          fetchSessions(),
-          supabase
+      const fetchExams = async () => {
+        const fullExamsRes = await supabase
+          .from("exams")
+          .select("id, title, subject, exam_date, target_hours")
+          .eq("user_id", user.id)
+          .order("exam_date", { ascending: true });
+
+        if (
+          fullExamsRes.error &&
+          (fullExamsRes.error.message.includes("target_hours") ||
+            fullExamsRes.error.code === "42703")
+        ) {
+          setExamsTargetColMissing(true);
+          const fallbackExamsRes = await supabase
             .from("exams")
             .select("id, title, subject, exam_date")
             .eq("user_id", user.id)
-            .order("exam_date", { ascending: true }),
-        ]);
+            .order("exam_date", { ascending: true });
+          return fallbackExamsRes;
+        }
+        return fullExamsRes;
+      };
+
+      const [
+        resolvedProfile,
+        subjectRows,
+        loadedSessions,
+        examsRes,
+        resolvedBilling,
+        loadedFreezes,
+      ] = await Promise.all([
+        fetchProfileRow(),
+        fetchSubjects(),
+        fetchSessions(),
+        fetchExams(),
+        loadUserBillingProfile(user.id),
+        loadStreakFreezes(user.id),
+      ]);
+
+      setBillingProfile(resolvedBilling);
+      setStreakFreezes(loadedFreezes);
 
       const resolvedBundle = resolvedProfile?.profile_effect
         ? parseProfileEffectBundle(resolvedProfile.profile_effect)
@@ -316,7 +423,11 @@ export default function Dashboard() {
         }
       } else {
         setExamsUseLocalFallback(false);
-        loadedExams = (examsRes.data || []) as ExamItem[];
+        const localTargets = readLocalExamTargets(user.id);
+        loadedExams = ((examsRes.data || []) as ExamItem[]).map((ex) => ({
+          ...ex,
+          target_hours: ex.target_hours ?? localTargets[String(ex.id)] ?? null,
+        }));
         setExams(loadedExams);
       }
 
@@ -340,6 +451,22 @@ export default function Dashboard() {
     };
 
     fetchDashboardData();
+
+    const handleBillingUpdated = async () => {
+      const user = await getFastSessionUser();
+      if (!user) return;
+      const [nextBilling, nextFreezes] = await Promise.all([
+        loadUserBillingProfile(user.id),
+        loadStreakFreezes(user.id),
+      ]);
+      setBillingProfile(nextBilling);
+      setStreakFreezes(nextFreezes);
+    };
+
+    window.addEventListener(BILLING_UPDATED_EVENT, handleBillingUpdated);
+    return () => {
+      window.removeEventListener(BILLING_UPDATED_EVENT, handleBillingUpdated);
+    };
   }, [router]);
 
   const saveDailyGoal = async (newGoalMinutes: number) => {
@@ -363,12 +490,59 @@ export default function Dashboard() {
     }
   };
 
+  const isPro = billingProfile.isPro;
+  const isAtFreeExamLimit = !isPro && exams.length >= FREE_MAX_EXAMS;
+
+  const handleUseStreakFreeze = async (targetDateKey: string) => {
+    if (!currentUserId || isApplyingFreeze) return;
+    if (!isPro) {
+      toast.info(
+        "Streak Freeze is a StudyTracker Pro feature",
+        "Upgrade to Pro or activate your 1-month free trial to get 2 monthly streak freezes.",
+        "/pricing"
+      );
+      return;
+    }
+
+    setIsApplyingFreeze(true);
+    const res = await activateStreakFreeze(currentUserId, targetDateKey);
+    setIsApplyingFreeze(false);
+
+    if (!res.ok) {
+      toast.error("Could not activate Streak Freeze", res.error);
+      return;
+    }
+
+    if (res.state) {
+      setStreakFreezes(res.state);
+    }
+    toast.success(
+      "❄️ Streak Freeze Activated!",
+      `${targetDateKey} is now protected (${res.state?.remainingThisMonth ?? 0}/${res.state?.monthlyLimit ?? 2} left this month).`
+    );
+  };
+
   const handleAddExam = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentUserId || isSavingExam) return;
 
+    if (isAtFreeExamLimit) {
+      toast.info(
+        `Free plan limit reached (${FREE_MAX_EXAMS} exams)`,
+        "Upgrade to StudyTracker Pro or activate your 1-month free trial for unlimited exam countdowns.",
+        "/pricing"
+      );
+      return;
+    }
+
     const cleanedTitle = examTitle.trim();
     if (!cleanedTitle || !examDate) return;
+
+    const parsedTarget =
+      isPro && examTargetHours.trim()
+        ? Math.max(0, Math.min(2000, Number(examTargetHours) || 0))
+        : null;
+    const validTarget = parsedTarget && parsedTarget > 0 ? parsedTarget : null;
 
     setIsSavingExam(true);
 
@@ -378,6 +552,7 @@ export default function Dashboard() {
         title: cleanedTitle,
         subject: examSubject || null,
         exam_date: examDate,
+        target_hours: validTarget,
       };
       const updated = [...exams, localItem].sort((a, b) =>
         a.exam_date.localeCompare(b.exam_date)
@@ -389,39 +564,126 @@ export default function Dashboard() {
       );
       setExamTitle("");
       setExamDate("");
+      setExamTargetHours("");
       setShowAddExam(false);
       setIsSavingExam(false);
       toast.success("Exam countdown added!", cleanedTitle);
       return;
     }
 
-    const { data, error } = await supabase
-      .from("exams")
-      .insert({
-        user_id: currentUserId,
-        title: cleanedTitle,
-        subject: examSubject || null,
-        exam_date: examDate,
-      })
-      .select("id, title, subject, exam_date")
-      .single();
+    let insertedExam: ExamItem | null = null;
+
+    if (!examsTargetColMissing) {
+      const fullInsert = await supabase
+        .from("exams")
+        .insert({
+          user_id: currentUserId,
+          title: cleanedTitle,
+          subject: examSubject || null,
+          exam_date: examDate,
+          target_hours: validTarget,
+        })
+        .select("id, title, subject, exam_date, target_hours")
+        .single();
+
+      if (
+        fullInsert.error &&
+        (fullInsert.error.message.includes("target_hours") ||
+          fullInsert.error.code === "42703")
+      ) {
+        setExamsTargetColMissing(true);
+      } else if (fullInsert.error) {
+        setIsSavingExam(false);
+        toast.error("Could not add exam", fullInsert.error.message);
+        return;
+      } else {
+        insertedExam = fullInsert.data as ExamItem;
+      }
+    }
+
+    if (!insertedExam) {
+      const fallbackInsert = await supabase
+        .from("exams")
+        .insert({
+          user_id: currentUserId,
+          title: cleanedTitle,
+          subject: examSubject || null,
+          exam_date: examDate,
+        })
+        .select("id, title, subject, exam_date")
+        .single();
+
+      if (fallbackInsert.error) {
+        setIsSavingExam(false);
+        toast.error("Could not add exam", fallbackInsert.error.message);
+        return;
+      }
+      insertedExam = {
+        ...(fallbackInsert.data as ExamItem),
+        target_hours: validTarget,
+      };
+      if (validTarget) {
+        writeLocalExamTarget(currentUserId, insertedExam.id, validTarget);
+      }
+    }
 
     setIsSavingExam(false);
 
-    if (error) {
-      toast.error("Could not add exam", error.message);
-      return;
-    }
-
-    const updated = [...exams, data as ExamItem].sort((a, b) =>
+    const updated = [...exams, insertedExam].sort((a, b) =>
       a.exam_date.localeCompare(b.exam_date)
     );
     setExams(updated);
     setExamTitle("");
     setExamDate("");
+    setExamTargetHours("");
     setShowAddExam(false);
     toast.success("Exam countdown added!", cleanedTitle);
     refreshSchedules();
+  };
+
+  const handleSaveExamTarget = async (examId: number) => {
+    if (!currentUserId || !isPro) return;
+    const num = Math.max(0, Math.min(2000, Number(editingTargetHoursVal) || 0));
+    const nextVal = num > 0 ? Number(num.toFixed(1)) : null;
+
+    writeLocalExamTarget(currentUserId, examId, nextVal);
+
+    if (examsUseLocalFallback) {
+      const updated = exams.map((ex) =>
+        ex.id === examId ? { ...ex, target_hours: nextVal } : ex
+      );
+      setExams(updated);
+      localStorage.setItem(
+        `studyExams_${currentUserId}`,
+        JSON.stringify(updated)
+      );
+    } else {
+      if (!examsTargetColMissing) {
+        const res = await supabase
+          .from("exams")
+          .update({ target_hours: nextVal })
+          .eq("id", examId)
+          .eq("user_id", currentUserId);
+        if (
+          res.error &&
+          (res.error.message.includes("target_hours") ||
+            res.error.code === "42703")
+        ) {
+          setExamsTargetColMissing(true);
+        }
+      }
+      setExams((prev) =>
+        prev.map((ex) =>
+          ex.id === examId ? { ...ex, target_hours: nextVal } : ex
+        )
+      );
+    }
+
+    setEditingTargetExamId(null);
+    setEditingTargetHoursVal("");
+    toast.success(
+      nextVal ? "Exam study goal updated!" : "Exam study goal cleared"
+    );
   };
 
   const handleDeleteExam = async (examId: number) => {
@@ -648,55 +910,19 @@ export default function Dashboard() {
     year: "numeric",
   });
 
-  const studiedDays = Array.from(
-    new Set(
-      sessions.map((session) => {
-        const date = new Date(session.created_at);
-        return new Date(
-          date.getFullYear(),
-          date.getMonth(),
-          date.getDate()
-        ).getTime();
-      })
-    )
-  ).sort((a, b) => a - b);
-
-  let longestStreak = 0;
-  let runningStreak = 0;
-  let previousDay: number | null = null;
-
-  studiedDays.forEach((dayTimestamp) => {
-    if (
-      previousDay !== null &&
-      Math.round((dayTimestamp - previousDay) / (24 * 60 * 60 * 1000)) === 1
-    ) {
-      runningStreak += 1;
-    } else {
-      runningStreak = 1;
-    }
-
-    longestStreak = Math.max(longestStreak, runningStreak);
-    previousDay = dayTimestamp;
-  });
-
-  const todayStart = new Date();
-  todayStart.setHours(0, 0, 0, 0);
-
-  const yesterdayStart = new Date(todayStart);
-  yesterdayStart.setDate(todayStart.getDate() - 1);
-
-  let currentStreak = 0;
-  let streakCheckDate = new Date(todayStart);
-
-  const studiedToday = studiedDays.includes(todayStart.getTime());
-  if (!studiedToday) {
-    streakCheckDate = yesterdayStart;
-  }
-
-  while (studiedDays.includes(streakCheckDate.getTime())) {
-    currentStreak += 1;
-    streakCheckDate.setDate(streakCheckDate.getDate() - 1);
-  }
+  const {
+    currentStreak,
+    longestStreak,
+    canFreezeYesterday,
+    canFreezeToday,
+    todayKey,
+    yesterdayKey,
+    isTodayFrozen,
+    frozenSet,
+  } = computeStreaksWithFreezes(
+    sessions.map((s) => s.created_at),
+    streakFreezes.dates
+  );
 
   const achievements = evaluateAchievements(sessions);
   const unlockedCount = achievements.filter((a) => a.unlocked).length;
@@ -825,6 +1051,16 @@ export default function Dashboard() {
 
           <button
             type="button"
+            onClick={() => setShowWeeklyReport(true)}
+            className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-white/15 bg-[#111113] px-3.5 text-xs font-semibold text-white/90 transition hover:border-white/30 hover:bg-white/[0.06] sm:h-11 sm:px-4 sm:text-sm"
+          >
+            <span aria-hidden="true">📊</span>
+            <span>Weekly Report</span>
+            {!isPro && <ProBadge size="xs" />}
+          </button>
+
+          <button
+            type="button"
             onClick={() => setShowShareCard(true)}
             className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-white/15 bg-[#111113] px-3.5 text-xs font-semibold text-white/90 transition hover:border-white/30 hover:bg-white/[0.06] sm:h-11 sm:px-4 sm:text-sm"
           >
@@ -874,11 +1110,50 @@ export default function Dashboard() {
       {/* STREAKS (2-COL ON MOBILE) & DAILY GOAL */}
       <section className="mt-4 grid gap-4 sm:mt-6 lg:grid-cols-2">
         <div className="grid grid-cols-2 gap-3 sm:gap-4">
-          <div className="rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-5">
-            <p className="text-xs font-medium text-white/50">Current streak</p>
-            <p className="mt-2 text-xl font-bold tracking-tight tabular-nums sm:text-2xl">
-              {currentStreak}d 🔥
-            </p>
+          <div className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-5">
+            <div>
+              <div className="flex items-center justify-between gap-1.5">
+                <p className="text-xs font-medium text-white/50">
+                  Current streak
+                </p>
+                {isPro ? (
+                  <span className="rounded-full border border-sky-400/30 bg-sky-400/10 px-2 py-0.5 text-[10px] font-semibold text-sky-200 tabular-nums">
+                    ❄️ {streakFreezes.remainingThisMonth}/{streakFreezes.monthlyLimit}
+                  </span>
+                ) : (
+                  <Link href="/pricing" title="2 Streak Freezes / month on Pro">
+                    <ProBadge size="xs" label="❄️ SHIELD" />
+                  </Link>
+                )}
+              </div>
+              <p className="mt-2 text-xl font-bold tracking-tight tabular-nums sm:text-2xl">
+                {currentStreak}d 🔥
+              </p>
+            </div>
+
+            {isPro && (canFreezeYesterday || canFreezeToday) && streakFreezes.remainingThisMonth > 0 && (
+              <button
+                type="button"
+                disabled={isApplyingFreeze}
+                onClick={() =>
+                  void handleUseStreakFreeze(
+                    canFreezeYesterday ? yesterdayKey : todayKey
+                  )
+                }
+                className="mt-2.5 h-7 rounded-lg border border-sky-400/35 bg-sky-400/15 px-2.5 text-[11px] font-semibold text-sky-200 transition hover:bg-sky-400/25 disabled:opacity-50"
+              >
+                {isApplyingFreeze
+                  ? "Freezing..."
+                  : canFreezeYesterday
+                    ? "❄️ Freeze Yesterday"
+                    : "❄️ Freeze Today"}
+              </button>
+            )}
+            {isPro && isTodayFrozen && (
+              <p className="mt-2 text-[10px] font-medium text-sky-300">
+                ❄️ Today is protected by Streak Shield
+              </p>
+            )}
           </div>
 
           <div className="rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-5">
@@ -959,33 +1234,65 @@ export default function Dashboard() {
         userId={currentUserId}
         todayStudySeconds={todaySeconds}
         dailyGoalSeconds={dailyGoalSeconds}
+        isPro={isPro}
       />
 
       {/* UPCOMING EXAMS COUNTDOWN WIDGET */}
       <section className="mt-6 rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:mt-8 sm:p-6">
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold sm:text-lg">
-              Upcoming Exams
-            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-semibold sm:text-lg">
+                Upcoming Exams &amp; Study Planner
+              </h2>
+              {!isPro && (
+                <span className="rounded-full border border-white/12 bg-[#09090b] px-2 py-0.5 text-[10px] text-white/55 tabular-nums">
+                  {exams.length}/{FREE_MAX_EXAMS} free
+                </span>
+              )}
+            </div>
             <p className="mt-0.5 text-xs text-white/50">
-              Pin exam dates to keep your countdown in sight.
+              Pin exam dates{isPro ? " with study hour targets & pace tracking" : " to keep your countdown in sight"}.
             </p>
           </div>
 
           <button
             type="button"
-            onClick={() => setShowAddExam((prev) => !prev)}
+            onClick={() => {
+              if (!showAddExam && isAtFreeExamLimit) {
+                toast.info(
+                  `Free plan limit reached (${FREE_MAX_EXAMS} exams)`,
+                  "Upgrade to StudyTracker Pro or activate your 1-month free trial for unlimited exam countdowns.",
+                  "/pricing"
+                );
+                return;
+              }
+              setShowAddExam((prev) => !prev);
+            }}
             className="h-9 shrink-0 rounded-xl border border-white/15 px-3.5 text-xs font-medium transition hover:bg-white/5"
           >
-            {showAddExam ? "Cancel" : "+ Add Exam"}
+            {showAddExam
+              ? "Cancel"
+              : isAtFreeExamLimit
+                ? "Unlock Unlimited Exams"
+                : "+ Add Exam"}
           </button>
         </div>
 
-        {showAddExam && (
+        {isAtFreeExamLimit && (
+          <div className="mt-3.5">
+            <ProFeatureLockCard
+              compact
+              title="Unlimited Exam Countdowns & Exam Study Planner"
+              description={`You've reached the Free limit of ${FREE_MAX_EXAMS} pinned exams. Pro unlocks unlimited exams, target hours per exam, and required daily pace.`}
+            />
+          </div>
+        )}
+
+        {showAddExam && !isAtFreeExamLimit && (
           <form
             onSubmit={handleAddExam}
-            className="mt-4 grid gap-2.5 border-t border-white/[0.08] pt-4 sm:grid-cols-4"
+            className="mt-4 grid gap-2.5 border-t border-white/[0.08] pt-4 sm:grid-cols-5"
           >
             <input
               type="text"
@@ -1018,6 +1325,23 @@ export default function Dashboard() {
               className="h-10 rounded-xl border border-white/10 bg-[#09090b] px-3 text-sm outline-none"
             />
 
+            <input
+              type="number"
+              min={1}
+              max={2000}
+              step="0.5"
+              disabled={!isPro}
+              value={examTargetHours}
+              onChange={(e) => setExamTargetHours(e.target.value)}
+              placeholder={isPro ? "Target hrs (e.g. 20)" : "Target hrs (Pro)"}
+              title={
+                isPro
+                  ? "Optional study hours goal before this exam"
+                  : "Exam Study Planner is a Pro feature"
+              }
+              className="h-10 rounded-xl border border-white/10 bg-[#09090b] px-3 text-sm outline-none disabled:opacity-50"
+            />
+
             <button
               type="submit"
               disabled={isSavingExam}
@@ -1040,6 +1364,41 @@ export default function Dashboard() {
                 const subjectDot = exam.subject
                   ? resolveSubjectColor(exam.subject, colorBySubject)
                   : null;
+                const loggedSubjectSeconds = exam.subject
+                  ? subjectTotals[exam.subject] || 0
+                  : 0;
+                const loggedHours = loggedSubjectSeconds / 3600;
+                const targetHours =
+                  typeof exam.target_hours === "number" && exam.target_hours > 0
+                    ? exam.target_hours
+                    : null;
+                const hoursRemaining = targetHours
+                  ? Math.max(0, targetHours - loggedHours)
+                  : 0;
+                const dailyPaceNeeded =
+                  targetHours && daysLeft > 0
+                    ? hoursRemaining / daysLeft
+                    : hoursRemaining;
+                const examPct = targetHours
+                  ? Math.min(100, Math.round((loggedHours / targetHours) * 100))
+                  : 0;
+                const dailyGoalHours = Math.max(0.25, dailyGoalMinutes / 60);
+                const paceStatus = !targetHours
+                  ? null
+                  : hoursRemaining <= 0.05
+                    ? {
+                        label: "Goal Met 🎉",
+                        cls: "text-emerald-300",
+                      }
+                    : dailyPaceNeeded <= dailyGoalHours
+                      ? {
+                          label: `On Track · ${dailyPaceNeeded.toFixed(1)}h/day`,
+                          cls: "text-emerald-300",
+                        }
+                      : {
+                          label: `Need ${dailyPaceNeeded.toFixed(1)}h/day`,
+                          cls: "text-amber-300",
+                        };
 
                 let badgeText = `${daysLeft}d left`;
                 let badgeClass = "border-white/15 bg-white/10 text-white/90";
@@ -1063,43 +1422,142 @@ export default function Dashboard() {
                 return (
                   <div
                     key={exam.id}
-                    className="flex items-start justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#09090b] p-3.5"
+                    className="flex flex-col justify-between gap-2.5 rounded-xl border border-white/[0.08] bg-[#09090b] p-3.5"
                   >
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold">
-                        {exam.title}
-                      </p>
-                      {exam.subject && (
-                        <p className="mt-1 flex items-center gap-1.5 text-xs text-white/60">
-                          {subjectDot && (
-                            <span
-                              className="h-2 w-2 shrink-0 rounded-full"
-                              style={{ backgroundColor: subjectDot }}
-                            />
-                          )}
-                          <span className="truncate">{exam.subject}</span>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold">
+                          {exam.title}
                         </p>
-                      )}
-                      <p className="mt-1 text-[11px] text-white/40 tabular-nums">
-                        {exam.exam_date}
-                      </p>
+                        {exam.subject && (
+                          <p className="mt-1 flex items-center gap-1.5 text-xs text-white/60">
+                            {subjectDot && (
+                              <span
+                                className="h-2 w-2 shrink-0 rounded-full"
+                                style={{ backgroundColor: subjectDot }}
+                              />
+                            )}
+                            <span className="truncate">{exam.subject}</span>
+                          </p>
+                        )}
+                        <p className="mt-1 text-[11px] text-white/40 tabular-nums">
+                          {exam.exam_date}
+                        </p>
+                      </div>
+
+                      <div className="flex shrink-0 flex-col items-end gap-1.5">
+                        <span
+                          className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${badgeClass}`}
+                        >
+                          {badgeText}
+                        </span>
+
+                        <div className="flex items-center gap-2">
+                          {isPro && (
+                            <a
+                              href={buildGoogleCalendarExamUrl(exam)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-[11px] font-medium text-emerald-300 hover:underline"
+                            >
+                              + GCal
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteExam(exam.id)}
+                            className="text-[11px] text-white/40 hover:text-red-400"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      </div>
                     </div>
 
-                    <div className="flex shrink-0 flex-col items-end gap-1.5">
-                      <span
-                        className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${badgeClass}`}
-                      >
-                        {badgeText}
-                      </span>
-
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteExam(exam.id)}
-                        className="text-[11px] text-white/40 hover:text-red-400"
-                      >
-                        Remove
-                      </button>
-                    </div>
+                    {/* Pro Exam Study Planner Bar */}
+                    {isPro && (
+                      <div className="border-t border-white/[0.07] pt-2">
+                        {editingTargetExamId === exam.id ? (
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="number"
+                              min={0}
+                              max={2000}
+                              step="0.5"
+                              value={editingTargetHoursVal}
+                              onChange={(e) =>
+                                setEditingTargetHoursVal(e.target.value)
+                              }
+                              placeholder="Target hrs"
+                              className="h-7 w-24 rounded-lg border border-white/15 bg-[#111113] px-2 text-xs outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => void handleSaveExamTarget(exam.id)}
+                              className="h-7 rounded-lg bg-white px-2.5 text-[11px] font-semibold text-black"
+                            >
+                              Save
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingTargetExamId(null);
+                                setEditingTargetHoursVal("");
+                              }}
+                              className="h-7 rounded-lg border border-white/12 px-2 text-[11px] text-white/60"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : targetHours ? (
+                          <div>
+                            <div className="flex items-center justify-between gap-2 text-[11px]">
+                              <span className="text-white/65 tabular-nums">
+                                {loggedHours.toFixed(1)}h / {targetHours}h
+                              </span>
+                              <div className="flex items-center gap-2">
+                                {paceStatus && (
+                                  <span
+                                    className={`font-semibold ${paceStatus.cls}`}
+                                  >
+                                    {paceStatus.label}
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingTargetExamId(exam.id);
+                                    setEditingTargetHoursVal(
+                                      String(targetHours)
+                                    );
+                                  }}
+                                  className="text-white/40 hover:text-white"
+                                >
+                                  Edit
+                                </button>
+                              </div>
+                            </div>
+                            <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/10">
+                              <div
+                                className="h-full rounded-full bg-emerald-400 transition-all"
+                                style={{ width: `${Math.max(4, examPct)}%` }}
+                              />
+                            </div>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingTargetExamId(exam.id);
+                              setEditingTargetHoursVal("15");
+                            }}
+                            className="text-[11px] text-emerald-300/80 hover:text-emerald-200 hover:underline"
+                          >
+                            + Set target study hours
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -1162,7 +1620,13 @@ export default function Dashboard() {
           </div>
 
           <div className="mt-5 border-t border-white/[0.07] pt-4">
-            <MonthlyStudyTrendChart sessions={sessions} />
+            <ProChartGate
+              isPro={isPro}
+              title="Monthly Study Trend Analytics"
+              description="Track long-term momentum across the past 6 months with StudyTracker Pro."
+            >
+              <MonthlyStudyTrendChart sessions={sessions} />
+            </ProChartGate>
           </div>
         </div>
 
@@ -1206,7 +1670,9 @@ export default function Dashboard() {
 
             <div className="grid grid-cols-7 overflow-hidden rounded-xl border border-white/[0.08]">
               {calendarDays.map(
-                ({ date, seconds, topColor, isCurrentMonth }) => (
+                ({ date, seconds, topColor, isCurrentMonth }) => {
+                  const isFrozenCell = frozenSet.has(toLocalIsoDateKey(date));
+                  return (
                   <div
                     key={date.toISOString()}
                     className={`flex min-h-12 flex-col justify-between border-b border-r border-white/[0.07] p-1 sm:min-h-15 sm:p-1.5 ${
@@ -1215,9 +1681,19 @@ export default function Dashboard() {
                         : "bg-black/30 text-white/20"
                     }`}
                   >
-                    <p className="text-[10px] font-medium tabular-nums sm:text-xs">
-                      {date.getDate()}
-                    </p>
+                    <div className="flex items-center justify-between gap-0.5">
+                      <p className="text-[10px] font-medium tabular-nums sm:text-xs">
+                        {date.getDate()}
+                      </p>
+                      {isFrozenCell && (
+                        <span
+                          title="Protected by Streak Freeze"
+                          className="text-[10px]"
+                        >
+                          ❄️
+                        </span>
+                      )}
+                    </div>
 
                     {seconds > 0 && (
                       <div
@@ -1230,7 +1706,8 @@ export default function Dashboard() {
                       </div>
                     )}
                   </div>
-                )
+                  );
+                }
               )}
             </div>
           </div>
@@ -1239,7 +1716,15 @@ export default function Dashboard() {
 
       <StudyHeatmap sessions={sessions} dailyGoalMinutes={dailyGoalMinutes} />
 
-      <StudyHoursByDayChart sessions={sessions} />
+      <div className="mt-6 sm:mt-8">
+        <ProChartGate
+          isPro={isPro}
+          title="24-Hour Peak Focus Chart"
+          description="Discover which hours of the day you lock in best with StudyTracker Pro."
+        >
+          <StudyHoursByDayChart sessions={sessions} />
+        </ProChartGate>
+      </div>
 
       {/* COLOR-CODED STUDY BY SUBJECT */}
       <section className="mt-6 sm:mt-8">
@@ -1433,6 +1918,16 @@ export default function Dashboard() {
         }}
       />
 
+      <WeeklyReportModal
+        open={showWeeklyReport}
+        onClose={() => setShowWeeklyReport(false)}
+        sessions={sessions}
+        exams={exams}
+        colorBySubject={colorBySubject}
+        username={username}
+        isPro={isPro}
+      />
+
       <ProfileEffectPicker
         mode="modal"
         open={isEffectPickerOpen}
@@ -1444,6 +1939,7 @@ export default function Dashboard() {
         unlockedChallengeEffects={unlockedChallengeEffects}
         preference={effectPref}
         customGifUrl={customGifUrl}
+        isPro={isPro}
         onBundleChange={(nextBundle) => {
           setEffectPref(nextBundle.effectPref);
           setCustomGifUrl(nextBundle.customGifUrl);

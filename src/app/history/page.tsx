@@ -3,6 +3,15 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
+import { ProBadge } from "@/components/pro-gate-badge";
+import {
+  BILLING_UPDATED_EVENT,
+  loadUserBillingProfile,
+} from "@/lib/billing";
+import {
+  buildGoogleCalendarSessionUrl,
+  exportStudyCalendarIcs,
+} from "@/lib/calendar-export";
 import { exportSessionsToCsv } from "@/lib/csv-export";
 import { sanitizeMultilineText, sanitizeText } from "@/lib/sanitize";
 import { resolveSubjectColor } from "@/lib/subject-colors";
@@ -33,6 +42,7 @@ export default function HistoryPage() {
     Record<string, string | null>
   >({});
   const [isLoading, setIsLoading] = useState(true);
+  const [isPro, setIsPro] = useState(false);
 
   const [editingSessionId, setEditingSessionId] = useState<number | null>(null);
   const [editSubject, setEditSubject] = useState("");
@@ -56,6 +66,22 @@ export default function HistoryPage() {
   const { toast, checkNewAchievements } = useNotifications();
 
   useEffect(() => {
+    let active = true;
+    let currentUid: string | null = null;
+
+    const refreshBilling = async (uid: string) => {
+      const profile = await loadUserBillingProfile(uid);
+      if (active) setIsPro(profile.isPro);
+    };
+
+    const handleBillingUpdated = () => {
+      if (currentUid) {
+        void refreshBilling(currentUid);
+      }
+    };
+
+    window.addEventListener(BILLING_UPDATED_EVENT, handleBillingUpdated);
+
     const fetchSessions = async () => {
       const user = await getFastSessionUser();
 
@@ -63,6 +89,9 @@ export default function HistoryPage() {
         router.push("/login");
         return;
       }
+
+      currentUid = user.id;
+      void refreshBilling(user.id);
 
       const historyCacheKey = `studytracker_history_v1_${user.id}`;
       try {
@@ -174,7 +203,11 @@ export default function HistoryPage() {
       setIsLoading(false);
     };
 
-    fetchSessions();
+    void fetchSessions();
+    return () => {
+      active = false;
+      window.removeEventListener(BILLING_UPDATED_EVENT, handleBillingUpdated);
+    };
   }, [router]);
 
   const formatDuration = (totalSeconds: number) => {
@@ -449,11 +482,20 @@ export default function HistoryPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            disabled={filteredSessions.length === 0}
+            disabled={isPro && filteredSessions.length === 0}
             onClick={async () => {
+              if (!isPro) {
+                toast.info(
+                  "CSV Export is a StudyTracker Pro feature",
+                  "Upgrade to Pro or activate your 1-month free trial to export CSV files.",
+                  "/pricing"
+                );
+                router.push("/pricing");
+                return;
+              }
               const res = await exportSessionsToCsv(filteredSessions);
               if (res !== "cancelled") {
                 toast.success(
@@ -462,9 +504,37 @@ export default function HistoryPage() {
                 );
               }
             }}
-            className="h-9 rounded-xl border border-white/15 bg-[#111113] px-3.5 text-xs font-medium transition hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-40 sm:h-10 sm:px-4 sm:text-sm"
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/15 bg-[#111113] px-3.5 text-xs font-medium transition hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-40 sm:h-10 sm:px-4 sm:text-sm"
           >
-            Export CSV
+            <span>Export CSV</span>
+            {!isPro && <ProBadge size="xs" />}
+          </button>
+
+          <button
+            type="button"
+            disabled={isPro && filteredSessions.length === 0}
+            onClick={async () => {
+              if (!isPro) {
+                toast.info(
+                  "Calendar Sync (.ics) is a Pro feature",
+                  "Upgrade to Pro or activate your 1-month free trial to sync with Google/Apple Calendar.",
+                  "/pricing"
+                );
+                router.push("/pricing");
+                return;
+              }
+              const res = await exportStudyCalendarIcs(filteredSessions, []);
+              if (res !== "cancelled") {
+                toast.success(
+                  "Calendar (.ics) exported!",
+                  `${filteredSessions.length} session(s) ready for Google or Apple Calendar.`
+                );
+              }
+            }}
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/15 bg-[#111113] px-3.5 text-xs font-medium transition hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-40 sm:h-10 sm:px-4 sm:text-sm"
+          >
+            <span>📅 Export .ics</span>
+            {!isPro && <ProBadge size="xs" />}
           </button>
 
           <button
@@ -721,10 +791,38 @@ export default function HistoryPage() {
                         </p>
                       </div>
 
-                      <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+                      <div className="flex flex-wrap shrink-0 items-center justify-end gap-1.5 sm:gap-2.5">
                         <p className="font-mono text-sm font-semibold tabular-nums sm:text-base">
                           {formatDuration(session.duration)}
                         </p>
+
+                        {isPro ? (
+                          <a
+                            href={buildGoogleCalendarSessionUrl(session)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title="Add session to Google Calendar"
+                            className="inline-flex h-8 items-center rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-2.5 text-xs font-medium text-emerald-200 transition hover:bg-emerald-500/20"
+                          >
+                            + GCal
+                          </a>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              toast.info(
+                                "Google Calendar Sync is a Pro feature",
+                                "Unlock 1-click Google Calendar sync with Pro or your 1-month free trial.",
+                                "/pricing"
+                              );
+                              router.push("/pricing");
+                            }}
+                            className="inline-flex h-8 items-center gap-1 rounded-lg border border-white/10 bg-white/[0.03] px-2 text-[11px] text-white/60 transition hover:border-white/25 hover:text-white"
+                          >
+                            <span>GCal</span>
+                            <ProBadge size="xs" />
+                          </button>
+                        )}
 
                         <button
                           onClick={() => {

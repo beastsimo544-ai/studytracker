@@ -1,8 +1,14 @@
 {
   "manifest_version": 3,
   "name": "StudyTracker — Screen Time Guard",
-  "version": "1.0.3",
-  "description": "Tracks active websites only while your StudyTracker timer is running, syncing study-time distractions to your Dashboard.",
+  "version": "1.1.0",
+  "description": "Tracks active websites & blocks distractions in Pro Strict Mode while your StudyTracker timer is running.",
+  "web_accessible_resources": [
+    {
+      "resources": ["blocked.html", "blocked.js", "icon.png"],
+      "matches": ["<all_urls>"]
+    }
+  ],
   "permissions": [
     "tabs",
     "idle",

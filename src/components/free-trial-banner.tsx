@@ -5,6 +5,7 @@ import { useNotifications } from "@/components/notification-provider";
 import {
   DEFAULT_BILLING_PROFILE,
   claimFreeTrial,
+  dispatchBillingUpdated,
   loadUserBillingProfile,
   type BillingProfile,
 } from "@/lib/billing";
@@ -84,6 +85,7 @@ export default function FreeTrialBanner({ userId }: { userId: string | null }) {
       premiumExpiresAt: res.premiumExpiresAt ?? prev.premiumExpiresAt,
     }));
     dispatchReferralUpdated();
+    dispatchBillingUpdated();
 
     const expiryLabel = formatShortDate(res.premiumExpiresAt ?? null);
     toast.achievement(

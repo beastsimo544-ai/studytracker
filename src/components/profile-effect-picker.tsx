@@ -1,8 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useId, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
 import ProfileEffectOverlay from "@/components/profile-effect-overlay";
+import { ProBadge } from "@/components/pro-gate-badge";
 import { useEffectsDisabled } from "@/components/use-effects-disabled";
 import UserAvatar from "@/components/user-avatar";
 import type { Achievement } from "@/lib/achievements";
@@ -34,6 +36,7 @@ type ProfileEffectPickerProps = {
   unlockedChallengeEffects?: ProfileEffectId[];
   preference: ProfileEffectPreference;
   customGifUrl: string | null;
+  isPro?: boolean;
   onBundleChange: (
     nextBundle: ProfileEffectBundle,
     resolvedEffectId: ProfileEffectId | null
@@ -51,6 +54,7 @@ export default function ProfileEffectPicker({
   unlockedChallengeEffects,
   preference,
   customGifUrl,
+  isPro = true,
   onBundleChange,
 }: ProfileEffectPickerProps) {
   const { toast } = useNotifications();
@@ -405,9 +409,12 @@ export default function ProfileEffectPicker({
       {/* Profile Banner GIF Upload (Discord-style banner background) */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/12 bg-white/[0.03] px-3.5 py-3">
         <div className="min-w-0">
-          <p className="text-xs font-semibold text-white">
-            Profile Banner GIF
-          </p>
+          <div className="flex items-center gap-1.5">
+            <p className="text-xs font-semibold text-white">
+              Profile Banner GIF
+            </p>
+            {!isPro && <ProBadge size="xs" />}
+          </div>
           <p className="mt-0.5 text-[11px] text-white/55">
             Displayed as your Discord-style animated profile banner background
             (up to 1.8 MB).
@@ -418,29 +425,40 @@ export default function ProfileEffectPicker({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <input
-            id={customFileInputId}
-            type="file"
-            accept="image/*"
-            disabled={isSaving || isProcessingCustom}
-            onChange={handleCustomGifUpload}
-            className="sr-only"
-          />
+          {isPro ? (
+            <>
+              <input
+                id={customFileInputId}
+                type="file"
+                accept="image/*"
+                disabled={isSaving || isProcessingCustom}
+                onChange={handleCustomGifUpload}
+                className="sr-only"
+              />
 
-          <label
-            htmlFor={customFileInputId}
-            className={`inline-flex h-8 cursor-pointer items-center rounded-lg border border-white/20 bg-white/10 px-3 text-xs font-semibold text-white transition hover:bg-white/15 ${
-              isSaving || isProcessingCustom
-                ? "pointer-events-none opacity-50"
-                : ""
-            }`}
-          >
-            {isProcessingCustom
-              ? "Processing..."
-              : customGifUrl
-                ? "Change Banner GIF"
-                : "Upload Banner GIF"}
-          </label>
+              <label
+                htmlFor={customFileInputId}
+                className={`inline-flex h-8 cursor-pointer items-center rounded-lg border border-white/20 bg-white/10 px-3 text-xs font-semibold text-white transition hover:bg-white/15 ${
+                  isSaving || isProcessingCustom
+                    ? "pointer-events-none opacity-50"
+                    : ""
+                }`}
+              >
+                {isProcessingCustom
+                  ? "Processing..."
+                  : customGifUrl
+                    ? "Change Banner GIF"
+                    : "Upload Banner GIF"}
+              </label>
+            </>
+          ) : (
+            <Link
+              href="/pricing"
+              className="inline-flex h-8 items-center rounded-lg border border-amber-400/35 bg-amber-400/15 px-3 text-xs font-semibold text-amber-200 transition hover:bg-amber-400/25"
+            >
+              Unlock Banner GIFs · Pro &rarr;
+            </Link>
+          )}
 
           {customGifUrl && (
             <button

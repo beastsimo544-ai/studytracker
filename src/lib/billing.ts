@@ -1,5 +1,30 @@
 import { supabase } from "@/lib/supabase";
 
+export const FREE_MAX_SUBJECTS = 5;
+export const FREE_MAX_EXAMS = 3;
+export const BILLING_UPDATED_EVENT = "studytracker:billing-updated";
+
+export function dispatchBillingUpdated(): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent(BILLING_UPDATED_EVENT));
+}
+
+export function isProfileRowPro(row: {
+  plan?: unknown;
+  is_comped?: unknown;
+  premium_expires_at?: unknown;
+} | null | undefined): boolean {
+  if (!row) return false;
+  if (row.plan === "pro" || Boolean(row.is_comped)) return true;
+  if (typeof row.premium_expires_at === "string" && row.premium_expires_at) {
+    const expiryMs = new Date(row.premium_expires_at).getTime();
+    if (Number.isFinite(expiryMs) && expiryMs > Date.now()) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export interface BillingProfile {
   plan: "free" | "pro";
   subscriptionStatus: string | null;

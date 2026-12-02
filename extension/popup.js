@@ -34,7 +34,31 @@ function renderState(res) {
   if (!res || !res.ok) return;
   if (res.dashboardUrl) dashboardUrl = res.dashboardUrl;
 
-  const { summary, auth, lastSyncAt, lastSyncError, timerStatus } = res;
+  const { summary, auth, lastSyncAt, lastSyncError, timerStatus, strictBlockerEnabled, isPro } = res;
+
+  const strictBtn = document.getElementById("strict-toggle-btn");
+  const strictDesc = document.getElementById("strict-desc");
+  if (strictBtn && strictDesc) {
+    strictBtn.dataset.enabled = strictBlockerEnabled ? "1" : "0";
+    strictBtn.dataset.pro = isPro ? "1" : "0";
+    if (!auth) {
+      strictBtn.textContent = "Sign in";
+      strictBtn.className = "btn-secondary";
+      strictDesc.textContent = "Sign in with your Pro account to enable.";
+    } else if (!isPro) {
+      strictBtn.textContent = "Pro Only";
+      strictBtn.className = "btn-secondary";
+      strictDesc.textContent = "Upgrade to Pro or activate your free trial.";
+    } else if (strictBlockerEnabled) {
+      strictBtn.textContent = "On ✓";
+      strictBtn.className = "btn-secondary btn-strict-on";
+      strictDesc.textContent = "Active — distracting sites are blocked during timer.";
+    } else {
+      strictBtn.textContent = "Off";
+      strictBtn.className = "btn-secondary";
+      strictDesc.textContent = "Blocks distracting sites while your Focus Timer runs.";
+    }
+  }
   const trackingBanner = document.getElementById("tracking-banner");
   const trackingText = document.getElementById("tracking-text");
   if (trackingBanner && trackingText) {
@@ -193,6 +217,18 @@ document.getElementById("sync-btn").addEventListener("click", async () => {
 
 document.getElementById("logout-btn").addEventListener("click", async () => {
   await sendMsg({ type: "SIGN_OUT" });
+  await refresh();
+});
+
+document.getElementById("strict-toggle-btn").addEventListener("click", async () => {
+  const btn = document.getElementById("strict-toggle-btn");
+  if (btn.dataset.pro !== "1") {
+    const pricingUrl = dashboardUrl.replace(/\/dashboard\/?$/, "/pricing");
+    chrome.tabs.create({ url: pricingUrl });
+    return;
+  }
+  const nextEnabled = btn.dataset.enabled !== "1";
+  await sendMsg({ type: "SET_STRICT_BLOCKER", enabled: nextEnabled });
   await refresh();
 });
 

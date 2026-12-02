@@ -100,11 +100,12 @@ export const PRICING = {
       "Full analytics, distraction & screen-time guard, profile customization, and unlimited planning.",
     features: [
       "Everything in Free",
-      "Unlimited subjects, exam countdowns & session notes",
-      "Advanced analytics: monthly trend & 24-hour study charts",
-      "Screen Time Guard (Chrome extension + Android app sync)",
-      "Custom profile GIF banners, animated effects & themes",
-      "Full Excel-ready CSV export & priority email support",
+      "Unlimited subjects, exam countdowns & Exam Study Planner",
+      "Strict Distraction Blocker (blocks YouTube, TikTok & IG during Focus Timer)",
+      "2 Monthly Streak Freezes (Streak Shield) & Pro Badge",
+      "Built-in Focus Soundscapes (Rain, Brown Noise, Lo-Fi) & 4 Pro Themes",
+      "Advanced analytics, Weekly PNG Reports, Google Calendar .ics & CSV export",
+      "Custom profile GIF banners & animated effects",
     ],
   },
 } as const;

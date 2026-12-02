@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
+import { ProBadge } from "@/components/pro-gate-badge";
 import {
   isAndroidNative,
   loadAndroidTrackingMode,
@@ -55,6 +56,8 @@ type ExtensionBridgeState = {
   ok?: boolean;
   auth?: { email?: string; userId?: string } | null;
   lastSyncError?: string;
+  strictBlockerEnabled?: boolean;
+  isPro?: boolean;
   timerStatus?: {
     active?: boolean;
     subject?: string | null;
@@ -64,6 +67,8 @@ type ExtensionBridgeState = {
     apps?: TrackedAppEntry[];
   };
 };
+
+const STRICT_FOCUS_STORAGE_KEY = "studytracker_strict_focus_v1";
 
 function sumAppSeconds(apps: TrackedAppEntry[]): number {
   return apps.reduce((sum, a) => sum + (Number(a.seconds) || 0), 0);
@@ -84,12 +89,17 @@ export default function ScreenTimeCard({
   userId,
   todayStudySeconds,
   dailyGoalSeconds,
+  isPro = false,
 }: {
   userId: string | null;
   todayStudySeconds: number;
   dailyGoalSeconds: number;
+  isPro?: boolean;
 }) {
   const { toast } = useNotifications();
+  const [strictFocusEnabled, setStrictFocusEnabled] = useState(false);
+  const lastStrictDistractSecondsRef = useRef<number | null>(null);
+  const lastStrictAlertAtRef = useRef<number>(0);
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [isAndroid, setIsAndroid] = useState(false);
   const [androidPermissionGranted, setAndroidPermissionGranted] =
@@ -229,6 +239,20 @@ export default function ScreenTimeCard({
   };
 
   useEffect(() => {
+    const syncStrictPref = async () => {
+      await Promise.resolve();
+      try {
+        const stored =
+          window.localStorage.getItem(STRICT_FOCUS_STORAGE_KEY) === "1";
+        setStrictFocusEnabled(Boolean(isPro && stored));
+      } catch {
+        setStrictFocusEnabled(false);
+      }
+    };
+    void syncStrictPref();
+  }, [isPro]);
+
+  useEffect(() => {
     const timer = setTimeout(() => {
       loadAllUsage();
     }, 0);
@@ -248,6 +272,9 @@ export default function ScreenTimeCard({
       setExtSyncError(msg.payload.lastSyncError || "");
       setExtTimerActive(Boolean(msg.payload.timerStatus?.active));
       setExtTimerSubject(msg.payload.timerStatus?.subject ?? null);
+      if (typeof msg.payload.strictBlockerEnabled === "boolean" && isPro) {
+        setStrictFocusEnabled(msg.payload.strictBlockerEnabled);
+      }
 
       const rawApps = msg.payload.summary?.apps;
       if (Array.isArray(rawApps)) {
@@ -309,7 +336,7 @@ export default function ScreenTimeCard({
         supabase.removeChannel(channel);
       }
     };
-  }, [userId, loadAllUsage, syncLocalTimerStatus, pingBrowserExtension]);
+  }, [userId, isPro, loadAllUsage, syncLocalTimerStatus, pingBrowserExtension]);
 
   const effectiveExtensionApps = useMemo(() => {
     const liveTotal = sumAppSeconds(liveExtApps);
@@ -388,6 +415,73 @@ export default function ScreenTimeCard({
     combined.risk.label,
     toast,
   ]);
+
+  // Strict Focus immediate alert (Pro) when distracting seconds rise during active focus timer
+  useEffect(() => {
+    const active = localTimerActive || extTimerActive;
+    if (!isPro || !strictFocusEnabled || !active) {
+      lastStrictDistractSecondsRef.current = combined.distractingSeconds;
+      return;
+    }
+
+    const prev = lastStrictDistractSecondsRef.current;
+    lastStrictDistractSecondsRef.current = combined.distractingSeconds;
+
+    if (prev !== null && combined.distractingSeconds > prev) {
+      const now = Date.now();
+      if (now - lastStrictAlertAtRef.current >= 60 * 1000) {
+        lastStrictAlertAtRef.current = now;
+        toast.error(
+          "Strict Focus Shield Triggered!",
+          "Distracting activity detected during your Focus Timer — close distracting apps/tabs immediately."
+        );
+        sendInstantSystemNotification({
+          title: "Strict Focus Alert ⚡",
+          body: "Distracting app/site detected while your Focus Timer is running. Return to StudyTracker!",
+        });
+      }
+    }
+  }, [
+    isPro,
+    strictFocusEnabled,
+    localTimerActive,
+    extTimerActive,
+    combined.distractingSeconds,
+    toast,
+  ]);
+
+  const handleToggleStrictFocus = () => {
+    if (!isPro) {
+      toast.info(
+        "Strict Focus Blocker is a Pro feature",
+        "Upgrade to Pro or activate your 1-month free trial to block distracting sites while your timer runs.",
+        "/pricing"
+      );
+      return;
+    }
+
+    const next = !strictFocusEnabled;
+    setStrictFocusEnabled(next);
+    try {
+      window.localStorage.setItem(STRICT_FOCUS_STORAGE_KEY, next ? "1" : "0");
+    } catch {
+      // Ignore storage quota errors
+    }
+
+    if (typeof window !== "undefined") {
+      window.postMessage(
+        { type: "STUDYTRACKER_EXT_SET_STRICT_BLOCKER", enabled: next },
+        window.location.origin
+      );
+    }
+
+    toast.success(
+      next ? "Strict Focus Blocker enabled" : "Strict Focus Blocker paused",
+      next
+        ? "Distracting sites are auto-blocked in Chrome & urgent alerts fire on Android during your timer."
+        : "Screen time continues tracking passively without blocking."
+    );
+  };
 
   const handleToggleCategory = async (app: TrackedAppEntry) => {
     const nextCat = CATEGORY_CYCLE[app.category];
@@ -548,6 +642,37 @@ export default function ScreenTimeCard({
           </div>
 
           <p className="mt-2.5 text-xs text-white/65">{combined.risk.advice}</p>
+        </div>
+
+        {/* Strict Focus Blocker Control (Pro) */}
+        <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#09090b] px-3.5 py-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <p className="text-xs font-semibold text-white">
+                🛡️ Strict Distraction Blocker
+              </p>
+              {!isPro && <ProBadge size="xs" />}
+            </div>
+            <p className="mt-0.5 text-[11px] text-white/55">
+              {hasExtensionBridge
+                ? "Auto-redirects distracting sites (YouTube, TikTok, IG, X) to a lock screen & triggers Android strict focus alerts while your timer runs."
+                : "Triggers immediate focus lock alerts on distracting apps during your timer & syncs strict site blocking to the Chrome extension."}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={strictFocusEnabled && isPro}
+            onClick={handleToggleStrictFocus}
+            className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition ${
+              strictFocusEnabled && isPro
+                ? "border-emerald-400/45 bg-emerald-400 text-black"
+                : "border-white/15 bg-[#111113] text-white/75 hover:border-white/30 hover:text-white"
+            }`}
+          >
+            {strictFocusEnabled && isPro ? "Shield Active ✓" : isPro ? "Enable Shield" : "Unlock Pro"}
+          </button>
         </div>
 
         {/* 3 Summary Metrics */}
