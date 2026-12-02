@@ -101,7 +101,7 @@ export const PRICING = {
     features: [
       "Everything in Free",
       "Unlimited subjects, exam countdowns & Exam Study Planner",
-      "Strict Distraction Blocker (blocks YouTube, TikTok & IG during Focus Timer)",
+      "Screen Time Guard & Strict Distraction Blocker (tracks & blocks YouTube, TikTok & IG)",
       "2 Monthly Streak Freezes (Streak Shield) & Pro Badge",
       "Built-in Focus Soundscapes (Rain, Brown Noise, Lo-Fi) & 4 Pro Themes",
       "Advanced analytics, Weekly PNG Reports, Google Calendar .ics & CSV export",

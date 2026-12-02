@@ -1,8 +1,8 @@
 {
-  "version": "1.5.0",
-  "buildCode": 7,
+  "version": "1.5.1",
+  "buildCode": 8,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Added Shared Live Study Rooms (synced Pomodoro rooms), Native Android App Blocker Overlay for Pro Strict Mode, iOS PWA polish & app crash recovery.",
-  "releasedAt": "2026-12-02T13:47:00Z"
+  "notes": "Made Distraction Tracker & Strict Blocker (Screen Time Guard) and Profile 24h/Monthly Study Charts exclusive to StudyTracker Pro with visible previews for Free users.",
+  "releasedAt": "2026-12-02T15:04:00Z"
 }

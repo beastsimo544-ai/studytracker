@@ -9,11 +9,17 @@ import ProfileEffectOverlay, {
   ProfileEffectPill,
 } from "@/components/profile-effect-overlay";
 import ProfileEffectPicker from "@/components/profile-effect-picker";
+import { ProBadge, ProChartGate } from "@/components/pro-gate-badge";
 import StudyHeatmap from "@/components/study-heatmap";
 import StudyHoursByDayChart from "@/components/study-hours-by-day-chart";
 import { useEffectsDisabled } from "@/components/use-effects-disabled";
 import UserAvatar from "@/components/user-avatar";
 import { evaluateAchievements } from "@/lib/achievements";
+import {
+  BILLING_UPDATED_EVENT,
+  isProfileRowPro,
+  loadUserBillingProfile,
+} from "@/lib/billing";
 import { fetchUnlockedChallengeEffectsForUsers } from "@/lib/challenges";
 import {
   loadLocalProfileEffectBundle,
@@ -38,6 +44,9 @@ type TargetProfileRow = {
   studying_started_at?: string | null;
   profile_effect?: string | null;
   unlocked_effects?: unknown;
+  plan?: string | null;
+  is_comped?: boolean | null;
+  premium_expires_at?: string | null;
 };
 
 type StudySession = {
@@ -125,6 +134,7 @@ function ProfilePageContent() {
 
   const [isLoading, setIsLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
+  const [viewerIsPro, setViewerIsPro] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const loadProfileData = useCallback(async () => {
@@ -136,9 +146,13 @@ function ProfilePageContent() {
     }
 
     setViewerId(user.id);
+    void loadUserBillingProfile(user.id).then((billing) => {
+      setViewerIsPro(billing.isPro);
+    });
 
     const resolveTargetRow = async (): Promise<TargetProfileRow | null> => {
       const selectAttempts = [
+        "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, profile_effect, unlocked_effects, plan, is_comped, premium_expires_at",
         "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, profile_effect, unlocked_effects",
         "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, profile_effect",
         "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at",
@@ -347,7 +361,15 @@ function ProfilePageContent() {
       void loadProfileData();
     }, 0);
 
-    return () => clearTimeout(timer);
+    const handleBillingUpdated = () => {
+      void loadProfileData();
+    };
+    window.addEventListener(BILLING_UPDATED_EVENT, handleBillingUpdated);
+
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener(BILLING_UPDATED_EVENT, handleBillingUpdated);
+    };
   }, [loadProfileData]);
 
   const isSelf = Boolean(viewerId && profile && profile.user_id === viewerId);
@@ -802,6 +824,7 @@ function ProfilePageContent() {
                   <h1 className="truncate font-mono text-lg font-bold tracking-tight text-white">
                     @{displayName}
                   </h1>
+                  {isProfileRowPro(profile) && <ProBadge size="xs" />}
 
                   {isSelf ? (
                     <span className="rounded-full border border-white/15 bg-white/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-white/85">
@@ -1021,7 +1044,13 @@ function ProfilePageContent() {
               </div>
 
               <div className="mt-5 border-t border-white/[0.07] pt-4">
-                <MonthlyStudyTrendChart sessions={sessions} />
+                <ProChartGate
+                  isPro={viewerIsPro}
+                  title="Monthly Study Trend Analytics"
+                  description="Track long-term momentum across the past 6 months with StudyTracker Pro."
+                >
+                  <MonthlyStudyTrendChart sessions={sessions} />
+                </ProChartGate>
               </div>
             </div>
 
@@ -1113,7 +1142,15 @@ function ProfilePageContent() {
           />
 
           {/* 24-HOUR STUDY DISTRIBUTION */}
-          <StudyHoursByDayChart sessions={sessions} />
+          <div className="mt-6 sm:mt-8">
+            <ProChartGate
+              isPro={viewerIsPro}
+              title="24-Hour Peak Focus Chart"
+              description="Discover which hours of the day you lock in best with StudyTracker Pro."
+            >
+              <StudyHoursByDayChart sessions={sessions} />
+            </ProChartGate>
+          </div>
         </>
       )}
 
@@ -1172,6 +1209,7 @@ function ProfilePageContent() {
           unlockedChallengeEffects={unlockedChallengeEffects}
           preference={effectPref}
           customGifUrl={customGifUrl}
+          isPro={viewerIsPro}
           onBundleChange={(nextBundle) => {
             setEffectPref(nextBundle.effectPref);
             setCustomGifUrl(nextBundle.customGifUrl);

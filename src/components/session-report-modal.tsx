@@ -4,6 +4,7 @@ import { Capacitor } from "@capacitor/core";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
+import { ProBadge } from "@/components/pro-gate-badge";
 import { formatBreakDurationLabel } from "@/lib/notifications";
 import {
   formatCompactTime,
@@ -15,9 +16,11 @@ const BREAK_PRESET_MINUTES = [5, 10, 15, 30, 60];
 
 export default function SessionReportModal({
   report,
+  isPro = false,
   onClose,
 }: {
   report: SessionReportData | null;
+  isPro?: boolean;
   onClose: () => void;
 }) {
   if (!report) return null;
@@ -26,6 +29,7 @@ export default function SessionReportModal({
     <SessionReportModalContent
       key={report.completedAtIso}
       report={report}
+      isPro={isPro}
       onClose={onClose}
     />
   );
@@ -33,9 +37,11 @@ export default function SessionReportModal({
 
 function SessionReportModalContent({
   report,
+  isPro = false,
   onClose,
 }: {
   report: SessionReportData;
+  isPro?: boolean;
   onClose: () => void;
 }) {
   const { startBreakAlarm } = useNotifications();
@@ -253,32 +259,51 @@ function SessionReportModalContent({
             {/* Distracted Card with Purity Ring */}
             <div className="flex items-center justify-between gap-2 rounded-2xl border border-white/[0.08] bg-[#141418] p-3.5 sm:p-4">
               <div className="min-w-0">
-                <p className="text-[11px] font-medium uppercase tracking-wider text-white/45">
-                  Distracted
-                </p>
-                <p
-                  className={`mt-1 font-mono text-2xl font-bold tracking-tight tabular-nums sm:text-3xl ${
-                    !report.distractionTracked
-                      ? "text-white/55"
-                      : report.sessionDistractingSeconds === 0
-                        ? "text-emerald-300"
-                        : "text-rose-300"
-                  }`}
-                >
-                  {report.distractionTracked
-                    ? formatReportDuration(report.sessionDistractingSeconds)
-                    : "--"}
-                </p>
-                <p className="mt-1.5 truncate text-[11px] text-white/50">
-                  {report.distractionTracked
-                    ? report.sessionDistractingSeconds === 0
-                      ? "Zero drift"
-                      : "During timer"
-                    : "Guard inactive"}
-                </p>
+                <div className="flex items-center gap-1.5">
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-white/45">
+                    Distracted
+                  </p>
+                  {!isPro && <ProBadge size="xs" />}
+                </div>
+                {!isPro ? (
+                  <>
+                    <p
+                      aria-hidden="true"
+                      className="mt-1 select-none font-mono text-2xl font-bold tracking-tight text-amber-200/75 blur-[4px] tabular-nums sm:text-3xl"
+                    >
+                      12m
+                    </p>
+                    <p className="mt-1.5 truncate text-[11px] text-amber-200/80">
+                      Pro feature
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p
+                      className={`mt-1 font-mono text-2xl font-bold tracking-tight tabular-nums sm:text-3xl ${
+                        !report.distractionTracked
+                          ? "text-white/55"
+                          : report.sessionDistractingSeconds === 0
+                            ? "text-emerald-300"
+                            : "text-rose-300"
+                      }`}
+                    >
+                      {report.distractionTracked
+                        ? formatReportDuration(report.sessionDistractingSeconds)
+                        : "--"}
+                    </p>
+                    <p className="mt-1.5 truncate text-[11px] text-white/50">
+                      {report.distractionTracked
+                        ? report.sessionDistractingSeconds === 0
+                          ? "Zero drift"
+                          : "During timer"
+                        : "Guard inactive"}
+                    </p>
+                  </>
+                )}
               </div>
 
-              {report.distractionTracked && (
+              {isPro && report.distractionTracked && (
                 <div
                   className="relative flex h-13 w-13 shrink-0 items-center justify-center"
                   title={`Focus purity: ${report.focusPurityPercent}%`}
@@ -382,7 +407,24 @@ function SessionReportModalContent({
 
           {/* Distractions Breakdown / Screen Time Guard Strip */}
           <div className="mt-3 rounded-2xl border border-white/[0.08] bg-[#141418] p-3.5 sm:p-4">
-            {report.distractionTracked ? (
+            {!isPro ? (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex min-w-0 flex-1 items-center gap-2">
+                  <ProBadge size="xs" />
+                  <p className="text-[11px] leading-relaxed text-white/65">
+                    Distraction tracking &amp; Strict Blocker are available with
+                    StudyTracker Pro.
+                  </p>
+                </div>
+                <Link
+                  href="/pricing"
+                  onClick={onClose}
+                  className="shrink-0 text-[11px] font-semibold text-amber-300 hover:text-amber-200 hover:underline"
+                >
+                  Unlock Pro &rarr;
+                </Link>
+              </div>
+            ) : report.distractionTracked ? (
               report.topDistractions.length > 0 ? (
                 <div>
                   <div className="flex items-center justify-between gap-2">

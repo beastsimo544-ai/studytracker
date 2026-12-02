@@ -328,6 +328,18 @@ function buildTodaySummary(store) {
 
 async function updateBadgeAndAlert(store, activeDomain) {
   const summary = buildTodaySummary(store);
+  if (!store.isPro) {
+    try {
+      await chrome.action.setBadgeText({ text: "" });
+      await chrome.action.setTitle({
+        title: "StudyTracker — Screen Time Guard (Pro)",
+      });
+    } catch {
+      // Ignore badge update errors
+    }
+    return summary;
+  }
+
   const timerStatus = getEffectiveTimerStatus(store);
 
   if (!timerStatus.active) {
@@ -386,6 +398,15 @@ async function updateBadgeAndAlert(store, activeDomain) {
 
 async function flushElapsedTime(nextDomainOrNull, opts = {}) {
   const store = await getStore();
+  if (!store.isPro) {
+    if (store.activeSession) {
+      await chrome.storage.local.set({ activeSession: null });
+    }
+    const freeStore = { ...store, activeSession: null };
+    await updateBadgeAndAlert(freeStore, null);
+    return freeStore;
+  }
+
   const now = Date.now();
   const timerStatus = getEffectiveTimerStatus(store, now);
   let updatedDailyUsage = { ...store.dailyUsage };
@@ -701,6 +722,7 @@ async function syncTodayToSupabase(force = false) {
       now
     );
 
+    const resolvedIsPro = isProfilePro(profileRow);
     const metaPatch = {
       studyMeta: {
         dateKey: summary.dateKey,
@@ -708,15 +730,15 @@ async function syncTodayToSupabase(force = false) {
         dailyGoalSeconds,
       },
       lastCloudCheckAt: now,
-      isPro: isProfilePro(profileRow),
+      isPro: resolvedIsPro,
     };
     if (cloudTimerUpdate) {
       metaPatch.cloudTimer = cloudTimerUpdate;
     }
     await chrome.storage.local.set(metaPatch);
 
-    // 2. Push today's browser usage row to screen_time_logs (skip empty writes unless forced)
-    if (summary.totalSeconds > 0 || force) {
+    // 2. Push today's browser usage row to screen_time_logs (Pro only, skip empty writes unless forced)
+    if (resolvedIsPro && (summary.totalSeconds > 0 || force)) {
       const payload = {
         user_id: auth.userId,
         log_date: summary.dateKey,
@@ -1010,6 +1032,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         "lastSyncAt",
         "cloudTimer",
         "lastCloudCheckAt",
+        "isPro",
+        "strictBlockerEnabled",
       ]);
       sendResponse({ ok: true });
       return;
@@ -1026,6 +1050,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
     if (message?.type === "SET_CATEGORY") {
       const store = await getStore();
+      if (!store.isPro) {
+        sendResponse({ ok: false, error: "StudyTracker Pro required." });
+        return;
+      }
       const nextOverrides = {
         ...store.overrides,
         [String(message.domain || "").toLowerCase()]: message.category,

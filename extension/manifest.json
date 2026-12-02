@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "StudyTracker — Screen Time Guard",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Tracks active websites & blocks distractions in Pro Strict Mode while your StudyTracker timer is running.",
   "web_accessible_resources": [
     {

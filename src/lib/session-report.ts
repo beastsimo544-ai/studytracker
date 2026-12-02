@@ -371,6 +371,7 @@ export async function buildSessionReport({
   liveExtApps = [],
   isPomodoroBreakNext = false,
   breakMinutes = 5,
+  trackDistractions = true,
 }: {
   userId: string;
   subject: string;
@@ -383,12 +384,22 @@ export async function buildSessionReport({
   liveExtApps?: TrackedAppEntry[];
   isPomodoroBreakNext?: boolean;
   breakMinutes?: number;
+  trackDistractions?: boolean;
 }): Promise<SessionReportData> {
   const safeDuration = Math.max(1, Math.floor(durationSeconds));
   const now = new Date();
   const todayKey = getTodayLocalDateKey(now);
   const startOfToday = new Date(now);
   startOfToday.setHours(0, 0, 0, 0);
+
+  const emptySnapshot: ScreenTimeBaseline = {
+    capturedAt: now.getTime(),
+    dateKey: todayKey,
+    totalDistractingSeconds: 0,
+    appSecondsByKey: {},
+    appMetaByKey: {},
+    hasTrackingSource: false,
+  };
 
   const [profileRes, sessionsRes, freshSnapshot] = await Promise.all([
     supabase
@@ -401,7 +412,9 @@ export async function buildSessionReport({
       .select("duration, created_at")
       .eq("user_id", userId)
       .gte("created_at", startOfToday.toISOString()),
-    captureScreenTimeSnapshot(userId, liveExtApps),
+    trackDistractions
+      ? captureScreenTimeSnapshot(userId, liveExtApps)
+      : Promise.resolve(emptySnapshot),
   ]);
 
   const dailyGoalMinutes =

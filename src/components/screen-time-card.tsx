@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
-import { ProBadge } from "@/components/pro-gate-badge";
+import { ProBadge, ProChartGate } from "@/components/pro-gate-badge";
 import {
   checkAndroidOverlayPermission,
   isAndroidNative,
@@ -71,6 +71,37 @@ type ExtensionBridgeState = {
 };
 
 const STRICT_FOCUS_STORAGE_KEY = "studytracker_strict_focus_v1";
+
+const FREE_PREVIEW_APPS: TrackedAppEntry[] = [
+  {
+    id: "youtube.com",
+    name: "YouTube",
+    seconds: 18 * 60,
+    category: "distracting",
+    source: "extension",
+  },
+  {
+    id: "com.zhiliaoapp.musically",
+    name: "TikTok",
+    seconds: 12 * 60,
+    category: "distracting",
+    source: "android",
+  },
+  {
+    id: "com.instagram.android",
+    name: "Instagram",
+    seconds: 8 * 60,
+    category: "distracting",
+    source: "android",
+  },
+  {
+    id: "studyingtracker.com",
+    name: "StudyTracker",
+    seconds: 85 * 60,
+    category: "study",
+    source: "extension",
+  },
+];
 
 function sumAppSeconds(apps: TrackedAppEntry[]): number {
   return apps.reduce((sum, a) => sum + (Number(a.seconds) || 0), 0);
@@ -145,7 +176,7 @@ export default function ScreenTimeCard({
 
   const loadAllUsage = useCallback(
     async (overrideMode?: AndroidTrackingMode) => {
-      if (!userId) return;
+      if (!userId || !isPro) return;
       setIsRefreshing(true);
       setLoadError("");
       syncLocalTimerStatus();
@@ -179,67 +210,69 @@ export default function ScreenTimeCard({
         }
       }
 
-    const [{ data: userData }, { data, error }] = await Promise.all([
-      supabase.auth.getUser(),
-      supabase
-        .from("screen_time_logs")
-        .select(
-          "source, log_date, total_seconds, distracting_seconds, study_seconds, apps, updated_at"
-        )
-        .eq("user_id", userId)
-        .order("updated_at", { ascending: false })
-        .limit(8),
-    ]);
+      const [{ data: userData }, { data, error }] = await Promise.all([
+        supabase.auth.getUser(),
+        supabase
+          .from("screen_time_logs")
+          .select(
+            "source, log_date, total_seconds, distracting_seconds, study_seconds, apps, updated_at"
+          )
+          .eq("user_id", userId)
+          .order("updated_at", { ascending: false })
+          .limit(8),
+      ]);
 
-    if (userData?.user?.email) {
-      setUserEmail(userData.user.email);
-    }
-
-    const todayKey = getTodayLocalDateKey();
-
-    if (error) {
-      if (
-        error.code === "42P01" ||
-        error.code === "PGRST205" ||
-        error.message.includes("screen_time_logs")
-      ) {
-        tableMissing = true;
-      } else {
-        setLoadError(error.message);
+      if (userData?.user?.email) {
+        setUserEmail(userData.user.email);
       }
-    } else if (data) {
-      const rows = (data as ScreenTimeLogRow[]).filter((r) =>
-        isRowFromToday(r, todayKey)
-      );
-      const extRow = rows.find((r) => r.source === "extension");
-      const andRow = rows.find((r) => r.source === "android");
 
-      if (extRow && Array.isArray(extRow.apps)) {
-        setDbExtApps(
-          extRow.apps.map((a) => ({
-            ...a,
-            source: "extension",
-          }))
+      const todayKey = getTodayLocalDateKey();
+
+      if (error) {
+        if (
+          error.code === "42P01" ||
+          error.code === "PGRST205" ||
+          error.message.includes("screen_time_logs")
+        ) {
+          tableMissing = true;
+        } else {
+          setLoadError(error.message);
+        }
+      } else if (data) {
+        const rows = (data as ScreenTimeLogRow[]).filter((r) =>
+          isRowFromToday(r, todayKey)
         );
-      } else {
-        setDbExtApps([]);
+        const extRow = rows.find((r) => r.source === "extension");
+        const andRow = rows.find((r) => r.source === "android");
+
+        if (extRow && Array.isArray(extRow.apps)) {
+          setDbExtApps(
+            extRow.apps.map((a) => ({
+              ...a,
+              source: "extension",
+            }))
+          );
+        } else {
+          setDbExtApps([]);
+        }
+
+        if (!nativeAndroid && andRow && Array.isArray(andRow.apps)) {
+          nextAndroidApps = andRow.apps.map((a) => ({
+            ...a,
+            source: "android",
+          }));
+        }
       }
 
-      if (!nativeAndroid && andRow && Array.isArray(andRow.apps)) {
-        nextAndroidApps = andRow.apps.map((a) => ({
-          ...a,
-          source: "android",
-        }));
-      }
-    }
-
-    setAndroidApps(nextAndroidApps);
-    setSetupRequired(tableMissing);
-    setIsRefreshing(false);
-  }, [userId, pingBrowserExtension, syncLocalTimerStatus]);
+      setAndroidApps(nextAndroidApps);
+      setSetupRequired(tableMissing);
+      setIsRefreshing(false);
+    },
+    [userId, isPro, pingBrowserExtension, syncLocalTimerStatus]
+  );
 
   const handleAndroidModeChange = (nextMode: AndroidTrackingMode) => {
-    if (nextMode === androidTrackingMode) return;
+    if (!isPro || nextMode === androidTrackingMode) return;
     saveAndroidTrackingMode(nextMode);
     setAndroidTrackingMode(nextMode);
     void loadAllUsage(nextMode);
@@ -260,6 +293,8 @@ export default function ScreenTimeCard({
   }, [isPro]);
 
   useEffect(() => {
+    if (!isPro) return;
+
     const timer = setTimeout(() => {
       loadAllUsage();
     }, 0);
@@ -357,9 +392,12 @@ export default function ScreenTimeCard({
     hasExtensionBridge || effectiveExtensionApps.length > 0;
 
   const combined = useMemo(() => {
+    const sourceEntries = isPro
+      ? [...androidApps, ...effectiveExtensionApps]
+      : FREE_PREVIEW_APPS;
     const merged = recomputeTotalsWithOverrides(
-      [...androidApps, ...effectiveExtensionApps],
-      overrides
+      sourceEntries,
+      isPro ? overrides : {}
     );
     const filteredApps =
       sourceFilter === "all"
@@ -369,7 +407,7 @@ export default function ScreenTimeCard({
     const risk = evaluateScreenTimeRisk({
       distractingSeconds: merged.distractingSeconds,
       totalScreenSeconds: merged.totalSeconds,
-      studySecondsToday: todayStudySeconds,
+      studySecondsToday: isPro ? todayStudySeconds : Math.max(todayStudySeconds, 85 * 60),
       dailyGoalSeconds,
     });
 
@@ -379,6 +417,7 @@ export default function ScreenTimeCard({
       risk,
     };
   }, [
+    isPro,
     androidApps,
     effectiveExtensionApps,
     overrides,
@@ -390,6 +429,7 @@ export default function ScreenTimeCard({
   // Throttled daily alert when Screen Time reaches Dangerous or Extremely Dangerous
   useEffect(() => {
     if (
+      !isPro ||
       combined.totalSeconds === 0 ||
       (combined.risk.level !== "danger" && combined.risk.level !== "critical")
     ) {
@@ -416,6 +456,7 @@ export default function ScreenTimeCard({
       body: `${formatScreenDuration(combined.distractingSeconds)} distracted today — open your Focus Timer to protect your streak.`,
     });
   }, [
+    isPro,
     combined.totalSeconds,
     combined.distractingSeconds,
     combined.risk.level,
@@ -491,6 +532,7 @@ export default function ScreenTimeCard({
   };
 
   const handleToggleCategory = async (app: TrackedAppEntry) => {
+    if (!isPro) return;
     const nextCat = CATEGORY_CYCLE[app.category];
     const nextOverrides = saveCategoryOverride(app.id, nextCat);
     setOverrides(nextOverrides);
@@ -544,21 +586,27 @@ export default function ScreenTimeCard({
 
   return (
     <section className="mt-6 sm:mt-8">
-      <div
-        className={`rounded-2xl border bg-[#111113] p-5 transition sm:p-6 ${combined.risk.borderClass}`}
+      <ProChartGate
+        isPro={isPro}
+        title="Distraction Tracker & Strict Blocker"
+        description="Track distracting phone apps & websites during study sessions, get real-time risk alerts, and auto-block TikTok, YouTube & Instagram with StudyTracker Pro."
       >
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-base font-semibold sm:text-lg">
-                Screen Time &amp; Study Impact
-              </h2>
-              <span
-                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${combined.risk.badgeClass}`}
-              >
-                {combined.risk.label}
-              </span>
-            </div>
+        <div
+          className={`rounded-2xl border bg-[#111113] p-5 transition sm:p-6 ${combined.risk.borderClass}`}
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-semibold sm:text-lg">
+                  Screen Time &amp; Study Impact
+                </h2>
+                {!isPro && <ProBadge size="xs" />}
+                <span
+                  className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${combined.risk.badgeClass}`}
+                >
+                  {combined.risk.label}
+                </span>
+              </div>
             <p className="mt-1 text-xs text-white/60">
               {combined.totalSeconds === 0
                 ? isAndroid &&
@@ -924,7 +972,8 @@ export default function ScreenTimeCard({
             </div>
           </div>
         )}
-      </div>
+        </div>
+      </ProChartGate>
     </section>
   );
 }

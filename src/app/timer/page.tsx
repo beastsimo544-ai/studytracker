@@ -246,8 +246,13 @@ export default function TimerPage() {
   const pendingCloudPayloadRef = useRef<StoredTaskState | null>(null);
   const lastPullAtRef = useRef<number>(0);
   const wasFocusRunningRef = useRef(false);
+  const isProRef = useRef(false);
   const liveExtAppsRef = useRef<TrackedAppEntry[]>([]);
   const sessionBaselineRef = useRef<ScreenTimeBaseline | null>(null);
+
+  useEffect(() => {
+    isProRef.current = isPro;
+  }, [isPro]);
 
   useEffect(() => {
     sessionBaselineRef.current = loadSessionBaseline();
@@ -289,6 +294,7 @@ export default function TimerPage() {
     const handleBillingUpdated = () => {
       if (currentUserIdRef.current) {
         void loadUserBillingProfile(currentUserIdRef.current).then((billing) => {
+          isProRef.current = billing.isPro;
           setIsPro(billing.isPro);
         });
       }
@@ -612,6 +618,7 @@ export default function TimerPage() {
       if (user) {
         reconcileTasksWithUser(user);
         void loadUserBillingProfile(user.id).then((billing) => {
+          isProRef.current = billing.isPro;
           setIsPro(billing.isPro);
         });
       }
@@ -712,7 +719,7 @@ export default function TimerPage() {
 
       if (user) {
         reconcileTasksWithUser(user);
-        if (wasFocusRunningRef.current && isAndroidNative()) {
+        if (isProRef.current && wasFocusRunningRef.current && isAndroidNative()) {
           void syncAndroidUsageToSupabase(user.id);
         }
       }
@@ -825,6 +832,7 @@ export default function TimerPage() {
     if (
       wasFocusRunningRef.current &&
       !isFocusRunning &&
+      isPro &&
       isAndroidNative() &&
       currentUserIdRef.current
     ) {
@@ -904,6 +912,7 @@ export default function TimerPage() {
                 liveExtApps: liveExtAppsRef.current,
                 isPomodoroBreakNext: true,
                 breakMinutes,
+                trackDistractions: isProRef.current,
               });
             } catch (reportErr) {
               console.warn("Could not build session report:", reportErr);
@@ -928,7 +937,9 @@ export default function TimerPage() {
               if (report) {
                 const distractPart = report.distractionTracked
                   ? `Distracted ${formatReportDuration(report.sessionDistractingSeconds)}`
-                  : "Guard inactive";
+                  : isProRef.current
+                    ? "Guard inactive"
+                    : "Focus logged";
                 sendInstantSystemNotification({
                   title: `Session Rapport · ${report.subject}`,
                   body: `Studied ${formatReportDuration(report.durationSeconds)} · Goal ${report.goalPercentAfter}% · ${distractPart}`,
@@ -1084,13 +1095,18 @@ export default function TimerPage() {
           window.location.origin
         );
       }
-      const baselineUserId = currentUserIdRef.current;
-      void captureScreenTimeSnapshot(baselineUserId, liveExtAppsRef.current)
-        .then((snapshot) => {
-          sessionBaselineRef.current = snapshot;
-          saveSessionBaseline(snapshot);
-        })
-        .catch(() => {});
+      if (isProRef.current) {
+        const baselineUserId = currentUserIdRef.current;
+        void captureScreenTimeSnapshot(baselineUserId, liveExtAppsRef.current)
+          .then((snapshot) => {
+            sessionBaselineRef.current = snapshot;
+            saveSessionBaseline(snapshot);
+          })
+          .catch(() => {});
+      } else {
+        sessionBaselineRef.current = null;
+        clearSessionBaseline();
+      }
     }
 
     requestNotificationPermissions().then(() => {
@@ -1280,6 +1296,7 @@ export default function TimerPage() {
           note: cleanedNote,
           baseline: sessionBaselineRef.current,
           liveExtApps: liveExtAppsRef.current,
+          trackDistractions: isProRef.current,
         });
       } catch (reportErr) {
         console.warn("Could not build session report:", reportErr);
@@ -1629,6 +1646,7 @@ export default function TimerPage() {
         {resetConfirmModal}
       <SessionReportModal
         report={sessionReport}
+        isPro={isPro}
         onClose={() => setSessionReport(null)}
       />
       </main>
@@ -2254,6 +2272,7 @@ export default function TimerPage() {
       {resetConfirmModal}
       <SessionReportModal
         report={sessionReport}
+        isPro={isPro}
         onClose={() => setSessionReport(null)}
       />
     </main>

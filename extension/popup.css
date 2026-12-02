@@ -428,6 +428,48 @@ body {
   border-color: rgba(16, 185, 129, 0.6);
 }
 
+.pro-lock-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.14), rgba(16, 185, 129, 0.1));
+  border: 1px solid rgba(251, 191, 36, 0.35);
+}
+
+.pro-lock-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.pro-lock-copy {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #fef3c7;
+}
+
+.btn-upgrade {
+  height: 30px;
+  border-radius: 8px;
+  border: none;
+  background: #ffffff;
+  color: #09090b;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pro-locked-preview {
+  opacity: 0.45;
+  filter: blur(2.5px);
+  pointer-events: none;
+  user-select: none;
+}
+
 .hidden {
   display: none !important;
 }

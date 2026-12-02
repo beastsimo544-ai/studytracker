@@ -61,8 +61,27 @@ function renderState(res) {
   }
   const trackingBanner = document.getElementById("tracking-banner");
   const trackingText = document.getElementById("tracking-text");
+  const proLockBanner = document.getElementById("pro-lock-banner");
+  const riskCard = document.getElementById("risk-card");
+  const sitesCard = document.getElementById("sites-card");
+
+  if (proLockBanner && riskCard && sitesCard) {
+    if (!isPro) {
+      proLockBanner.classList.remove("hidden");
+      riskCard.classList.add("pro-locked-preview");
+      sitesCard.classList.add("pro-locked-preview");
+    } else {
+      proLockBanner.classList.add("hidden");
+      riskCard.classList.remove("pro-locked-preview");
+      sitesCard.classList.remove("pro-locked-preview");
+    }
+  }
+
   if (trackingBanner && trackingText) {
-    if (timerStatus && timerStatus.active) {
+    if (!isPro) {
+      trackingBanner.className = "tracking-banner tracking-standby";
+      trackingText.textContent = "Pro Feature · Upgrade to enable Screen Time Guard";
+    } else if (timerStatus && timerStatus.active) {
       trackingBanner.className = "tracking-banner tracking-active";
       trackingText.textContent = timerStatus.subject
         ? `Tracking live · Studying ${timerStatus.subject}`
@@ -234,6 +253,11 @@ document.getElementById("strict-toggle-btn").addEventListener("click", async () 
 
 document.getElementById("open-dashboard-btn").addEventListener("click", () => {
   chrome.tabs.create({ url: dashboardUrl });
+});
+
+document.getElementById("upgrade-pro-btn").addEventListener("click", () => {
+  const pricingUrl = dashboardUrl.replace(/\/dashboard\/?$/, "/pricing");
+  chrome.tabs.create({ url: pricingUrl });
 });
 
 refresh();
