@@ -17,6 +17,26 @@ export default function MobileAppEntry({
   useEffect(() => {
     const checkNativeStartup = async () => {
       await Promise.resolve();
+      if (typeof window !== "undefined") {
+        const searchParams = new URLSearchParams(window.location.search);
+        const hashParams = new URLSearchParams(
+          window.location.hash.replace(/^#/, "")
+        );
+        const typeParam = hashParams.get("type") || searchParams.get("type");
+        const messageParam =
+          hashParams.get("message") || searchParams.get("message") || "";
+
+        if (
+          typeParam === "email_change" ||
+          messageParam.toLowerCase().includes("confirmation")
+        ) {
+          router.replace(
+            `/settings${window.location.search}${window.location.hash}`
+          );
+          return;
+        }
+      }
+
       if (!Capacitor.isNativePlatform()) return;
 
       setMode("checking");

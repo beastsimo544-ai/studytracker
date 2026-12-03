@@ -1,8 +1,8 @@
 {
-  "version": "1.5.4",
-  "buildCode": 11,
+  "version": "1.5.5",
+  "buildCode": 12,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Upgraded Dashboard streaks section to a balanced 2x3 metrics grid with Best Day, Days Studied, Goal Hit Rate, and Peak Focus Hour.",
-  "releasedAt": "2026-12-03T14:20:00Z"
+  "notes": "Fixed email-change confirmation redirect handling, automatic session refresh, and added Refresh Status / Resend Link controls in Settings.",
+  "releasedAt": "2026-12-03T16:49:00Z"
 }

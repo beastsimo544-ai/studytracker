@@ -1,8 +1,9 @@
 "use client";
 
+import { Capacitor } from "@capacitor/core";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
 import BillingSettingsCard from "@/components/billing-settings-card";
 import { openFeedbackModal } from "@/components/feedback-modal";
@@ -56,6 +57,7 @@ import {
   type NotificationPrefs,
 } from "@/lib/notifications";
 import { CURRENT_APP_VERSION } from "@/lib/app-version";
+import { SITE_URL } from "@/lib/site-config";
 import { supabase } from "@/lib/supabase";
 
 export default function SettingsPage() {
@@ -99,6 +101,8 @@ export default function SettingsPage() {
     "neutral" | "success" | "error"
   >("neutral");
   const [isSavingEmail, setIsSavingEmail] = useState(false);
+  const [isRefreshingEmailStatus, setIsRefreshingEmailStatus] = useState(false);
+  const [isResendingEmail, setIsResendingEmail] = useState(false);
 
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -122,8 +126,129 @@ export default function SettingsPage() {
     router.refresh();
   };
 
+  const getEmailRedirectUrl = useCallback(() => {
+    if (
+      typeof window !== "undefined" &&
+      !Capacitor.isNativePlatform() &&
+      window.location.protocol.startsWith("http")
+    ) {
+      return `${window.location.origin}/settings`;
+    }
+    return `${SITE_URL}/settings`;
+  }, []);
+
+  const refreshEmailStatus = useCallback(
+    async (silent = false) => {
+      if (!silent) {
+        setIsRefreshingEmailStatus(true);
+      }
+
+      try {
+        await supabase.auth.refreshSession().catch(() => null);
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+
+        if (!user) return;
+
+        const nextEmail = user.email ?? "";
+        const nextPending = user.new_email ?? null;
+        const hadPending = Boolean(pendingNewEmail);
+
+        setEmail(nextEmail);
+        setPendingNewEmail(nextPending);
+
+        if (!nextPending) {
+          if (hadPending || !silent) {
+            setEmailMessageTone("success");
+            setEmailMessage(`Email confirmed & updated to ${nextEmail}.`);
+            toast.success("Email updated!", nextEmail);
+          }
+        } else if (!silent) {
+          setEmailMessageTone("neutral");
+          setEmailMessage(
+            `Still waiting for confirmation for ${nextPending}. Check Spam — or if double confirmation is enabled in Supabase, also click the link sent to ${nextEmail}.`
+          );
+        }
+      } finally {
+        if (!silent) {
+          setIsRefreshingEmailStatus(false);
+        }
+      }
+    },
+    [pendingNewEmail, toast]
+  );
+
+  useEffect(() => {
+    if (!pendingNewEmail) return;
+
+    const handleReturn = () => {
+      void refreshEmailStatus(true);
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void refreshEmailStatus(true);
+      }
+    };
+
+    window.addEventListener("focus", handleReturn);
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    return () => {
+      window.removeEventListener("focus", handleReturn);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, [pendingNewEmail, refreshEmailStatus]);
+
   useEffect(() => {
     const loadAccount = async () => {
+      let redirectMsg = "";
+      let redirectErr = "";
+      let redirectType = "";
+
+      if (typeof window !== "undefined") {
+        const searchParams = new URLSearchParams(window.location.search);
+        const hashParams = new URLSearchParams(
+          window.location.hash.replace(/^#/, "")
+        );
+        const code = searchParams.get("code");
+        const accessToken = hashParams.get("access_token");
+        const refreshToken = hashParams.get("refresh_token");
+
+        redirectMsg =
+          hashParams.get("message") || searchParams.get("message") || "";
+        redirectErr =
+          hashParams.get("error_description") ||
+          searchParams.get("error_description") ||
+          hashParams.get("error") ||
+          searchParams.get("error") ||
+          "";
+        redirectType = hashParams.get("type") || searchParams.get("type") || "";
+
+        if (code) {
+          await supabase.auth.exchangeCodeForSession(code).catch(() => null);
+        } else if (accessToken && refreshToken) {
+          await supabase.auth
+            .setSession({
+              access_token: accessToken,
+              refresh_token: refreshToken,
+            })
+            .catch(() => null);
+        }
+
+        const handledCallback = Boolean(
+          code ||
+            accessToken ||
+            redirectMsg ||
+            redirectErr ||
+            redirectType === "email_change"
+        );
+        if (handledCallback) {
+          await supabase.auth.refreshSession().catch(() => null);
+          window.history.replaceState({}, "", "/settings");
+        }
+      }
+
       const {
         data: { user },
       } = await supabase.auth.getUser();
@@ -136,6 +261,31 @@ export default function SettingsPage() {
       setUserId(user.id);
       setEmail(user.email ?? "");
       setPendingNewEmail(user.new_email ?? null);
+
+      if (redirectErr) {
+        setEmailMessageTone("error");
+        setEmailMessage(redirectErr);
+        toast.error("Email confirmation issue", redirectErr);
+      } else if (redirectMsg) {
+        if (redirectMsg.toLowerCase().includes("other email")) {
+          setEmailMessageTone("neutral");
+          setEmailMessage(
+            `Step 1 of 2 confirmed! Check your other email (${user.email || "current email"}) and click its confirmation link too to finish updating.`
+          );
+          toast.info(
+            "1 of 2 emails confirmed",
+            "Click the confirmation link in your other inbox to finish."
+          );
+        } else {
+          setEmailMessageTone("success");
+          setEmailMessage(redirectMsg);
+          toast.info("Email confirmation", redirectMsg);
+        }
+      } else if (redirectType === "email_change" && !user.new_email) {
+        setEmailMessageTone("success");
+        setEmailMessage(`Email confirmed and updated to ${user.email}.`);
+        toast.success("Email updated!", user.email ?? "");
+      }
       setNotifPrefs(loadNotificationPrefs());
       setNotifPermission(await getNotificationPermissionState());
       void loadUserBillingProfile(user.id).then((billing) => {
@@ -296,7 +446,7 @@ export default function SettingsPage() {
       );
       window.removeEventListener(BILLING_UPDATED_EVENT, handleBillingUpdated);
     };
-  }, [router]);
+  }, [router, toast]);
 
   const updatePref = async (patch: Partial<NotificationPrefs>) => {
     const next = { ...notifPrefs, ...patch };
@@ -445,15 +595,11 @@ export default function SettingsPage() {
     setEmailMessageTone("neutral");
     setEmailMessage("Sending confirmation link...");
 
-    const emailRedirectTo =
-      typeof window !== "undefined" &&
-      window.location.protocol.startsWith("http")
-        ? `${window.location.origin}/settings`
-        : undefined;
+    const emailRedirectTo = getEmailRedirectUrl();
 
     const { data, error } = await supabase.auth.updateUser(
       { email: normalizedEmail },
-      emailRedirectTo ? { emailRedirectTo } : undefined
+      { emailRedirectTo }
     );
 
     setIsSavingEmail(false);
@@ -483,9 +629,50 @@ export default function SettingsPage() {
     setIsEditingEmail(false);
     setEmailMessageTone("success");
     setEmailMessage(
-      `Confirmation link sent to ${nextPending}. Check your inbox to finish changing your email.`
+      `Confirmation link sent to ${nextPending}. Click the link in your inbox (check Spam too) to finish.`
     );
     toast.success("Confirmation link sent!", nextPending);
+  };
+
+  const handleResendEmailConfirmation = async () => {
+    if (!pendingNewEmail || isResendingEmail) return;
+    setIsResendingEmail(true);
+    setEmailMessageTone("neutral");
+    setEmailMessage(`Re-sending confirmation link to ${pendingNewEmail}...`);
+
+    const { data, error } = await supabase.auth.updateUser(
+      { email: pendingNewEmail },
+      { emailRedirectTo: getEmailRedirectUrl() }
+    );
+
+    setIsResendingEmail(false);
+
+    if (error) {
+      const lower = error.message.toLowerCase();
+      setEmailMessageTone("error");
+      setEmailMessage(
+        lower.includes("rate") || lower.includes("seconds")
+          ? `Please wait a moment before requesting another confirmation email (${error.message}).`
+          : error.message
+      );
+      return;
+    }
+
+    const confirmedEmail = data.user?.email;
+    if (confirmedEmail?.toLowerCase() === pendingNewEmail.toLowerCase()) {
+      setEmail(confirmedEmail);
+      setPendingNewEmail(null);
+      setEmailMessageTone("success");
+      setEmailMessage(`Email updated to ${confirmedEmail}.`);
+      toast.success("Email updated!", confirmedEmail);
+      return;
+    }
+
+    setEmailMessageTone("success");
+    setEmailMessage(
+      `Confirmation link re-sent to ${pendingNewEmail}. Check your inbox & Spam folder.`
+    );
+    toast.success("Confirmation link re-sent!", pendingNewEmail);
   };
 
   const handleChangePassword = async (e: React.FormEvent) => {
@@ -824,12 +1011,50 @@ export default function SettingsPage() {
             </div>
 
             {pendingNewEmail && (
-              <div className="mt-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
-                Pending verification for{" "}
-                <span className="font-semibold text-white">
-                  {pendingNewEmail}
-                </span>{" "}
-                &mdash; click the link in your inbox to confirm.
+              <div className="mt-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-100">
+                <p>
+                  Pending verification for{" "}
+                  <span className="font-semibold text-white">
+                    {pendingNewEmail}
+                  </span>{" "}
+                  &mdash; open the link in your new inbox (and Spam) to
+                  confirm.
+                </p>
+                <p className="mt-1 text-[11px] text-amber-100/75">
+                  Already clicked it? Tap Refresh below. If Supabase double
+                  confirmation is on, check your old email ({email}) too.
+                </p>
+
+                <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isRefreshingEmailStatus}
+                    onClick={() => void refreshEmailStatus(false)}
+                    className="h-7 rounded-lg bg-amber-300 px-2.5 text-[11px] font-semibold text-black transition hover:bg-amber-200 disabled:opacity-50"
+                  >
+                    {isRefreshingEmailStatus ? "Checking..." : "Refresh Status"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isResendingEmail}
+                    onClick={() => void handleResendEmailConfirmation()}
+                    className="h-7 rounded-lg border border-amber-400/35 bg-[#09090b]/70 px-2.5 text-[11px] font-medium text-amber-100 transition hover:border-amber-300 disabled:opacity-50"
+                  >
+                    {isResendingEmail ? "Sending..." : "Resend Link"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsEditingEmail(true);
+                      setNewEmail("");
+                      setConfirmNewEmail("");
+                      setEmailMessage("");
+                    }}
+                    className="h-7 rounded-lg border border-white/15 bg-[#09090b]/70 px-2.5 text-[11px] font-medium text-white/75 transition hover:text-white"
+                  >
+                    Change Email
+                  </button>
+                </div>
               </div>
             )}
 
