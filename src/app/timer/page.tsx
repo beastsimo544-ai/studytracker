@@ -626,11 +626,23 @@ export default function TimerPage() {
         });
       }
 
+      const querySubject =
+        typeof window !== "undefined"
+          ? new URLSearchParams(window.location.search).get("subject")?.trim() || ""
+          : "";
+
+      const publicSubjects = ["Study", "Deep Work", "Reading", "Other"];
+
       if (!user) {
-        const publicSubjects = ["Study", "Deep Work", "Reading", "Other"];
         setSubjects(publicSubjects);
 
-        if (savedSubject && publicSubjects.includes(savedSubject)) {
+        if (
+          !hasSavedProgress &&
+          querySubject &&
+          publicSubjects.includes(querySubject)
+        ) {
+          setSelectedSubject(querySubject);
+        } else if (savedSubject && publicSubjects.includes(savedSubject)) {
           setSelectedSubject(savedSubject);
         } else {
           setSelectedSubject(publicSubjects[0]);
@@ -687,7 +699,13 @@ export default function TimerPage() {
 
       setSubjects(subjectNames);
 
-      if (savedSubject && subjectNames.includes(savedSubject)) {
+      if (
+        !hasSavedProgress &&
+        querySubject &&
+        subjectNames.includes(querySubject)
+      ) {
+        setSelectedSubject(querySubject);
+      } else if (savedSubject && subjectNames.includes(savedSubject)) {
         setSelectedSubject(savedSubject);
       } else if (subjectNames.length > 0) {
         setSelectedSubject(subjectNames[0]);

@@ -1,8 +1,8 @@
 {
-  "version": "1.5.2",
-  "buildCode": 9,
+  "version": "1.5.3",
+  "buildCode": 10,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Added live Friends Studying Now widget on the Timer page (standard view and Minimal Focus Mode).",
-  "releasedAt": "2026-12-03T11:43:00Z"
+  "notes": "Added Adaptive Exam-to-Daily-Goal Sync (Today's Exam Breakdown, Manual vs Exam Plan auto-sync, 1 free planned exam + unlimited exams & buffer/rest-day pacing for Pro, and 1-tap Study launch).",
+  "releasedAt": "2026-12-03T14:00:00Z"
 }

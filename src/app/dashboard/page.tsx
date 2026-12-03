@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import FreeTrialBanner from "@/components/free-trial-banner";
 import MonthlyStudyTrendChart from "@/components/monthly-study-trend-chart";
 import { useNotifications } from "@/components/notification-provider";
@@ -28,6 +28,17 @@ import {
 } from "@/lib/billing";
 import { buildGoogleCalendarExamUrl } from "@/lib/calendar-export";
 import { fetchUnlockedChallengeEffectsForUsers } from "@/lib/challenges";
+import {
+  computeExamDailyPlan,
+  DEFAULT_EXAM_PLANNER_PREFS,
+  FREE_MAX_PLANNED_EXAMS,
+  loadDailyGoalMode,
+  loadExamPlannerPrefs,
+  saveDailyGoalMode,
+  saveExamPlannerPrefs,
+  type DailyGoalMode,
+  type ExamPlannerPrefs,
+} from "@/lib/exam-planner";
 import {
   activateStreakFreeze,
   computeStreaksWithFreezes,
@@ -162,6 +173,11 @@ export default function Dashboard() {
   );
   const [editingTargetHoursVal, setEditingTargetHoursVal] = useState("");
   const [isSavingExam, setIsSavingExam] = useState(false);
+  const [dailyGoalMode, setDailyGoalMode] = useState<DailyGoalMode>("manual");
+  const [examPlannerPrefs, setExamPlannerPrefs] = useState<ExamPlannerPrefs>(
+    DEFAULT_EXAM_PLANNER_PREFS
+  );
+  const lastAutoSyncedGoalRef = useRef<number | null>(null);
 
   const router = useRouter();
   const { toast, refreshSchedules } = useNotifications();
@@ -431,6 +447,9 @@ export default function Dashboard() {
         setExams(loadedExams);
       }
 
+      setDailyGoalMode(loadDailyGoalMode(user.id));
+      setExamPlannerPrefs(loadExamPlannerPrefs(user.id));
+
       try {
         sessionStorage.setItem(
           dashCacheKey,
@@ -469,29 +488,41 @@ export default function Dashboard() {
     };
   }, [router]);
 
-  const saveDailyGoal = async (newGoalMinutes: number) => {
-    setDailyGoalMinutes(newGoalMinutes);
+  const saveDailyGoal = useCallback(
+    async (newGoalMinutes: number) => {
+      const clamped = Math.max(5, Math.min(1440, Math.round(newGoalMinutes)));
+      setDailyGoalMinutes(clamped);
 
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
 
-    if (!user) return;
+      if (!user) return;
 
-    const { error } = await supabase
-      .from("profiles")
-      .update({
-        daily_goal_minutes: newGoalMinutes,
-      })
-      .eq("user_id", user.id);
+      const { error } = await supabase
+        .from("profiles")
+        .update({
+          daily_goal_minutes: clamped,
+        })
+        .eq("user_id", user.id);
 
-    if (error) {
-      toast.error("Could not save goal", error.message);
-    }
-  };
+      if (error) {
+        toast.error("Could not save goal", error.message);
+      }
+    },
+    [toast]
+  );
 
   const isPro = billingProfile.isPro;
   const isAtFreeExamLimit = !isPro && exams.length >= FREE_MAX_EXAMS;
+  const activePlannedExamCount = exams.filter(
+    (ex) =>
+      getExamDaysRemaining(ex.exam_date) >= 0 &&
+      typeof ex.target_hours === "number" &&
+      ex.target_hours > 0
+  ).length;
+  const canAddNewExamTarget =
+    isPro || activePlannedExamCount < FREE_MAX_PLANNED_EXAMS;
 
   const handleUseStreakFreeze = async (targetDateKey: string) => {
     if (!currentUserId || isApplyingFreeze) return;
@@ -539,10 +570,18 @@ export default function Dashboard() {
     if (!cleanedTitle || !examDate) return;
 
     const parsedTarget =
-      isPro && examTargetHours.trim()
+      canAddNewExamTarget && examTargetHours.trim()
         ? Math.max(0, Math.min(2000, Number(examTargetHours) || 0))
         : null;
     const validTarget = parsedTarget && parsedTarget > 0 ? parsedTarget : null;
+
+    if (!canAddNewExamTarget && examTargetHours.trim()) {
+      toast.info(
+        `Free plan syncs ${FREE_MAX_PLANNED_EXAMS} active exam`,
+        "Upgrade to StudyTracker Pro to add daily study targets to multiple exams.",
+        "/pricing"
+      );
+    }
 
     setIsSavingExam(true);
 
@@ -642,7 +681,19 @@ export default function Dashboard() {
   };
 
   const handleSaveExamTarget = async (examId: number) => {
-    if (!currentUserId || !isPro) return;
+    if (!currentUserId) return;
+    const targetExam = exams.find((ex) => ex.id === examId);
+    const alreadyHasTarget = Boolean(
+      targetExam?.target_hours && targetExam.target_hours > 0
+    );
+    if (!isPro && !alreadyHasTarget && !canAddNewExamTarget) {
+      toast.info(
+        `Free plan includes ${FREE_MAX_PLANNED_EXAMS} exam in Today's Study Plan`,
+        "Upgrade to StudyTracker Pro or activate your 1-month free trial to sync all exams automatically.",
+        "/pricing"
+      );
+      return;
+    }
     const num = Math.max(0, Math.min(2000, Number(editingTargetHoursVal) || 0));
     const nextVal = num > 0 ? Number(num.toFixed(1)) : null;
 
@@ -841,14 +892,117 @@ export default function Dashboard() {
 
   const totalAllTimeSeconds = sessions.reduce((sum, s) => sum + s.duration, 0);
 
-  const subjectTotals = sessions.reduce<Record<string, number>>(
-    (totals, session) => {
-      totals[session.subject] =
-        (totals[session.subject] || 0) + session.duration;
-      return totals;
-    },
-    {}
+  const subjectTotals = useMemo(
+    () =>
+      sessions.reduce<Record<string, number>>((totals, session) => {
+        totals[session.subject] =
+          (totals[session.subject] || 0) + session.duration;
+        return totals;
+      }, {}),
+    [sessions]
   );
+
+  const todaySubjectTotals = useMemo(() => {
+    const now = new Date();
+    return sessions.reduce<Record<string, number>>((totals, session) => {
+      const sessionDate = new Date(session.created_at);
+      if (
+        sessionDate.getFullYear() === now.getFullYear() &&
+        sessionDate.getMonth() === now.getMonth() &&
+        sessionDate.getDate() === now.getDate()
+      ) {
+        totals[session.subject] =
+          (totals[session.subject] || 0) + session.duration;
+      }
+      return totals;
+    }, {});
+  }, [sessions]);
+
+  const examDailyPlan = useMemo(
+    () =>
+      computeExamDailyPlan({
+        exams,
+        subjectTotals,
+        todaySubjectTotals,
+        isPro,
+        prefs: examPlannerPrefs,
+        getDaysRemaining: getExamDaysRemaining,
+      }),
+    [exams, subjectTotals, todaySubjectTotals, isPro, examPlannerPrefs]
+  );
+
+  useEffect(() => {
+    if (
+      isLoading ||
+      !currentUserId ||
+      dailyGoalMode !== "exam_plan" ||
+      examDailyPlan.totalTodayTargetMinutes <= 0
+    ) {
+      return;
+    }
+
+    const nextGoal = examDailyPlan.totalTodayTargetMinutes;
+    if (
+      dailyGoalMinutes === nextGoal ||
+      lastAutoSyncedGoalRef.current === nextGoal
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    const syncExamGoal = async () => {
+      await Promise.resolve();
+      if (cancelled) return;
+      lastAutoSyncedGoalRef.current = nextGoal;
+      await saveDailyGoal(nextGoal);
+    };
+    void syncExamGoal();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    isLoading,
+    currentUserId,
+    dailyGoalMode,
+    examDailyPlan.totalTodayTargetMinutes,
+    dailyGoalMinutes,
+    saveDailyGoal,
+  ]);
+
+  const handleSwitchGoalMode = (nextMode: DailyGoalMode) => {
+    setDailyGoalMode(nextMode);
+    if (currentUserId) {
+      saveDailyGoalMode(currentUserId, nextMode);
+    }
+    if (nextMode === "exam_plan" && examDailyPlan.totalTodayTargetMinutes > 0) {
+      lastAutoSyncedGoalRef.current = examDailyPlan.totalTodayTargetMinutes;
+      void saveDailyGoal(examDailyPlan.totalTodayTargetMinutes);
+      toast.success(
+        "Daily goal synced to Exam Plan!",
+        `Today's target set to ${formatDuration(examDailyPlan.totalTodayTargetMinutes * 60)} across ${examDailyPlan.includedItems.length} ${examDailyPlan.includedItems.length === 1 ? "exam" : "exams"}.`
+      );
+    }
+  };
+
+  const handleUpdatePlannerPrefs = (patch: Partial<ExamPlannerPrefs>) => {
+    if (!isPro) {
+      toast.info(
+        "Buffer & rest-day pacing is a Pro feature",
+        "Upgrade to StudyTracker Pro or start your 1-month free trial to reserve pre-exam review buffer days and weekly rest days.",
+        "/pricing"
+      );
+      return;
+    }
+    const nextPrefs: ExamPlannerPrefs = {
+      ...examPlannerPrefs,
+      ...patch,
+    };
+    setExamPlannerPrefs(nextPrefs);
+    if (currentUserId) {
+      saveExamPlannerPrefs(currentUserId, nextPrefs);
+    }
+  };
 
   const subjectData = Object.entries(subjectTotals)
     .map(([subject, seconds]) => ({
@@ -1167,9 +1321,37 @@ export default function Dashboard() {
         <div className="rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <p className="text-xs font-medium text-white/50">
-                Daily study goal
-              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-xs font-medium text-white/50">
+                  Daily study goal
+                </p>
+                {examDailyPlan.includedItems.length > 0 && (
+                  <div className="inline-flex rounded-lg border border-white/10 bg-[#09090b] p-0.5 text-[10px]">
+                    <button
+                      type="button"
+                      onClick={() => handleSwitchGoalMode("manual")}
+                      className={`rounded-md px-2 py-0.5 font-medium transition ${
+                        dailyGoalMode === "manual"
+                          ? "bg-white text-black"
+                          : "text-white/55 hover:text-white"
+                      }`}
+                    >
+                      Manual
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSwitchGoalMode("exam_plan")}
+                      className={`rounded-md px-2 py-0.5 font-medium transition ${
+                        dailyGoalMode === "exam_plan"
+                          ? "bg-emerald-400 text-black"
+                          : "text-white/55 hover:text-white"
+                      }`}
+                    >
+                      Exam Plan
+                    </button>
+                  </div>
+                )}
+              </div>
               <p className="mt-1 text-lg font-bold tracking-tight tabular-nums sm:text-xl">
                 {formatDuration(todaySeconds)}{" "}
                 <span className="font-normal text-white/40">
@@ -1178,43 +1360,67 @@ export default function Dashboard() {
               </p>
             </div>
 
-            <div className="flex items-center gap-2">
-              <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#09090b] px-2.5 py-1.5">
-                <input
-                  type="number"
-                  min="0"
-                  aria-label="Goal hours"
-                  value={Math.floor(dailyGoalMinutes / 60)}
-                  onChange={(e) => {
-                    const hours = Math.max(0, Number(e.target.value));
-                    const minutes = dailyGoalMinutes % 60;
-                    saveDailyGoal(hours * 60 + minutes);
-                  }}
-                  className="w-8 bg-transparent text-center text-sm font-medium tabular-nums outline-none"
-                />
-                <span className="text-xs text-white/40">h</span>
+            {dailyGoalMode === "exam_plan" &&
+            examDailyPlan.totalTodayTargetMinutes > 0 ? (
+              <div className="flex flex-col items-end gap-1">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-300">
+                  Auto-synced from exams
+                </span>
+                <span className="text-[11px] text-white/45 tabular-nums">
+                  {formatDuration(examDailyPlan.totalTodayTargetMinutes * 60)}/day
+                </span>
               </div>
+            ) : (
+              <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#09090b] px-2.5 py-1.5">
+                  <input
+                    type="number"
+                    min="0"
+                    aria-label="Goal hours"
+                    value={Math.floor(dailyGoalMinutes / 60)}
+                    onChange={(e) => {
+                      const hours = Math.max(0, Number(e.target.value));
+                      const minutes = dailyGoalMinutes % 60;
+                      if (dailyGoalMode !== "manual") {
+                        setDailyGoalMode("manual");
+                        if (currentUserId) {
+                          saveDailyGoalMode(currentUserId, "manual");
+                        }
+                      }
+                      void saveDailyGoal(hours * 60 + minutes);
+                    }}
+                    className="w-8 bg-transparent text-center text-sm font-medium tabular-nums outline-none"
+                  />
+                  <span className="text-xs text-white/40">h</span>
+                </div>
 
-              <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#09090b] px-2.5 py-1.5">
-                <input
-                  type="number"
-                  min="0"
-                  max="59"
-                  aria-label="Goal minutes"
-                  value={dailyGoalMinutes % 60}
-                  onChange={(e) => {
-                    const minutes = Math.min(
-                      59,
-                      Math.max(0, Number(e.target.value))
-                    );
-                    const hours = Math.floor(dailyGoalMinutes / 60);
-                    saveDailyGoal(hours * 60 + minutes);
-                  }}
-                  className="w-8 bg-transparent text-center text-sm font-medium tabular-nums outline-none"
-                />
-                <span className="text-xs text-white/40">m</span>
+                <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#09090b] px-2.5 py-1.5">
+                  <input
+                    type="number"
+                    min="0"
+                    max="59"
+                    aria-label="Goal minutes"
+                    value={dailyGoalMinutes % 60}
+                    onChange={(e) => {
+                      const minutes = Math.min(
+                        59,
+                        Math.max(0, Number(e.target.value))
+                      );
+                      const hours = Math.floor(dailyGoalMinutes / 60);
+                      if (dailyGoalMode !== "manual") {
+                        setDailyGoalMode("manual");
+                        if (currentUserId) {
+                          saveDailyGoalMode(currentUserId, "manual");
+                        }
+                      }
+                      void saveDailyGoal(hours * 60 + minutes);
+                    }}
+                    className="w-8 bg-transparent text-center text-sm font-medium tabular-nums outline-none"
+                  />
+                  <span className="text-xs text-white/40">m</span>
+                </div>
               </div>
-            </div>
+            )}
           </div>
 
           <div className="mt-3.5 h-2 overflow-hidden rounded-full bg-white/10">
@@ -1224,9 +1430,128 @@ export default function Dashboard() {
             />
           </div>
 
-          <p className="mt-1.5 text-xs text-white/45">
-            {Math.round(dailyGoalProgress)}% complete today
-          </p>
+          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-white/45">
+            <span>{Math.round(dailyGoalProgress)}% complete today</span>
+            {dailyGoalMode === "manual" &&
+              examDailyPlan.totalTodayTargetMinutes > dailyGoalMinutes && (
+                <button
+                  type="button"
+                  onClick={() => handleSwitchGoalMode("exam_plan")}
+                  className="font-medium text-amber-300 transition hover:text-amber-200 hover:underline"
+                >
+                  Exams need{" "}
+                  {formatDuration(examDailyPlan.totalTodayTargetMinutes * 60)}{" "}
+                  today · Sync &rarr;
+                </button>
+              )}
+          </div>
+
+          {examDailyPlan.includedItems.length > 0 && (
+            <div className="mt-3.5 border-t border-white/[0.08] pt-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-white/50">
+                  Today&apos;s Exam Breakdown
+                </span>
+                <span className="text-[11px] text-white/50 tabular-nums">
+                  {
+                    examDailyPlan.includedItems.filter((item) => item.isDoneToday)
+                      .length
+                  }
+                  /{examDailyPlan.includedItems.length} done
+                </span>
+              </div>
+
+              <div className="mt-2 space-y-2">
+                {examDailyPlan.includedItems.map((item) => {
+                  const dotColor = item.exam.subject
+                    ? resolveSubjectColor(item.exam.subject, colorBySubject)
+                    : "#34d399";
+                  const timerHref = item.exam.subject
+                    ? `/timer?subject=${encodeURIComponent(item.exam.subject)}`
+                    : "/timer";
+
+                  return (
+                    <div
+                      key={item.exam.id}
+                      className="rounded-xl border border-white/[0.07] bg-[#09090b] px-3 py-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span
+                            aria-hidden="true"
+                            className="h-2 w-2 shrink-0 rounded-full"
+                            style={{ backgroundColor: dotColor }}
+                          />
+                          <p className="truncate text-xs font-semibold text-white">
+                            {item.exam.title}
+                          </p>
+                          <span className="shrink-0 text-[10px] text-white/40 tabular-nums">
+                            {item.daysLeft === 0
+                              ? "Today!"
+                              : `${item.daysLeft}d left`}
+                          </span>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-2">
+                          {item.isDoneToday ? (
+                            <span className="text-[11px] font-semibold text-emerald-300">
+                              ✓ Done today
+                            </span>
+                          ) : (
+                            <span className="font-mono text-[11px] text-white/75 tabular-nums">
+                              {formatDuration(item.loggedTodaySeconds)} /{" "}
+                              {formatDuration(item.todayTargetMinutes * 60)}
+                            </span>
+                          )}
+
+                          <Link
+                            href={timerHref}
+                            className="inline-flex h-6 items-center rounded-lg border border-white/15 bg-white/[0.05] px-2 text-[10px] font-semibold text-white transition hover:border-emerald-400/45 hover:bg-emerald-500/15 hover:text-emerald-200"
+                          >
+                            ▶ Study
+                          </Link>
+                        </div>
+                      </div>
+
+                      <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-white/[0.08]">
+                        <div
+                          className={`h-full rounded-full transition-all ${
+                            item.isDoneToday
+                              ? "bg-emerald-400"
+                              : "bg-emerald-400/75"
+                          }`}
+                          style={{
+                            width: `${Math.max(item.loggedTodaySeconds > 0 ? 4 : 0, item.todayProgressPercent)}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {!isPro &&
+                (examDailyPlan.lockedItems.length > 0 ||
+                  exams.filter((e) => getExamDaysRemaining(e.exam_date) >= 0)
+                    .length > FREE_MAX_PLANNED_EXAMS) && (
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-white/55">
+                    <span className="flex items-center gap-1.5">
+                      <ProBadge size="xs" />
+                      <span>
+                        Free syncs 1 exam · Pro auto-syncs all exams &amp;
+                        buffer days
+                      </span>
+                    </span>
+                    <Link
+                      href="/pricing"
+                      className="font-semibold text-amber-300 hover:text-amber-200 hover:underline"
+                    >
+                      Upgrade &rarr;
+                    </Link>
+                  </div>
+                )}
+            </div>
+          )}
         </div>
       </section>
 
@@ -1252,7 +1577,8 @@ export default function Dashboard() {
               )}
             </div>
             <p className="mt-0.5 text-xs text-white/50">
-              Pin exam dates{isPro ? " with study hour targets & pace tracking" : " to keep your countdown in sight"}.
+              Pin exam dates with target hours that auto-split into daily study
+              goals.
             </p>
           </div>
 
@@ -1330,14 +1656,18 @@ export default function Dashboard() {
               min={1}
               max={2000}
               step="0.5"
-              disabled={!isPro}
+              disabled={!canAddNewExamTarget}
               value={examTargetHours}
               onChange={(e) => setExamTargetHours(e.target.value)}
-              placeholder={isPro ? "Target hrs (e.g. 20)" : "Target hrs (Pro)"}
+              placeholder={
+                canAddNewExamTarget
+                  ? "Target hrs (e.g. 20)"
+                  : "Target hrs (Pro · 1/1 used)"
+              }
               title={
-                isPro
-                  ? "Optional study hours goal before this exam"
-                  : "Exam Study Planner is a Pro feature"
+                canAddNewExamTarget
+                  ? "Total study hours goal before this exam (auto-splits into daily goals)"
+                  : "Free plan includes 1 exam in Today's Study Plan — upgrade to Pro for unlimited exams"
               }
               className="h-10 rounded-xl border border-white/10 bg-[#09090b] px-3 text-sm outline-none disabled:opacity-50"
             />
@@ -1352,6 +1682,58 @@ export default function Dashboard() {
           </form>
         )}
 
+        {exams.some((e) => getExamDaysRemaining(e.exam_date) >= 0) && (
+          <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-white/[0.07] bg-[#09090b] px-3.5 py-2.5 text-[11px]">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold text-white/75">
+                Adaptive Pace Settings
+              </span>
+              {!isPro && <ProBadge size="xs" />}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-1.5">
+                <span className="text-white/45">Buffer:</span>
+                {[0, 1, 2, 3].map((days) => (
+                  <button
+                    key={days}
+                    type="button"
+                    onClick={() => handleUpdatePlannerPrefs({ bufferDays: days })}
+                    className={`rounded-md border px-2 py-0.5 font-medium transition ${
+                      (isPro ? examPlannerPrefs.bufferDays : 0) === days
+                        ? "border-emerald-400/45 bg-emerald-500/15 text-emerald-200"
+                        : "border-white/10 bg-[#111113] text-white/60 hover:text-white"
+                    } ${!isPro && days > 0 ? "opacity-65" : ""}`}
+                  >
+                    {days}d
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <span className="text-white/45">Study days/wk:</span>
+                {([7, 6, 5] as const).map((daysPerWk) => (
+                  <button
+                    key={daysPerWk}
+                    type="button"
+                    onClick={() =>
+                      handleUpdatePlannerPrefs({ studyDaysPerWeek: daysPerWk })
+                    }
+                    className={`rounded-md border px-2 py-0.5 font-medium transition ${
+                      (isPro ? examPlannerPrefs.studyDaysPerWeek : 7) ===
+                      daysPerWk
+                        ? "border-emerald-400/45 bg-emerald-500/15 text-emerald-200"
+                        : "border-white/10 bg-[#111113] text-white/60 hover:text-white"
+                    } ${!isPro && daysPerWk !== 7 ? "opacity-65" : ""}`}
+                  >
+                    {daysPerWk}d
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
         <div className="mt-4">
           {exams.length === 0 ? (
             <p className="text-xs text-white/45">
@@ -1361,6 +1743,7 @@ export default function Dashboard() {
             <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
               {exams.map((exam) => {
                 const daysLeft = getExamDaysRemaining(exam.exam_date);
+                const planItem = examDailyPlan.byExamId[exam.id] ?? null;
                 const subjectDot = exam.subject
                   ? resolveSubjectColor(exam.subject, colorBySubject)
                   : null;
@@ -1376,9 +1759,11 @@ export default function Dashboard() {
                   ? Math.max(0, targetHours - loggedHours)
                   : 0;
                 const dailyPaceNeeded =
-                  targetHours && daysLeft > 0
-                    ? hoursRemaining / daysLeft
-                    : hoursRemaining;
+                  planItem && planItem.todayTargetMinutes > 0
+                    ? planItem.todayTargetMinutes / 60
+                    : targetHours && daysLeft > 0
+                      ? hoursRemaining / daysLeft
+                      : hoursRemaining;
                 const examPct = targetHours
                   ? Math.min(100, Math.round((loggedHours / targetHours) * 100))
                   : 0;
@@ -1390,15 +1775,23 @@ export default function Dashboard() {
                         label: "Goal Met 🎉",
                         cls: "text-emerald-300",
                       }
-                    : dailyPaceNeeded <= dailyGoalHours
+                    : planItem && planItem.todayTargetMinutes > 0
                       ? {
-                          label: `On Track · ${dailyPaceNeeded.toFixed(1)}h/day`,
-                          cls: "text-emerald-300",
+                          label: `Today: ${formatDuration(planItem.todayTargetMinutes * 60)}`,
+                          cls:
+                            dailyPaceNeeded <= dailyGoalHours
+                              ? "text-emerald-300"
+                              : "text-amber-300",
                         }
-                      : {
-                          label: `Need ${dailyPaceNeeded.toFixed(1)}h/day`,
-                          cls: "text-amber-300",
-                        };
+                      : dailyPaceNeeded <= dailyGoalHours
+                        ? {
+                            label: `On Track · ${dailyPaceNeeded.toFixed(1)}h/day`,
+                            cls: "text-emerald-300",
+                          }
+                        : {
+                            label: `Need ${dailyPaceNeeded.toFixed(1)}h/day`,
+                            cls: "text-amber-300",
+                          };
 
                 let badgeText = `${daysLeft}d left`;
                 let badgeClass = "border-white/15 bg-white/10 text-white/90";
@@ -1474,77 +1867,83 @@ export default function Dashboard() {
                       </div>
                     </div>
 
-                    {/* Pro Exam Study Planner Bar */}
-                    {isPro && (
-                      <div className="border-t border-white/[0.07] pt-2">
-                        {editingTargetExamId === exam.id ? (
-                          <div className="flex items-center gap-1.5">
-                            <input
-                              type="number"
-                              min={0}
-                              max={2000}
-                              step="0.5"
-                              value={editingTargetHoursVal}
-                              onChange={(e) =>
-                                setEditingTargetHoursVal(e.target.value)
-                              }
-                              placeholder="Target hrs"
-                              className="h-7 w-24 rounded-lg border border-white/15 bg-[#111113] px-2 text-xs outline-none"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => void handleSaveExamTarget(exam.id)}
-                              className="h-7 rounded-lg bg-white px-2.5 text-[11px] font-semibold text-black"
-                            >
-                              Save
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingTargetExamId(null);
-                                setEditingTargetHoursVal("");
-                              }}
-                              className="h-7 rounded-lg border border-white/12 px-2 text-[11px] text-white/60"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        ) : targetHours ? (
-                          <div>
-                            <div className="flex items-center justify-between gap-2 text-[11px]">
-                              <span className="text-white/65 tabular-nums">
-                                {loggedHours.toFixed(1)}h / {targetHours}h
-                              </span>
-                              <div className="flex items-center gap-2">
-                                {paceStatus && (
-                                  <span
-                                    className={`font-semibold ${paceStatus.cls}`}
-                                  >
-                                    {paceStatus.label}
-                                  </span>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setEditingTargetExamId(exam.id);
-                                    setEditingTargetHoursVal(
-                                      String(targetHours)
-                                    );
-                                  }}
-                                  className="text-white/40 hover:text-white"
+                    {/* Adaptive Exam Study Planner Bar */}
+                    <div className="border-t border-white/[0.07] pt-2">
+                      {editingTargetExamId === exam.id ? (
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            min={0}
+                            max={2000}
+                            step="0.5"
+                            value={editingTargetHoursVal}
+                            onChange={(e) =>
+                              setEditingTargetHoursVal(e.target.value)
+                            }
+                            placeholder="Target hrs"
+                            className="h-7 w-24 rounded-lg border border-white/15 bg-[#111113] px-2 text-xs outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void handleSaveExamTarget(exam.id)}
+                            className="h-7 rounded-lg bg-white px-2.5 text-[11px] font-semibold text-black"
+                          >
+                            Save
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingTargetExamId(null);
+                              setEditingTargetHoursVal("");
+                            }}
+                            className="h-7 rounded-lg border border-white/12 px-2 text-[11px] text-white/60"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : targetHours ? (
+                        <div>
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <span className="text-white/65 tabular-nums">
+                              {loggedHours.toFixed(1)}h / {targetHours}h
+                            </span>
+                            <div className="flex items-center gap-2">
+                              {paceStatus && (
+                                <span
+                                  className={`font-semibold ${paceStatus.cls}`}
                                 >
-                                  Edit
-                                </button>
-                              </div>
-                            </div>
-                            <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/10">
-                              <div
-                                className="h-full rounded-full bg-emerald-400 transition-all"
-                                style={{ width: `${Math.max(4, examPct)}%` }}
-                              />
+                                  {paceStatus.label}
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingTargetExamId(exam.id);
+                                  setEditingTargetHoursVal(String(targetHours));
+                                }}
+                                className="text-white/40 hover:text-white"
+                              >
+                                Edit
+                              </button>
                             </div>
                           </div>
-                        ) : (
+                          {planItem?.lockedByFreePlan && (
+                            <div className="mt-1 flex items-center justify-between gap-2 text-[10px] text-amber-200/80">
+                              <span className="flex items-center gap-1">
+                                <ProBadge size="xs" />
+                                <span>Pro for multi-exam sync</span>
+                              </span>
+                            </div>
+                          )}
+                          <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/10">
+                            <div
+                              className="h-full rounded-full bg-emerald-400 transition-all"
+                              style={{ width: `${Math.max(4, examPct)}%` }}
+                            />
+                          </div>
+                        </div>
+                      ) : daysLeft >= 0 ? (
+                        canAddNewExamTarget ? (
                           <button
                             type="button"
                             onClick={() => {
@@ -1555,9 +1954,28 @@ export default function Dashboard() {
                           >
                             + Set target study hours
                           </button>
-                        )}
-                      </div>
-                    )}
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              toast.info(
+                                `Free plan syncs ${FREE_MAX_PLANNED_EXAMS} active exam`,
+                                "Upgrade to StudyTracker Pro or activate your 1-month free trial to sync multiple exams into Today's Study Plan.",
+                                "/pricing"
+                              )
+                            }
+                            className="inline-flex items-center gap-1.5 text-[11px] text-amber-200/85 hover:text-amber-100 hover:underline"
+                          >
+                            <ProBadge size="xs" />
+                            <span>+ Add to Daily Plan</span>
+                          </button>
+                        )
+                      ) : (
+                        <span className="text-[11px] text-white/35">
+                          Exam date passed
+                        </span>
+                      )}
+                    </div>
                   </div>
                 );
               })}
