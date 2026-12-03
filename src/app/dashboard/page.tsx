@@ -892,6 +892,118 @@ export default function Dashboard() {
 
   const totalAllTimeSeconds = sessions.reduce((sum, s) => sum + s.duration, 0);
 
+  const {
+    bestDay,
+    totalDaysStudied,
+    avgSessionSeconds,
+    goalHitsLast7,
+    goalHitRatePct,
+    peakFocusHour,
+  } = useMemo(() => {
+    const dailyTotals: Record<string, number> = {};
+    const hourTotals = new Array<number>(24).fill(0);
+
+    for (const s of sessions) {
+      if (s.duration <= 0) continue;
+      const d = new Date(s.created_at);
+      const key = toLocalIsoDateKey(d);
+      dailyTotals[key] = (dailyTotals[key] || 0) + s.duration;
+      const hour = d.getHours();
+      hourTotals[hour] = (hourTotals[hour] || 0) + s.duration;
+    }
+
+    const keys = Object.keys(dailyTotals);
+    const daysCount = keys.length;
+
+    let bestKey: string | null = null;
+    let bestSeconds = 0;
+    for (const key of keys) {
+      if (dailyTotals[key] > bestSeconds) {
+        bestSeconds = dailyTotals[key];
+        bestKey = key;
+      }
+    }
+
+    const now = new Date();
+    let resolvedBestDay: { seconds: number; dateLabel: string } | null = null;
+    if (bestKey && bestSeconds > 0) {
+      const currentTodayKey = toLocalIsoDateKey(now);
+      let dateLabel = bestKey;
+      if (bestKey === currentTodayKey) {
+        dateLabel = "Today";
+      } else {
+        const [y, m, d] = bestKey.split("-").map(Number);
+        const parsed = new Date(y, (m || 1) - 1, d || 1);
+        dateLabel = parsed.toLocaleDateString("en-US", {
+          month: "short",
+          day: "numeric",
+          year: y === now.getFullYear() ? undefined : "numeric",
+        });
+      }
+      resolvedBestDay = { seconds: bestSeconds, dateLabel };
+    }
+
+    let hitsLast7 = 0;
+    if (dailyGoalSeconds > 0) {
+      for (let i = 0; i < 7; i += 1) {
+        const check = new Date(now);
+        check.setDate(now.getDate() - i);
+        const key = toLocalIsoDateKey(check);
+        if ((dailyTotals[key] || 0) >= dailyGoalSeconds) {
+          hitsLast7 += 1;
+        }
+      }
+    }
+    const hitRatePct = Math.round((hitsLast7 / 7) * 100);
+
+    let peakHourIdx = -1;
+    let peakHourSecs = 0;
+    for (let h = 0; h < 24; h += 1) {
+      if (hourTotals[h] > peakHourSecs) {
+        peakHourSecs = hourTotals[h];
+        peakHourIdx = h;
+      }
+    }
+
+    let resolvedPeakFocus: { hourLabel: string; chronotype: string } | null =
+      null;
+    if (peakHourIdx >= 0 && peakHourSecs > 0) {
+      const hourLabel =
+        peakHourIdx === 0
+          ? "12 AM"
+          : peakHourIdx < 12
+            ? `${peakHourIdx} AM`
+            : peakHourIdx === 12
+              ? "12 PM"
+              : `${peakHourIdx - 12} PM`;
+
+      const chronotype =
+        peakHourIdx >= 5 && peakHourIdx <= 11
+          ? "Early Bird 🌅"
+          : peakHourIdx >= 12 && peakHourIdx <= 16
+            ? "Afternoon Flow ☀️"
+            : peakHourIdx >= 17 && peakHourIdx <= 20
+              ? "Evening Focus 🌇"
+              : "Night Owl 🦉";
+
+      resolvedPeakFocus = { hourLabel, chronotype };
+    }
+
+    const validSessionsCount = sessions.filter((s) => s.duration > 0).length;
+    const totalSecs = sessions.reduce((sum, s) => sum + s.duration, 0);
+    const avgSecs =
+      validSessionsCount > 0 ? Math.round(totalSecs / validSessionsCount) : 0;
+
+    return {
+      bestDay: resolvedBestDay,
+      totalDaysStudied: daysCount,
+      avgSessionSeconds: avgSecs,
+      goalHitsLast7: hitsLast7,
+      goalHitRatePct: hitRatePct,
+      peakFocusHour: resolvedPeakFocus,
+    };
+  }, [sessions, dailyGoalSeconds]);
+
   const subjectTotals = useMemo(
     () =>
       sessions.reduce<Record<string, number>>((totals, session) => {
@@ -1261,10 +1373,10 @@ export default function Dashboard() {
 
       <FreeTrialBanner userId={currentUserId} />
 
-      {/* STREAKS (2-COL ON MOBILE) & DAILY GOAL */}
+      {/* STREAKS (2x3 BENTO) & DAILY GOAL */}
       <section className="mt-4 grid gap-4 sm:mt-6 lg:grid-cols-2">
-        <div className="grid grid-cols-2 gap-3 sm:gap-4">
-          <div className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-5">
+        <div className="grid grid-cols-2 gap-3 sm:gap-3.5">
+          <div className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 sm:p-4">
             <div>
               <div className="flex items-center justify-between gap-1.5">
                 <p className="text-xs font-medium text-white/50">
@@ -1280,12 +1392,12 @@ export default function Dashboard() {
                   </Link>
                 )}
               </div>
-              <p className="mt-2 text-xl font-bold tracking-tight tabular-nums sm:text-2xl">
+              <p className="mt-1.5 text-xl font-bold tracking-tight tabular-nums sm:text-2xl">
                 {currentStreak}d 🔥
               </p>
             </div>
 
-            {isPro && (canFreezeYesterday || canFreezeToday) && streakFreezes.remainingThisMonth > 0 && (
+            {isPro && (canFreezeYesterday || canFreezeToday) && streakFreezes.remainingThisMonth > 0 ? (
               <button
                 type="button"
                 disabled={isApplyingFreeze}
@@ -1294,7 +1406,7 @@ export default function Dashboard() {
                     canFreezeYesterday ? yesterdayKey : todayKey
                   )
                 }
-                className="mt-2.5 h-7 rounded-lg border border-sky-400/35 bg-sky-400/15 px-2.5 text-[11px] font-semibold text-sky-200 transition hover:bg-sky-400/25 disabled:opacity-50"
+                className="mt-2 h-7 rounded-lg border border-sky-400/35 bg-sky-400/15 px-2.5 text-[11px] font-semibold text-sky-200 transition hover:bg-sky-400/25 disabled:opacity-50"
               >
                 {isApplyingFreeze
                   ? "Freezing..."
@@ -1302,23 +1414,103 @@ export default function Dashboard() {
                     ? "❄️ Freeze Yesterday"
                     : "❄️ Freeze Today"}
               </button>
-            )}
-            {isPro && isTodayFrozen && (
-              <p className="mt-2 text-[10px] font-medium text-sky-300">
-                ❄️ Today is protected by Streak Shield
+            ) : isPro && isTodayFrozen ? (
+              <p className="mt-1.5 text-[11px] font-medium text-sky-300">
+                ❄️ Protected by Shield
+              </p>
+            ) : (
+              <p className="mt-1.5 text-[11px] text-white/40 tabular-nums">
+                {studiedDaysThisWeek}/7 days this week
               </p>
             )}
           </div>
 
-          <div className="rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-5">
-            <p className="text-xs font-medium text-white/50">Longest streak</p>
-            <p className="mt-2 text-xl font-bold tracking-tight tabular-nums sm:text-2xl">
-              {longestStreak} {longestStreak === 1 ? "day" : "days"}
+          <div className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 sm:p-4">
+            <div>
+              <p className="text-xs font-medium text-white/50">Longest streak</p>
+              <p className="mt-1.5 text-xl font-bold tracking-tight tabular-nums sm:text-2xl">
+                {longestStreak} {longestStreak === 1 ? "day" : "days"}
+              </p>
+            </div>
+            <p
+              className={`mt-1.5 text-[11px] font-medium ${
+                currentStreak > 0 && currentStreak >= longestStreak
+                  ? "text-emerald-300"
+                  : "text-white/40"
+              }`}
+            >
+              {currentStreak > 0 && currentStreak >= longestStreak
+                ? "New record! 🏆"
+                : "Personal best"}
+            </p>
+          </div>
+
+          <div className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 sm:p-4">
+            <div>
+              <p className="text-xs font-medium text-white/50">Best day</p>
+              <p className="mt-1.5 text-xl font-bold tracking-tight tabular-nums sm:text-2xl">
+                {bestDay ? formatDuration(bestDay.seconds) : "—"}
+              </p>
+            </div>
+            <p className="mt-1.5 text-[11px] text-white/40">
+              {bestDay ? bestDay.dateLabel : "Log your first session"}
+            </p>
+          </div>
+
+          <div className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 sm:p-4">
+            <div>
+              <p className="text-xs font-medium text-white/50">Days studied</p>
+              <p className="mt-1.5 text-xl font-bold tracking-tight tabular-nums sm:text-2xl">
+                {totalDaysStudied} {totalDaysStudied === 1 ? "day" : "days"}
+              </p>
+            </div>
+            <p className="mt-1.5 truncate text-[11px] text-white/40 tabular-nums">
+              {sessions.length > 0
+                ? `${sessions.length} ${sessions.length === 1 ? "session" : "sessions"} · ${formatDuration(avgSessionSeconds)} avg`
+                : "Start building consistency"}
+            </p>
+          </div>
+
+          <div className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 sm:p-4">
+            <div>
+              <p className="text-xs font-medium text-white/50">Goal hit rate</p>
+              <p className="mt-1.5 text-xl font-bold tracking-tight tabular-nums sm:text-2xl">
+                {goalHitsLast7}/7 days
+              </p>
+            </div>
+            <p
+              className={`mt-1.5 text-[11px] font-medium tabular-nums ${
+                goalHitsLast7 >= 5
+                  ? "text-emerald-300"
+                  : goalHitsLast7 >= 3
+                    ? "text-amber-300"
+                    : "text-white/40"
+              }`}
+            >
+              {goalHitsLast7 === 7
+                ? "Perfect week! 🎯"
+                : `${goalHitRatePct}% · last 7 days`}
+            </p>
+          </div>
+
+          <div className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 sm:p-4">
+            <div>
+              <p className="text-xs font-medium text-white/50">
+                Peak focus hour
+              </p>
+              <p className="mt-1.5 text-xl font-bold tracking-tight tabular-nums sm:text-2xl">
+                {peakFocusHour ? peakFocusHour.hourLabel : "—"}
+              </p>
+            </div>
+            <p className="mt-1.5 truncate text-[11px] text-white/55">
+              {peakFocusHour
+                ? peakFocusHour.chronotype
+                : "Log sessions to reveal"}
             </p>
           </div>
         </div>
 
-        <div className="rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-5">
+        <div className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="flex flex-wrap items-center gap-2">
@@ -1461,7 +1653,7 @@ export default function Dashboard() {
                 </span>
               </div>
 
-              <div className="mt-2 space-y-2">
+              <div className="mt-2 max-h-64 space-y-2 overflow-y-auto pr-0.5">
                 {examDailyPlan.includedItems.map((item) => {
                   const dotColor = item.exam.subject
                     ? resolveSubjectColor(item.exam.subject, colorBySubject)

@@ -1,8 +1,8 @@
 {
-  "version": "1.5.3",
-  "buildCode": 10,
+  "version": "1.5.4",
+  "buildCode": 11,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Added Adaptive Exam-to-Daily-Goal Sync (Today's Exam Breakdown, Manual vs Exam Plan auto-sync, 1 free planned exam + unlimited exams & buffer/rest-day pacing for Pro, and 1-tap Study launch).",
-  "releasedAt": "2026-12-03T14:00:00Z"
+  "notes": "Upgraded Dashboard streaks section to a balanced 2x3 metrics grid with Best Day, Days Studied, Goal Hit Rate, and Peak Focus Hour.",
+  "releasedAt": "2026-12-03T14:20:00Z"
 }
