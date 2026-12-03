@@ -1,8 +1,8 @@
 {
-  "version": "1.5.1",
-  "buildCode": 8,
+  "version": "1.5.2",
+  "buildCode": 9,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Made Distraction Tracker & Strict Blocker (Screen Time Guard) and Profile 24h/Monthly Study Charts exclusive to StudyTracker Pro with visible previews for Free users.",
-  "releasedAt": "2026-12-02T15:04:00Z"
+  "notes": "Added live Friends Studying Now widget on the Timer page (standard view and Minimal Focus Mode).",
+  "releasedAt": "2026-12-03T11:43:00Z"
 }

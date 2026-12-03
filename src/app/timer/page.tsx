@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
 import FocusSoundscapeMixer from "@/components/focus-soundscape-mixer";
+import LiveStudyingFriendsCard from "@/components/live-studying-friends-card";
 import SessionReportModal from "@/components/session-report-modal";
 import {
   BILLING_UPDATED_EVENT,
@@ -227,6 +228,7 @@ export default function TimerPage() {
     Record<string, string | null>
   >({});
   const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [hasHydrated, setHasHydrated] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
@@ -613,6 +615,7 @@ export default function TimerPage() {
       const user = await getFastSessionUser();
 
       currentUserIdRef.current = user?.id ?? null;
+      setCurrentUserId(user?.id ?? null);
       setIsLoggedIn(Boolean(user));
 
       if (user) {
@@ -715,6 +718,7 @@ export default function TimerPage() {
       } = await supabase.auth.getUser();
 
       currentUserIdRef.current = user?.id ?? null;
+      setCurrentUserId(user?.id ?? null);
       setIsLoggedIn(Boolean(user));
 
       if (user) {
@@ -1643,6 +1647,7 @@ export default function TimerPage() {
             </button>
           </div>
         </div>
+        <LiveStudyingFriendsCard userId={currentUserId} variant="minimal" />
         {resetConfirmModal}
       <SessionReportModal
         report={sessionReport}
@@ -2268,6 +2273,7 @@ export default function TimerPage() {
           )}
         </div>
       </div>
+      <LiveStudyingFriendsCard userId={currentUserId} />
       <FocusSoundscapeMixer isPro={isPro} />
       {resetConfirmModal}
       <SessionReportModal
