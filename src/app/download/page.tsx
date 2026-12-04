@@ -4,6 +4,7 @@ import { Capacitor } from "@capacitor/core";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
+import { ProBadge } from "@/components/pro-gate-badge";
 import SiteFooter from "@/components/site-footer";
 import { CURRENT_APP_VERSION } from "@/lib/app-version";
 
@@ -263,6 +264,82 @@ export default function DownloadPage() {
             <span>
               Sign in with your StudyTracker account and enable notifications
               under <strong>Settings</strong>!
+            </span>
+          </li>
+        </ol>
+      </section>
+
+      {/* WINDOWS DESKTOP APP DOWNLOAD */}
+      <section
+        id="pc-app"
+        className="mt-4 rounded-2xl border border-emerald-500/25 bg-gradient-to-br from-emerald-500/[0.06] via-[#111113] to-[#111113] p-5 sm:p-6"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
+                Windows 10 &amp; 11 · PC App
+              </span>
+              <ProBadge size="xs" />
+              <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[11px] text-white/60">
+                Games · Movies · Browsers
+              </span>
+            </div>
+
+            <h2 className="mt-2.5 text-lg font-bold tracking-tight sm:text-xl">
+              StudyTracker PC Guard (Desktop)
+            </h2>
+            <p className="mt-1 text-xs leading-relaxed text-white/60 sm:text-sm">
+              Scans your entire Windows PC — including Steam/Valorant/Minecraft
+              games, VLC/Netflix/Stremio movies, and YouTube tabs — both all day
+              and while your Focus Timer is active. Enable Strict Shield to
+              auto-minimize distracting windows during focus sessions.
+            </p>
+          </div>
+
+          <a
+            href="/StudyTracker-PC-Guard.zip"
+            download="StudyTracker-PC-Guard.zip"
+            onClick={() =>
+              toast.info(
+                "Downloading StudyTracker-PC-Guard.zip...",
+                "Extract the folder and double-click StudyTracker-PC-Guard.exe."
+              )
+            }
+            className="inline-flex h-10 shrink-0 items-center justify-center rounded-xl bg-white px-4 text-xs font-semibold text-black transition hover:bg-white/90 sm:text-sm"
+          >
+            🖥️ Download Windows App (.zip)
+          </a>
+        </div>
+
+        <ol className="mt-4 space-y-2 border-t border-white/[0.08] pt-4 text-xs leading-relaxed text-white/75 sm:text-sm">
+          <li className="flex gap-3">
+            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/12 text-[11px] font-bold text-white">
+              1
+            </span>
+            <span>
+              Download and extract <code>StudyTracker-PC-Guard.zip</code>, then
+              open <code>StudyTracker-PC-Guard.exe</code> (if Windows
+              SmartScreen asks, click <strong>More info</strong> &rarr;{" "}
+              <strong>Run anyway</strong>).
+            </span>
+          </li>
+          <li className="flex gap-3">
+            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/12 text-[11px] font-bold text-white">
+              2
+            </span>
+            <span>
+              Sign in once with your <strong>StudyTracker Pro</strong> account
+              to unlock PC scanning and live cloud sync.
+            </span>
+          </li>
+          <li className="flex gap-3">
+            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/12 text-[11px] font-bold text-white">
+              3
+            </span>
+            <span>
+              Turn on <strong>Strict Shield</strong> to automatically minimize
+              games, movies, or YouTube whenever your Focus Timer is running.
             </span>
           </li>
         </ol>

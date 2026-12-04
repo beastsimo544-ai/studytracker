@@ -146,13 +146,14 @@ export default function ScreenTimeCard({
   const [extAccountEmail, setExtAccountEmail] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [sourceFilter, setSourceFilter] = useState<
-    "all" | "android" | "extension"
+    "all" | "android" | "desktop" | "extension"
   >("all");
   const [overrides, setOverrides] = useState<
     Record<string, ScreenTimeCategory>
   >({});
 
   const [androidApps, setAndroidApps] = useState<TrackedAppEntry[]>([]);
+  const [desktopApps, setDesktopApps] = useState<TrackedAppEntry[]>([]);
   const [dbExtApps, setDbExtApps] = useState<TrackedAppEntry[]>([]);
   const [liveExtApps, setLiveExtApps] = useState<TrackedAppEntry[]>([]);
   const [hasExtensionBridge, setHasExtensionBridge] = useState(false);
@@ -244,6 +245,7 @@ export default function ScreenTimeCard({
         );
         const extRow = rows.find((r) => r.source === "extension");
         const andRow = rows.find((r) => r.source === "android");
+        const deskRow = rows.find((r) => r.source === "desktop");
 
         if (extRow && Array.isArray(extRow.apps)) {
           setDbExtApps(
@@ -254,6 +256,17 @@ export default function ScreenTimeCard({
           );
         } else {
           setDbExtApps([]);
+        }
+
+        if (deskRow && Array.isArray(deskRow.apps)) {
+          setDesktopApps(
+            deskRow.apps.map((a) => ({
+              ...a,
+              source: "desktop",
+            }))
+          );
+        } else {
+          setDesktopApps([]);
         }
 
         if (!nativeAndroid && andRow && Array.isArray(andRow.apps)) {
@@ -390,10 +403,11 @@ export default function ScreenTimeCard({
 
   const hasExtensionData =
     hasExtensionBridge || effectiveExtensionApps.length > 0;
+  const hasDesktopData = desktopApps.length > 0;
 
   const combined = useMemo(() => {
     const sourceEntries = isPro
-      ? [...androidApps, ...effectiveExtensionApps]
+      ? [...androidApps, ...desktopApps, ...effectiveExtensionApps]
       : FREE_PREVIEW_APPS;
     const merged = recomputeTotalsWithOverrides(
       sourceEntries,
@@ -419,6 +433,7 @@ export default function ScreenTimeCard({
   }, [
     isPro,
     androidApps,
+    desktopApps,
     effectiveExtensionApps,
     overrides,
     sourceFilter,
@@ -553,7 +568,9 @@ export default function ScreenTimeCard({
     const sourceList =
       app.source === "android"
         ? recomputeTotalsWithOverrides(androidApps, nextOverrides)
-        : recomputeTotalsWithOverrides(effectiveExtensionApps, nextOverrides);
+        : app.source === "desktop"
+          ? recomputeTotalsWithOverrides(desktopApps, nextOverrides)
+          : recomputeTotalsWithOverrides(effectiveExtensionApps, nextOverrides);
 
     await supabase.from("screen_time_logs").upsert(
       {
@@ -832,6 +849,19 @@ export default function ScreenTimeCard({
               💻 Connect Browser Extension →
             </Link>
           )}
+
+          {hasDesktopData ? (
+            <span className="inline-flex h-7 items-center rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 text-[11px] font-medium text-emerald-300">
+              🖥️ PC Guard connected
+            </span>
+          ) : (
+            <Link
+              href="/download#pc-app"
+              className="inline-flex h-7 items-center rounded-full border border-white/15 bg-[#09090b] px-3 text-[11px] font-medium text-white/75 transition hover:border-white/30 hover:text-white"
+            >
+              🖥️ Get PC App →
+            </Link>
+          )}
         </div>
 
         {isAndroid && !androidPermissionGranted && (
@@ -911,6 +941,7 @@ export default function ScreenTimeCard({
                   [
                     { key: "all", label: "All" },
                     { key: "android", label: "📱 Phone" },
+                    { key: "desktop", label: "🖥️ PC App" },
                     { key: "extension", label: "💻 Browser" },
                   ] as const
                 ).map((tab) => (
@@ -940,7 +971,11 @@ export default function ScreenTimeCard({
                   >
                     <div className="flex min-w-0 items-center gap-2">
                       <span aria-hidden="true">
-                        {app.source === "android" ? "📱" : "💻"}
+                        {app.source === "android"
+                          ? "📱"
+                          : app.source === "desktop"
+                            ? "🖥️"
+                            : "💻"}
                       </span>
                       <span className="truncate font-medium text-white">
                         {app.name}

@@ -38,6 +38,10 @@ const stashTargets = [
     stash: path.resolve(".stashed-StudyTracker-Extension.zip"),
   },
   {
+    src: path.resolve("public/StudyTracker-PC-Guard.zip"),
+    stash: path.resolve(".stashed-StudyTracker-PC-Guard.zip"),
+  },
+  {
     src: path.resolve("src/app/api"),
     stash: path.resolve(".stashed-api"),
   },

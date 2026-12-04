@@ -1,5 +1,5 @@
 export type ScreenTimeCategory = "distracting" | "study" | "neutral";
-export type ScreenTimeSource = "android" | "extension";
+export type ScreenTimeSource = "android" | "extension" | "desktop";
 export type ScreenTimeRiskLevel =
   | "safe"
   | "caution"
@@ -82,6 +82,24 @@ const DISTRACTING_KEYWORDS = [
   "hulu",
   "hbomax",
   "max.com",
+  "vlc",
+  "stremio",
+  "plex",
+  "potplayer",
+  "mpv",
+  "kodi",
+  "hianime",
+  "aniwatch",
+  "fortnite",
+  "leagueoflegends",
+  "cs2",
+  "overwatch",
+  "apex",
+  "gtav",
+  "battle.net",
+  "ubisoft",
+  "ea app",
+  "discord",
   "ss.android.ugc.trill",
   "zhiliaoapp",
   "callofduty",
@@ -132,6 +150,14 @@ const STUDY_KEYWORDS = [
   "zotero",
   "arxiv",
   "mit.edu",
+  "vscode",
+  "visual studio",
+  "pycharm",
+  "intellij",
+  "acrobat",
+  "powerpoint",
+  "microsoft excel",
+  "microsoft word",
   "localhost",
 ];
 

@@ -5,7 +5,7 @@ CREATE TABLE IF NOT EXISTS public.screen_time_logs (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   log_date date NOT NULL,
-  source text NOT NULL CHECK (source IN ('extension', 'android')),
+  source text NOT NULL CHECK (source IN ('extension', 'android', 'desktop')),
   total_seconds integer NOT NULL DEFAULT 0 CHECK (total_seconds >= 0),
   distracting_seconds integer NOT NULL DEFAULT 0 CHECK (distracting_seconds >= 0),
   study_seconds integer NOT NULL DEFAULT 0 CHECK (study_seconds >= 0),

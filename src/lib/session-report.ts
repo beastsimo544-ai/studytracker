@@ -253,6 +253,7 @@ export async function captureScreenTimeSnapshot(
   const overrides = loadCategoryOverrides();
 
   let androidApps: TrackedAppEntry[] = [];
+  let desktopApps: TrackedAppEntry[] = [];
   let dbExtApps: TrackedAppEntry[] = [];
   let hasAndroidSource = false;
   let hasDbRow = false;
@@ -290,11 +291,19 @@ export async function captureScreenTimeSnapshot(
 
         const extRow = todayRows.find((r) => r.source === "extension");
         const andRow = todayRows.find((r) => r.source === "android");
+        const deskRow = todayRows.find((r) => r.source === "desktop");
 
         if (extRow && Array.isArray(extRow.apps)) {
           dbExtApps = extRow.apps.map((app) => ({
             ...app,
             source: "extension" as const,
+          }));
+        }
+
+        if (deskRow && Array.isArray(deskRow.apps)) {
+          desktopApps = deskRow.apps.map((app) => ({
+            ...app,
+            source: "desktop" as const,
           }));
         }
 
@@ -322,7 +331,7 @@ export async function captureScreenTimeSnapshot(
       : dbExtApps;
 
   const combined = recomputeTotalsWithOverrides(
-    [...androidApps, ...effectiveExtApps],
+    [...androidApps, ...desktopApps, ...effectiveExtApps],
     overrides
   );
 

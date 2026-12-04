@@ -1,8 +1,8 @@
 {
-  "version": "1.5.6",
-  "buildCode": 13,
+  "version": "1.6.0",
+  "buildCode": 14,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Added Exam Focus Check card on Dashboard and daily ignored-subject notifications (bell, toast & system push) with 1-tap Study Now launch.",
-  "releasedAt": "2026-12-04T14:43:00Z"
+  "notes": "Added StudyTracker PC Guard (native Windows desktop app) to scan games, movies, apps & browsers all day and during active focus timers with Pro Strict Shield, Dashboard sync & /download support.",
+  "releasedAt": "2026-12-04T16:13:00Z"
 }

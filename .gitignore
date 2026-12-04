@@ -44,3 +44,8 @@ next-env.d.ts
 *.apk
 !public/StudyTracker.apk
 *.aab
+
+# generated desktop build artifacts (keep StudyTracker-PC-Guard.zip tracked)
+desktop/GeneratedConfig.cs
+desktop/app.ico
+/desktop/dist/

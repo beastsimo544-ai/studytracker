@@ -33,6 +33,17 @@ assert.ok(
   "public/StudyTracker-Extension.zip missing or empty"
 );
 
+// 2b. Validate Windows Desktop PC Guard source & bundle
+assert.ok(
+  fs.existsSync(path.join(root, "desktop/StudyTrackerPCGuard.cs")),
+  "Missing desktop source: desktop/StudyTrackerPCGuard.cs"
+);
+assert.ok(
+  fs.existsSync(path.join(root, "public/StudyTracker-PC-Guard.zip")) &&
+    fs.statSync(path.join(root, "public/StudyTracker-PC-Guard.zip")).size > 10240,
+  "public/StudyTracker-PC-Guard.zip missing or empty"
+);
+
 // 3. Validate core Next.js routes & error boundaries
 for (const routeFile of [
   "src/app/dashboard/page.tsx",
