@@ -29,6 +29,10 @@ import {
 import { buildGoogleCalendarExamUrl } from "@/lib/calendar-export";
 import { fetchUnlockedChallengeEffectsForUsers } from "@/lib/challenges";
 import {
+  analyzeExamFocusCheck,
+  formatFocusCheckDuration,
+} from "@/lib/exam-focus-check";
+import {
   computeExamDailyPlan,
   DEFAULT_EXAM_PLANNER_PREFS,
   FREE_MAX_PLANNED_EXAMS,
@@ -177,6 +181,7 @@ export default function Dashboard() {
   const [examPlannerPrefs, setExamPlannerPrefs] = useState<ExamPlannerPrefs>(
     DEFAULT_EXAM_PLANNER_PREFS
   );
+  const [dismissedFocusCheck, setDismissedFocusCheck] = useState(false);
   const lastAutoSyncedGoalRef = useRef<number | null>(null);
 
   const router = useRouter();
@@ -449,6 +454,12 @@ export default function Dashboard() {
 
       setDailyGoalMode(loadDailyGoalMode(user.id));
       setExamPlannerPrefs(loadExamPlannerPrefs(user.id));
+      try {
+        const dismissKey = `studyFocusCheckDismissed_${user.id}_${toLocalIsoDateKey(new Date())}`;
+        setDismissedFocusCheck(localStorage.getItem(dismissKey) === "1");
+      } catch {
+        setDismissedFocusCheck(false);
+      }
 
       try {
         sessionStorage.setItem(
@@ -1042,6 +1053,27 @@ export default function Dashboard() {
       }),
     [exams, subjectTotals, todaySubjectTotals, isPro, examPlannerPrefs]
   );
+
+  const examFocusCheck = useMemo(
+    () =>
+      analyzeExamFocusCheck({
+        exams,
+        sessions,
+        subjects: availableSubjects,
+      }),
+    [exams, sessions, availableSubjects]
+  );
+
+  const handleDismissFocusCheck = () => {
+    setDismissedFocusCheck(true);
+    if (!currentUserId) return;
+    try {
+      const dismissKey = `studyFocusCheckDismissed_${currentUserId}_${toLocalIsoDateKey(new Date())}`;
+      localStorage.setItem(dismissKey, "1");
+    } catch {
+      // Ignore storage errors
+    }
+  };
 
   useEffect(() => {
     if (
@@ -1753,6 +1785,134 @@ export default function Dashboard() {
         dailyGoalSeconds={dailyGoalSeconds}
         isPro={isPro}
       />
+
+      {/* EXAM FOCUS CHECK (NEGLECTED SUBJECTS) */}
+      {examFocusCheck.hasAlerts && !dismissedFocusCheck && (
+        <section
+          aria-label="Exam Focus Check"
+          className="mt-6 rounded-2xl border border-amber-500/30 bg-gradient-to-br from-amber-500/[0.08] via-[#111113] to-[#111113] p-4 sm:mt-8 sm:p-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-sm font-semibold text-white sm:text-base">
+                Exam Focus Check
+              </h2>
+              <span className="rounded-full border border-amber-400/35 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200 tabular-nums">
+                {examFocusCheck.examAlerts.length +
+                  examFocusCheck.generalNeglectedSubjects.length}{" "}
+                need attention
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleDismissFocusCheck}
+              aria-label="Dismiss focus check for today"
+              title="Dismiss for today"
+              className="rounded-lg px-2 py-1 text-xs text-white/45 transition hover:bg-white/[0.06] hover:text-white"
+            >
+              Hide today
+            </button>
+          </div>
+
+          {examFocusCheck.examAlerts.length > 0 && (
+            <div className="mt-3 space-y-2">
+              {examFocusCheck.examAlerts.slice(0, 3).map((alert) => {
+                const dotColor = resolveSubjectColor(
+                  alert.subject,
+                  colorBySubject
+                );
+                return (
+                  <div
+                    key={alert.examId}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#09090b]/90 px-3.5 py-2.5"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="flex items-center gap-1.5 text-xs font-semibold text-amber-200 sm:text-sm">
+                        <span aria-hidden="true">⚠️</span>
+                        <span className="truncate">
+                          Needs attention: {alert.title}
+                        </span>
+                      </p>
+                      <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-white/65">
+                        <span
+                          aria-hidden="true"
+                          className="inline-block h-2 w-2 shrink-0 rounded-full"
+                          style={{ backgroundColor: dotColor }}
+                        />
+                        <span>
+                          Subject{" "}
+                          <strong className="text-white">{alert.subject}</strong>{" "}
+                          has{" "}
+                          <strong className="text-white tabular-nums">
+                            {formatFocusCheckDuration(alert.thisWeekSeconds)}
+                          </strong>{" "}
+                          this week (exam {alert.examDate} &middot;{" "}
+                          {alert.daysLeft === 0
+                            ? "Today!"
+                            : alert.daysLeft === 1
+                              ? "Tomorrow"
+                              : `${alert.daysLeft}d left`}
+                          ).
+                        </span>
+                      </p>
+                    </div>
+
+                    <Link
+                      href={`/timer?subject=${encodeURIComponent(alert.subject)}`}
+                      className="inline-flex h-8 shrink-0 items-center rounded-xl bg-amber-300 px-3 text-xs font-semibold text-black transition hover:bg-amber-200"
+                    >
+                      ▶ Study Now
+                    </Link>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {examFocusCheck.generalNeglectedSubjects.length > 0 && (
+            <div
+              className={`${
+                examFocusCheck.examAlerts.length > 0
+                  ? "mt-3 border-t border-white/[0.07] pt-3"
+                  : "mt-3"
+              } flex flex-wrap items-center gap-2`}
+            >
+              <span className="text-[11px] font-medium text-white/55">
+                {examFocusCheck.examAlerts.length > 0
+                  ? "Also untouched this week:"
+                  : "Subjects with 0m this week:"}
+              </span>
+              {examFocusCheck.generalNeglectedSubjects.map((sub) => {
+                const dotColor = resolveSubjectColor(
+                  sub.subject,
+                  colorBySubject
+                );
+                return (
+                  <Link
+                    key={sub.subject}
+                    href={`/timer?subject=${encodeURIComponent(sub.subject)}`}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-[#09090b] px-2.5 py-1 text-[11px] font-medium text-white/85 transition hover:border-amber-400/45 hover:text-amber-200"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="h-1.5 w-1.5 rounded-full"
+                      style={{ backgroundColor: dotColor }}
+                    />
+                    <span>{sub.subject}</span>
+                    <span className="text-white/45">
+                      ·{" "}
+                      {sub.daysSinceLastStudied === null
+                        ? "never"
+                        : `${sub.daysSinceLastStudied}d ago`}
+                    </span>
+                  </Link>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* UPCOMING EXAMS COUNTDOWN WIDGET */}
       <section className="mt-6 rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:mt-8 sm:p-6">

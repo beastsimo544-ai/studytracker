@@ -20,6 +20,11 @@ import {
 } from "@/components/break-alarm-overlay";
 import { evaluateAchievements } from "@/lib/achievements";
 import {
+  analyzeExamFocusCheck,
+  formatFocusCheckDuration,
+  type FocusCheckSession,
+} from "@/lib/exam-focus-check";
+import {
   CURRENT_APP_VERSION,
   fetchLatestAppVersion,
   isNewerAppVersion,
@@ -1165,7 +1170,7 @@ export default function NotificationProvider({
           .select("id, requester_id, addressee_id, status, created_at"),
         supabase
           .from("study_sessions")
-          .select("duration, created_at")
+          .select("subject, duration, created_at")
           .eq("user_id", uid),
         supabase
           .from("exams")
@@ -1344,6 +1349,48 @@ export default function NotificationProvider({
               });
             }
           });
+
+          const focusCheck = analyzeExamFocusCheck({
+            exams: examsRes.data,
+            sessions: (mySessions || []) as FocusCheckSession[],
+          });
+
+          if (focusCheck.examAlerts.length > 0) {
+            const top = focusCheck.examAlerts[0];
+            const studiedLabel = formatFocusCheckDuration(top.thisWeekSeconds);
+            const extraCount = focusCheck.examAlerts.length - 1;
+            const timerHref = `/timer?subject=${encodeURIComponent(top.subject)}`;
+            const body = `Subject ${top.subject} has ${studiedLabel} this week (exam ${top.examDate})${
+              extraCount > 0 ? ` · +${extraCount} more` : ""
+            }.`;
+
+            upsertNotification(uid, {
+              id: `exam_focus_${top.examId}_${todayKey}`,
+              icon: "⚠️",
+              title: `Needs attention: ${top.title}`,
+              body,
+              href: timerHref,
+            });
+
+            try {
+              const dailyFocusKey = `studytracker_exam_focus_alert_${uid}_${todayKey}`;
+              if (!localStorage.getItem(dailyFocusKey)) {
+                localStorage.setItem(dailyFocusKey, String(top.examId));
+                pushToast(
+                  "info",
+                  `⚠️ Needs attention: ${top.title}`,
+                  body,
+                  timerHref
+                );
+                void sendInstantSystemNotification({
+                  title: `⚠️ Exam Focus Check: ${top.title}`,
+                  body,
+                });
+              }
+            } catch {
+              // Ignore storage quota errors
+            }
+          }
         }
       }
 

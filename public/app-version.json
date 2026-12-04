@@ -1,8 +1,8 @@
 {
-  "version": "1.5.5",
-  "buildCode": 12,
+  "version": "1.5.6",
+  "buildCode": 13,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Fixed email-change confirmation redirect handling, automatic session refresh, and added Refresh Status / Resend Link controls in Settings.",
-  "releasedAt": "2026-12-03T16:49:00Z"
+  "notes": "Added Exam Focus Check card on Dashboard and daily ignored-subject notifications (bell, toast & system push) with 1-tap Study Now launch.",
+  "releasedAt": "2026-12-04T14:43:00Z"
 }
