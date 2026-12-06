@@ -224,8 +224,8 @@ export default function StudyHeatmap({
   );
 
   return (
-    <section className="mt-4 sm:mt-5">
-      <div className="rounded-2xl border border-white/[0.08] bg-[#111113] p-5 sm:p-6">
+    <section className="mt-4 min-w-0 sm:mt-5">
+      <div className="min-w-0 max-w-full overflow-hidden rounded-2xl border border-white/[0.08] bg-[#111113] p-5 sm:p-6">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <div className="flex items-center gap-2.5">

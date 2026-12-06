@@ -339,7 +339,7 @@ export default function ReferralHubCard({
       </div>
 
       {isLoading ? (
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="h-28 animate-pulse rounded-xl border border-white/[0.06] bg-[#09090b]" />
           <div className="h-28 animate-pulse rounded-xl border border-white/[0.06] bg-[#09090b]" />
         </div>
@@ -384,7 +384,7 @@ export default function ReferralHubCard({
           </div>
 
           {/* TWO INDEPENDENT REWARD SLOTS */}
-          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
             {/* SLOT 1: WELCOME FREE TRIAL */}
             <div className="rounded-xl border border-white/[0.08] bg-[#09090b] p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -492,7 +492,7 @@ export default function ReferralHubCard({
           </div>
 
           {/* REFERRAL CODE & INVITE LINK COPY BOX */}
-          <div className="mt-4 grid gap-3 rounded-xl border border-white/[0.08] bg-[#09090b] p-3.5 sm:grid-cols-2">
+          <div className="mt-4 grid grid-cols-1 gap-3 rounded-xl border border-white/[0.08] bg-[#09090b] p-3.5 sm:grid-cols-2">
             <div>
               <p className="text-[11px] text-white/50">Your referral code</p>
               <div className="mt-1.5 flex items-center gap-2">

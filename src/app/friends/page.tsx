@@ -396,7 +396,7 @@ export default function FriendsPage() {
   );
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [leaderboardPeriod, setLeaderboardPeriod] = useState<"today" | "week">(
-    "week"
+    "today"
   );
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [snapshotTimestamp, setSnapshotTimestamp] = useState(() => Date.now());
@@ -2010,7 +2010,7 @@ export default function FriendsPage() {
   }
 
   return (
-    <main className="mx-auto w-full max-w-4xl px-4 py-5 sm:px-6 sm:py-10">
+    <main className="mx-auto w-full max-w-4xl overflow-x-clip px-4 py-5 sm:px-6 sm:py-10">
       {/* HEADER + FRIENDS / GROUPS SWITCHER */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -2240,7 +2240,7 @@ export default function FriendsPage() {
 
           {/* INCOMING & OUTGOING REQUESTS */}
           {(incomingRequests.length > 0 || outgoingRequests.length > 0) && (
-            <section className="mt-5 grid gap-4 sm:mt-6 md:grid-cols-2">
+            <section className="mt-5 grid grid-cols-1 gap-4 sm:mt-6 md:grid-cols-2">
               {incomingRequests.length > 0 && (
                 <div className="rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-5">
                   <h2 className="text-sm font-semibold sm:text-base">
@@ -2559,7 +2559,7 @@ export default function FriendsPage() {
           ) : (
             <>
               {/* CREATE OR JOIN GROUP CARDS */}
-              <div className="grid gap-4 md:grid-cols-2">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <form
                   onSubmit={handleCreateGroup}
                   className="rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-5"

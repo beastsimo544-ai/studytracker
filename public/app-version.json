@@ -1,8 +1,8 @@
 {
-  "version": "1.6.2",
-  "buildCode": 16,
+  "version": "1.6.3",
+  "buildCode": 17,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Goal -> 0 countdown now prioritizes Session / Subject Goal while keeping the Whole Day Goal countdown and progress bar visible across Stopwatch, Pomodoro, and Minimal Focus Mode.",
-  "releasedAt": "2026-12-06T10:42:00Z"
+  "notes": "Fixed mobile horizontal layout overflow across Dashboard and app pages, and switched Friends & Group leaderboards to default to Daily comparison.",
+  "releasedAt": "2026-12-06T20:23:00Z"
 }

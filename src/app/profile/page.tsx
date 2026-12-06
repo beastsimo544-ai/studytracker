@@ -751,9 +751,9 @@ function ProfilePageContent() {
   ];
 
   return (
-    <main className="mx-auto w-full max-w-6xl px-4 py-5 sm:px-6 sm:py-10">
+    <main className="mx-auto w-full max-w-6xl overflow-x-clip px-4 py-5 sm:px-6 sm:py-10">
       {/* TOP GRID: COMPACT DISCORD PROFILE CARD (TOP-LEFT) + STATS & GOAL (TOP-RIGHT) */}
-      <section className="grid gap-4 lg:grid-cols-[340px_1fr] lg:items-stretch">
+      <section className="grid grid-cols-1 gap-4 lg:grid-cols-[340px_1fr] lg:items-stretch">
         {/* LEFT COLUMN: COMPACT DISCORD-STYLE PROFILE CARD */}
         <div
           className={`relative flex flex-col overflow-hidden rounded-2xl border bg-[#111113] ${
@@ -988,8 +988,8 @@ function ProfilePageContent() {
         <>
 
           {/* WEEKLY CHART & STUDY CALENDAR */}
-          <section className="mt-5 grid gap-5 sm:mt-6 lg:grid-cols-2">
-            <div className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-6">
+          <section className="mt-5 grid grid-cols-1 gap-5 sm:mt-6 lg:grid-cols-2">
+            <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-6">
               <div>
                 <h2 className="text-base font-semibold sm:text-lg">
                   Study this week

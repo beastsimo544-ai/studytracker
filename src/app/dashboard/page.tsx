@@ -1317,7 +1317,7 @@ export default function Dashboard() {
 
   if (isLoading) {
     return (
-      <main className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-10">
+      <main className="mx-auto w-full max-w-6xl overflow-x-clip px-4 py-6 sm:px-6 sm:py-10">
         <div className="rounded-2xl border border-white/[0.08] bg-[#111113] p-8 text-center">
           <p className="text-sm text-white/55">Loading dashboard...</p>
         </div>
@@ -1326,7 +1326,7 @@ export default function Dashboard() {
   }
 
   return (
-    <main className="mx-auto w-full max-w-6xl px-4 py-5 sm:px-6 sm:py-10">
+    <main className="mx-auto w-full max-w-6xl overflow-x-clip px-4 py-5 sm:px-6 sm:py-10">
       {/* HEADER */}
       <section className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -1406,20 +1406,24 @@ export default function Dashboard() {
       <FreeTrialBanner userId={currentUserId} />
 
       {/* STREAKS (2x3 BENTO) & DAILY GOAL */}
-      <section className="mt-4 grid gap-4 sm:mt-6 lg:grid-cols-2">
-        <div className="grid grid-cols-2 gap-3 sm:gap-3.5">
-          <div className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 sm:p-4">
-            <div>
-              <div className="flex items-center justify-between gap-1.5">
-                <p className="text-xs font-medium text-white/50">
+      <section className="mt-4 grid grid-cols-1 gap-4 sm:mt-6 lg:grid-cols-2">
+        <div className="grid min-w-0 grid-cols-2 gap-3 sm:gap-3.5">
+          <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 sm:p-4">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <p className="truncate text-xs font-medium text-white/50">
                   Current streak
                 </p>
                 {isPro ? (
-                  <span className="rounded-full border border-sky-400/30 bg-sky-400/10 px-2 py-0.5 text-[10px] font-semibold text-sky-200 tabular-nums">
+                  <span className="shrink-0 rounded-full border border-sky-400/30 bg-sky-400/10 px-2 py-0.5 text-[10px] font-semibold text-sky-200 tabular-nums">
                     ❄️ {streakFreezes.remainingThisMonth}/{streakFreezes.monthlyLimit}
                   </span>
                 ) : (
-                  <Link href="/pricing" title="2 Streak Freezes / month on Pro">
+                  <Link
+                    href="/pricing"
+                    title="2 Streak Freezes / month on Pro"
+                    className="shrink-0"
+                  >
                     <ProBadge size="xs" label="❄️ SHIELD" />
                   </Link>
                 )}
@@ -1438,7 +1442,7 @@ export default function Dashboard() {
                     canFreezeYesterday ? yesterdayKey : todayKey
                   )
                 }
-                className="mt-2 h-7 rounded-lg border border-sky-400/35 bg-sky-400/15 px-2.5 text-[11px] font-semibold text-sky-200 transition hover:bg-sky-400/25 disabled:opacity-50"
+                className="mt-2 h-7 w-full truncate rounded-lg border border-sky-400/35 bg-sky-400/15 px-2 text-[11px] font-semibold text-sky-200 transition hover:bg-sky-400/25 disabled:opacity-50"
               >
                 {isApplyingFreeze
                   ? "Freezing..."
@@ -1447,25 +1451,27 @@ export default function Dashboard() {
                     : "❄️ Freeze Today"}
               </button>
             ) : isPro && isTodayFrozen ? (
-              <p className="mt-1.5 text-[11px] font-medium text-sky-300">
+              <p className="mt-1.5 truncate text-[11px] font-medium text-sky-300">
                 ❄️ Protected by Shield
               </p>
             ) : (
-              <p className="mt-1.5 text-[11px] text-white/40 tabular-nums">
+              <p className="mt-1.5 truncate text-[11px] text-white/40 tabular-nums">
                 {studiedDaysThisWeek}/7 days this week
               </p>
             )}
           </div>
 
-          <div className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 sm:p-4">
-            <div>
-              <p className="text-xs font-medium text-white/50">Longest streak</p>
+          <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 sm:p-4">
+            <div className="min-w-0">
+              <p className="truncate text-xs font-medium text-white/50">
+                Longest streak
+              </p>
               <p className="mt-1.5 text-xl font-bold tracking-tight tabular-nums sm:text-2xl">
                 {longestStreak} {longestStreak === 1 ? "day" : "days"}
               </p>
             </div>
             <p
-              className={`mt-1.5 text-[11px] font-medium ${
+              className={`mt-1.5 truncate text-[11px] font-medium ${
                 currentStreak > 0 && currentStreak >= longestStreak
                   ? "text-emerald-300"
                   : "text-white/40"
@@ -1477,21 +1483,25 @@ export default function Dashboard() {
             </p>
           </div>
 
-          <div className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 sm:p-4">
-            <div>
-              <p className="text-xs font-medium text-white/50">Best day</p>
+          <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 sm:p-4">
+            <div className="min-w-0">
+              <p className="truncate text-xs font-medium text-white/50">
+                Best day
+              </p>
               <p className="mt-1.5 text-xl font-bold tracking-tight tabular-nums sm:text-2xl">
                 {bestDay ? formatDuration(bestDay.seconds) : "—"}
               </p>
             </div>
-            <p className="mt-1.5 text-[11px] text-white/40">
+            <p className="mt-1.5 truncate text-[11px] text-white/40">
               {bestDay ? bestDay.dateLabel : "Log your first session"}
             </p>
           </div>
 
-          <div className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 sm:p-4">
-            <div>
-              <p className="text-xs font-medium text-white/50">Days studied</p>
+          <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 sm:p-4">
+            <div className="min-w-0">
+              <p className="truncate text-xs font-medium text-white/50">
+                Days studied
+              </p>
               <p className="mt-1.5 text-xl font-bold tracking-tight tabular-nums sm:text-2xl">
                 {totalDaysStudied} {totalDaysStudied === 1 ? "day" : "days"}
               </p>
@@ -1503,15 +1513,17 @@ export default function Dashboard() {
             </p>
           </div>
 
-          <div className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 sm:p-4">
-            <div>
-              <p className="text-xs font-medium text-white/50">Goal hit rate</p>
+          <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 sm:p-4">
+            <div className="min-w-0">
+              <p className="truncate text-xs font-medium text-white/50">
+                Goal hit rate
+              </p>
               <p className="mt-1.5 text-xl font-bold tracking-tight tabular-nums sm:text-2xl">
                 {goalHitsLast7}/7 days
               </p>
             </div>
             <p
-              className={`mt-1.5 text-[11px] font-medium tabular-nums ${
+              className={`mt-1.5 truncate text-[11px] font-medium tabular-nums ${
                 goalHitsLast7 >= 5
                   ? "text-emerald-300"
                   : goalHitsLast7 >= 3
@@ -1525,9 +1537,9 @@ export default function Dashboard() {
             </p>
           </div>
 
-          <div className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 sm:p-4">
-            <div>
-              <p className="text-xs font-medium text-white/50">
+          <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 sm:p-4">
+            <div className="min-w-0">
+              <p className="truncate text-xs font-medium text-white/50">
                 Peak focus hour
               </p>
               <p className="mt-1.5 text-xl font-bold tracking-tight tabular-nums sm:text-2xl">
@@ -1542,7 +1554,7 @@ export default function Dashboard() {
           </div>
         </div>
 
-        <div className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-5">
+        <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="flex flex-wrap items-center gap-2">
@@ -1699,7 +1711,7 @@ export default function Dashboard() {
                       key={item.exam.id}
                       className="rounded-xl border border-white/[0.07] bg-[#09090b] px-3 py-2"
                     >
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex min-w-0 items-center gap-2">
                           <span
                             aria-hidden="true"
@@ -1970,7 +1982,7 @@ export default function Dashboard() {
         {showAddExam && !isAtFreeExamLimit && (
           <form
             onSubmit={handleAddExam}
-            className="mt-4 grid gap-2.5 border-t border-white/[0.08] pt-4 sm:grid-cols-5"
+            className="mt-4 grid grid-cols-1 gap-2.5 border-t border-white/[0.08] pt-4 sm:grid-cols-5"
           >
             <input
               type="text"
@@ -2092,7 +2104,7 @@ export default function Dashboard() {
               No upcoming exams pinned yet.
             </p>
           ) : (
-            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
               {exams.map((exam) => {
                 const daysLeft = getExamDaysRemaining(exam.exam_date);
                 const planItem = examDailyPlan.byExamId[exam.id] ?? null;
@@ -2167,7 +2179,7 @@ export default function Dashboard() {
                 return (
                   <div
                     key={exam.id}
-                    className="flex flex-col justify-between gap-2.5 rounded-xl border border-white/[0.08] bg-[#09090b] p-3.5"
+                    className="flex min-w-0 flex-col justify-between gap-2.5 rounded-xl border border-white/[0.08] bg-[#09090b] p-3.5"
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
@@ -2337,8 +2349,8 @@ export default function Dashboard() {
       </section>
 
       {/* WEEKLY CHART & MONTHLY CALENDAR */}
-      <section className="mt-6 grid gap-5 sm:mt-8 lg:grid-cols-2">
-        <div className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-6">
+      <section className="mt-6 grid grid-cols-1 gap-5 sm:mt-8 lg:grid-cols-2">
+        <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-6">
           <div>
             <h2 className="text-base font-semibold sm:text-lg">
               Study this week
@@ -2400,8 +2412,8 @@ export default function Dashboard() {
           </div>
         </div>
 
-        <div className="rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-6">
-          <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0 rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-base font-semibold sm:text-lg">
               Study calendar
             </h2>
@@ -2445,7 +2457,7 @@ export default function Dashboard() {
                   return (
                   <div
                     key={date.toISOString()}
-                    className={`flex min-h-12 flex-col justify-between border-b border-r border-white/[0.07] p-1 sm:min-h-15 sm:p-1.5 ${
+                    className={`flex min-h-12 min-w-0 flex-col justify-between overflow-hidden border-b border-r border-white/[0.07] p-1 sm:min-h-15 sm:p-1.5 ${
                       isCurrentMonth
                         ? "bg-[#09090b]/60"
                         : "bg-black/30 text-white/20"

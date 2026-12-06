@@ -271,16 +271,16 @@ export default function StudyHoursByDayChart({
         </div>
 
         {/* 24-Hour Vertical Bar Chart */}
-        <div className="mt-5 flex gap-2.5 sm:gap-3">
+        <div className="mt-5 flex min-w-0 gap-2 sm:gap-3">
           {/* Y-Axis Ticks */}
-          <div className="flex h-36 flex-col justify-between pb-5 text-right font-mono text-[10px] text-zinc-500 tabular-nums select-none sm:h-44">
+          <div className="flex h-36 shrink-0 flex-col justify-between pb-5 text-right font-mono text-[10px] text-zinc-500 tabular-nums select-none sm:h-44">
             <span>{formatYTick(axisMaxSeconds)}</span>
             <span>{formatYTick(axisMaxSeconds / 2)}</span>
             <span>0m</span>
           </div>
 
           {/* Grid + 24 Bars */}
-          <div className="relative flex-1">
+          <div className="relative min-w-0 flex-1">
             {/* Horizontal Guide Lines */}
             <div
               aria-hidden="true"
@@ -293,7 +293,7 @@ export default function StudyHoursByDayChart({
 
             <div
               onMouseLeave={() => setSelectedHour(null)}
-              className="relative z-10 grid h-36 items-end gap-1 sm:h-44 sm:gap-1.5"
+              className="relative z-10 grid h-36 items-end gap-0.5 sm:h-44 sm:gap-1.5"
               style={{
                 gridTemplateColumns: "repeat(24, minmax(0, 1fr))",
               }}
@@ -316,7 +316,7 @@ export default function StudyHoursByDayChart({
                     }
                     aria-label={`${formatHourRange(hour)}: ${formatDuration(secs)}`}
                     title={`${formatHourRange(hour)} — ${formatDuration(secs)}`}
-                    className="group flex h-full flex-col items-center justify-end focus:outline-none"
+                    className="group flex h-full min-w-0 flex-col items-center justify-end focus:outline-none"
                   >
                     <div className="flex w-full flex-1 items-end justify-center pb-1">
                       {secs > 0 ? (
@@ -354,7 +354,7 @@ export default function StudyHoursByDayChart({
                             : "text-transparent"
                       }`}
                     >
-                      {pad2(hour)}
+                      {LABELED_HOURS.has(hour) || isFocused ? pad2(hour) : ""}
                     </span>
                   </button>
                 );
