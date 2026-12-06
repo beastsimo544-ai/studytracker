@@ -1,8 +1,8 @@
 {
-  "version": "1.6.1",
-  "buildCode": 15,
+  "version": "1.6.2",
+  "buildCode": 16,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Added 0 -> Goal and Goal -> 0 direction toggle on the Study Timer across Stopwatch (Daily Goal), Pomodoro, and Minimal Focus Mode.",
-  "releasedAt": "2026-12-06T10:28:00Z"
+  "notes": "Goal -> 0 countdown now prioritizes Session / Subject Goal while keeping the Whole Day Goal countdown and progress bar visible across Stopwatch, Pomodoro, and Minimal Focus Mode.",
+  "releasedAt": "2026-12-06T10:42:00Z"
 }

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
 import FocusSoundscapeMixer from "@/components/focus-soundscape-mixer";
 import LiveStudyingFriendsCard from "@/components/live-studying-friends-card";
@@ -11,6 +11,13 @@ import {
   BILLING_UPDATED_EVENT,
   loadUserBillingProfile,
 } from "@/lib/billing";
+import {
+  computeExamDailyPlan,
+  DEFAULT_EXAM_PLANNER_PREFS,
+  loadExamPlannerPrefs,
+  type ExamPlanInput,
+  type ExamPlannerPrefs,
+} from "@/lib/exam-planner";
 import {
   isAndroidNative,
   startAndroidFocusBlocker,
@@ -50,6 +57,41 @@ type PomodoroPhase = "focus" | "break";
 type TimerDirection = "count_up" | "count_down";
 
 const TIMER_DIRECTION_STORAGE_KEY = "studytracker_timer_direction_v1";
+
+function getExamDaysRemaining(examDateStr: string): number {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(examDateStr);
+  if (!match) return 999;
+  const year = Number(match[1]);
+  const month = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const examDate = new Date(year, month, day);
+  examDate.setHours(0, 0, 0, 0);
+  return Math.round(
+    (examDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24)
+  );
+}
+
+function readLocalExamTargets(userId: string): Record<string, number> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = localStorage.getItem(`studyExamTargets_${userId}`);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return {};
+    const clean: Record<string, number> = {};
+    for (const [key, val] of Object.entries(parsed)) {
+      if (typeof val === "number" && Number.isFinite(val) && val > 0) {
+        clean[key] = val;
+      }
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
 type StudyTask = {
   id: string;
   text: string;
@@ -214,6 +256,14 @@ export default function TimerPage() {
     useState<TimerDirection>("count_down");
   const [dailyGoalMinutes, setDailyGoalMinutes] = useState(120);
   const [todayPriorSeconds, setTodayPriorSeconds] = useState(0);
+  const [exams, setExams] = useState<ExamPlanInput[]>([]);
+  const [examPlannerPrefs, setExamPlannerPrefs] = useState<ExamPlannerPrefs>(
+    DEFAULT_EXAM_PLANNER_PREFS
+  );
+  const [subjectTotals, setSubjectTotals] = useState<Record<string, number>>({});
+  const [todaySubjectTotals, setTodaySubjectTotals] = useState<
+    Record<string, number>
+  >({});
   const [focusMinutes, setFocusMinutes] = useState(25);
   const [breakMinutes, setBreakMinutes] = useState(5);
   const [preset, setPreset] = useState<"25-5" | "50-10" | "custom">("25-5");
@@ -258,6 +308,7 @@ export default function TimerPage() {
   const lastPullAtRef = useRef<number>(0);
   const wasFocusRunningRef = useRef(false);
   const dailyGoalCelebratedRef = useRef(false);
+  const subjectGoalCelebratedRef = useRef<string | null>(null);
   const isProRef = useRef(false);
   const liveExtAppsRef = useRef<TrackedAppEntry[]>([]);
   const sessionBaselineRef = useRef<ScreenTimeBaseline | null>(null);
@@ -332,24 +383,95 @@ export default function TimerPage() {
   const activeDirection: TimerDirection =
     timerMode === "pomodoro" ? pomodoroDirection : stopwatchDirection;
 
+  const activeStudySeconds =
+    timerMode === "pomodoro" && pomodoroPhase === "break" ? 0 : seconds;
+
   const dailyGoalSeconds = Math.max(60, dailyGoalMinutes * 60);
   const remainingDailyGoalBeforeSession = Math.max(
     0,
     dailyGoalSeconds - todayPriorSeconds
   );
-  const stopwatchCountdownSeconds = Math.max(
+  const dailyGoalCountdownSeconds = Math.max(
     0,
-    remainingDailyGoalBeforeSession - seconds
+    remainingDailyGoalBeforeSession - activeStudySeconds
   );
-  const stopwatchOverGoalSeconds = Math.max(
+  const dailyGoalOverSeconds = Math.max(
     0,
-    todayPriorSeconds + seconds - dailyGoalSeconds
+    todayPriorSeconds + activeStudySeconds - dailyGoalSeconds
   );
-  const isDailyGoalReached = todayPriorSeconds + seconds >= dailyGoalSeconds;
+  const isDailyGoalReached =
+    todayPriorSeconds + activeStudySeconds >= dailyGoalSeconds;
   const dailyGoalProgressPercent =
     dailyGoalSeconds > 0
-      ? Math.min(100, ((todayPriorSeconds + seconds) / dailyGoalSeconds) * 100)
+      ? Math.min(
+          100,
+          ((todayPriorSeconds + activeStudySeconds) / dailyGoalSeconds) * 100
+        )
       : 0;
+
+  const examDailyPlan = useMemo(
+    () =>
+      computeExamDailyPlan({
+        exams,
+        subjectTotals,
+        todaySubjectTotals,
+        isPro,
+        prefs: examPlannerPrefs,
+        getDaysRemaining: getExamDaysRemaining,
+      }),
+    [exams, subjectTotals, todaySubjectTotals, isPro, examPlannerPrefs]
+  );
+
+  const matchingSubjectPlanItems = useMemo(
+    () =>
+      selectedSubject
+        ? examDailyPlan.includedItems.filter(
+            (item) =>
+              item.exam.subject === selectedSubject &&
+              item.todayTargetMinutes > 0
+          )
+        : [],
+    [examDailyPlan, selectedSubject]
+  );
+
+  const activeSubjectPlanItem = matchingSubjectPlanItems[0] ?? null;
+  const subjectTargetMinutes = matchingSubjectPlanItems.reduce(
+    (sum, item) => sum + item.todayTargetMinutes,
+    0
+  );
+  const hasSubjectGoal = subjectTargetMinutes > 0;
+  const subjectGoalSeconds = hasSubjectGoal ? subjectTargetMinutes * 60 : 0;
+  const subjectPriorSeconds = selectedSubject
+    ? todaySubjectTotals[selectedSubject] || 0
+    : 0;
+  const remainingSubjectGoalBeforeSession = hasSubjectGoal
+    ? Math.max(0, subjectGoalSeconds - subjectPriorSeconds)
+    : 0;
+  const subjectCountdownSeconds = hasSubjectGoal
+    ? Math.max(0, remainingSubjectGoalBeforeSession - activeStudySeconds)
+    : 0;
+  const subjectOverGoalSeconds = hasSubjectGoal
+    ? Math.max(
+        0,
+        subjectPriorSeconds + activeStudySeconds - subjectGoalSeconds
+      )
+    : 0;
+  const isSubjectGoalReached =
+    hasSubjectGoal &&
+    subjectPriorSeconds + activeStudySeconds >= subjectGoalSeconds;
+  const subjectGoalProgressPercent =
+    hasSubjectGoal && subjectGoalSeconds > 0
+      ? Math.min(
+          100,
+          ((subjectPriorSeconds + activeStudySeconds) / subjectGoalSeconds) *
+            100
+        )
+      : 0;
+
+  const isSubjectCountdownPriority =
+    timerMode === "stopwatch" &&
+    activeDirection === "count_down" &&
+    hasSubjectGoal;
 
   const displaySeconds =
     timerMode === "pomodoro"
@@ -357,8 +479,17 @@ export default function TimerPage() {
         ? Math.min(targetPomodoroSeconds, seconds)
         : Math.max(0, targetPomodoroSeconds - seconds)
       : activeDirection === "count_down"
-        ? stopwatchCountdownSeconds
+        ? hasSubjectGoal
+          ? subjectCountdownSeconds
+          : dailyGoalCountdownSeconds
         : seconds;
+
+  const activeOverGoalSeconds =
+    timerMode === "stopwatch" && activeDirection === "count_down"
+      ? hasSubjectGoal
+        ? subjectOverGoalSeconds
+        : dailyGoalOverSeconds
+      : 0;
 
   const pomodoroProgressPercent =
     timerMode === "pomodoro" && targetPomodoroSeconds > 0
@@ -738,10 +869,13 @@ export default function TimerPage() {
         return;
       }
 
+      setExamPlannerPrefs(loadExamPlannerPrefs(user.id));
+
       const startOfToday = new Date();
       startOfToday.setHours(0, 0, 0, 0);
+      const startOfTodayMs = startOfToday.getTime();
 
-      const [fullRes, profileGoalRes, todaySessRes] = await Promise.all([
+      const [fullRes, profileGoalRes, allSessRes, examsRes] = await Promise.all([
         supabase
           .from("subjects")
           .select("name, color")
@@ -754,9 +888,13 @@ export default function TimerPage() {
           .maybeSingle(),
         supabase
           .from("study_sessions")
-          .select("duration")
+          .select("subject, duration, created_at")
+          .eq("user_id", user.id),
+        supabase
+          .from("exams")
+          .select("id, title, subject, exam_date, target_hours")
           .eq("user_id", user.id)
-          .gte("created_at", startOfToday.toISOString()),
+          .order("exam_date", { ascending: true }),
       ]);
 
       if (
@@ -767,12 +905,91 @@ export default function TimerPage() {
         setDailyGoalMinutes(profileGoalRes.data.daily_goal_minutes);
       }
 
-      if (!todaySessRes.error && Array.isArray(todaySessRes.data)) {
-        const summed = todaySessRes.data.reduce(
-          (sum, row) => sum + Math.max(0, Number(row.duration) || 0),
-          0
+      if (!allSessRes.error && Array.isArray(allSessRes.data)) {
+        let summedToday = 0;
+        const totals: Record<string, number> = {};
+        const todayTotals: Record<string, number> = {};
+
+        for (const row of allSessRes.data) {
+          const dur = Math.max(0, Number(row.duration) || 0);
+          const subj = typeof row.subject === "string" ? row.subject : "";
+          if (subj) {
+            totals[subj] = (totals[subj] || 0) + dur;
+          }
+          const createdMs = row.created_at
+            ? new Date(row.created_at).getTime()
+            : 0;
+          if (createdMs >= startOfTodayMs) {
+            summedToday += dur;
+            if (subj) {
+              todayTotals[subj] = (todayTotals[subj] || 0) + dur;
+            }
+          }
+        }
+
+        setTodayPriorSeconds(summedToday);
+        setSubjectTotals(totals);
+        setTodaySubjectTotals(todayTotals);
+      }
+
+      const localTargets = readLocalExamTargets(user.id);
+      if (!examsRes.error && Array.isArray(examsRes.data)) {
+        setExams(
+          examsRes.data.map((row) => ({
+            id: Number(row.id),
+            title: String(row.title || ""),
+            subject: String(row.subject || ""),
+            exam_date: String(row.exam_date || ""),
+            target_hours:
+              typeof row.target_hours === "number"
+                ? row.target_hours
+                : localTargets[String(row.id)] ?? null,
+          }))
         );
-        setTodayPriorSeconds(summed);
+      } else if (
+        examsRes.error &&
+        examsRes.error.message.includes("target_hours")
+      ) {
+        const fallbackExamsRes = await supabase
+          .from("exams")
+          .select("id, title, subject, exam_date")
+          .eq("user_id", user.id)
+          .order("exam_date", { ascending: true });
+
+        if (!fallbackExamsRes.error && Array.isArray(fallbackExamsRes.data)) {
+          setExams(
+            fallbackExamsRes.data.map((row) => ({
+              id: Number(row.id),
+              title: String(row.title || ""),
+              subject: String(row.subject || ""),
+              exam_date: String(row.exam_date || ""),
+              target_hours: localTargets[String(row.id)] ?? null,
+            }))
+          );
+        }
+      } else if (typeof window !== "undefined") {
+        try {
+          const rawLocalExams = localStorage.getItem(`studyExams_${user.id}`);
+          if (rawLocalExams) {
+            const parsed = JSON.parse(rawLocalExams);
+            if (Array.isArray(parsed)) {
+              setExams(
+                parsed.map((row) => ({
+                  id: Number(row.id),
+                  title: String(row.title || ""),
+                  subject: String(row.subject || ""),
+                  exam_date: String(row.exam_date || ""),
+                  target_hours:
+                    typeof row.target_hours === "number"
+                      ? row.target_hours
+                      : localTargets[String(row.id)] ?? null,
+                }))
+              );
+            }
+          }
+        } catch {
+          // Ignore malformed local exam cache
+        }
       }
 
       let subjectRows: { name: string; color?: string | null }[] = [];
@@ -1063,6 +1280,19 @@ export default function TimerPage() {
 
             const msg = `Focus block complete (${focusMinutes}m saved)! Time for a ${breakMinutes}m break.`;
             setStatusBanner(msg);
+
+            if (finishedSubject) {
+              setSubjectTotals((prev) => ({
+                ...prev,
+                [finishedSubject]:
+                  (prev[finishedSubject] || 0) + completedDurationSeconds,
+              }));
+              setTodaySubjectTotals((prev) => ({
+                ...prev,
+                [finishedSubject]:
+                  (prev[finishedSubject] || 0) + completedDurationSeconds,
+              }));
+            }
 
             if (report) {
               setTodayPriorSeconds(report.todayStudySeconds);
@@ -1450,6 +1680,17 @@ export default function TimerPage() {
       sessionBaselineRef.current = null;
       clearSessionBaseline();
 
+      if (finishedSubject) {
+        setSubjectTotals((prev) => ({
+          ...prev,
+          [finishedSubject]: (prev[finishedSubject] || 0) + finalSeconds,
+        }));
+        setTodaySubjectTotals((prev) => ({
+          ...prev,
+          [finishedSubject]: (prev[finishedSubject] || 0) + finalSeconds,
+        }));
+      }
+
       if (report) {
         setTodayPriorSeconds(report.todayStudySeconds);
         setDailyGoalMinutes(
@@ -1495,6 +1736,37 @@ export default function TimerPage() {
     isRunning,
     isDailyGoalReached,
     remainingDailyGoalBeforeSession,
+    toast,
+  ]);
+
+  useEffect(() => {
+    if (!hasSubjectGoal || !isSubjectGoalReached) {
+      if (!isSubjectGoalReached) {
+        subjectGoalCelebratedRef.current = null;
+      }
+      return;
+    }
+
+    if (
+      timerMode === "stopwatch" &&
+      isRunning &&
+      remainingSubjectGoalBeforeSession > 0 &&
+      subjectGoalCelebratedRef.current !== selectedSubject
+    ) {
+      subjectGoalCelebratedRef.current = selectedSubject;
+      playCompletionChime();
+      toast.success(
+        `🎯 ${selectedSubject} goal reached!`,
+        "Subject daily target complete — keep going or tap Finish."
+      );
+    }
+  }, [
+    timerMode,
+    isRunning,
+    hasSubjectGoal,
+    isSubjectGoalReached,
+    remainingSubjectGoalBeforeSession,
+    selectedSubject,
     toast,
   ]);
 
@@ -1811,10 +2083,100 @@ export default function TimerPage() {
               </button>
             </div>
 
-            {activeDirection === "count_down" && stopwatchOverGoalSeconds > 0 && (
+            {activeDirection === "count_down" && activeOverGoalSeconds > 0 && (
               <p className="font-mono text-xs font-medium text-emerald-300 tabular-nums">
-                +{formatTime(stopwatchOverGoalSeconds)} over goal 🎉
+                +{formatTime(activeOverGoalSeconds)} over goal 🎉
               </p>
+            )}
+
+            {activeDirection === "count_down" && (
+              <div className="mt-1.5 w-full max-w-xs space-y-2 rounded-2xl border border-white/10 bg-[#111113]/90 px-3.5 py-2.5 text-left">
+                {timerMode === "pomodoro" ? (
+                  <>
+                    <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
+                      <span className="truncate font-medium text-white/80">
+                        {isBreakPhase ? "Break Session" : "Session Goal"}
+                      </span>
+                      <span className="shrink-0 font-mono text-white/55">
+                        {formatTime(seconds)} / {formatTime(targetPomodoroSeconds)}
+                      </span>
+                    </div>
+                    {hasSubjectGoal && !isBreakPhase && (
+                      <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
+                        <span className="truncate text-white/55">
+                          {selectedSubject}
+                        </span>
+                        <span className="shrink-0 font-mono text-white/65">
+                          {isSubjectGoalReached
+                            ? "Goal met 🎉"
+                            : `${formatTime(subjectCountdownSeconds)} left`}
+                        </span>
+                      </div>
+                    )}
+                  </>
+                ) : hasSubjectGoal ? (
+                  <>
+                    <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
+                      <span className="truncate font-medium text-white/85">
+                        {selectedSubject} Goal
+                      </span>
+                      <span className="shrink-0 font-mono text-white/60">
+                        {isSubjectGoalReached
+                          ? "Complete 🎉"
+                          : `${formatTime(subjectCountdownSeconds)} left`}{" "}
+                        · {formatReportDuration(subjectGoalSeconds)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
+                      <span className="text-white/50">Session elapsed</span>
+                      <span className="font-mono text-white/75">
+                        {formatTime(seconds)}
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
+                    <span className="font-medium text-white/80">
+                      Current Session
+                    </span>
+                    <span className="font-mono text-white/65">
+                      {formatTime(seconds)}
+                    </span>
+                  </div>
+                )}
+
+                <div className="border-t border-white/10 pt-2">
+                  <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
+                    <span className="text-white/55">
+                      Whole Day Goal ({formatReportDuration(dailyGoalSeconds)})
+                    </span>
+                    <span
+                      className={`shrink-0 font-mono font-medium ${
+                        isDailyGoalReached
+                          ? "text-emerald-300"
+                          : "text-white/80"
+                      }`}
+                    >
+                      {isDailyGoalReached
+                        ? dailyGoalOverSeconds > 0
+                          ? `+${formatTime(dailyGoalOverSeconds)}`
+                          : "Goal met"
+                        : `${formatTime(dailyGoalCountdownSeconds)} left`}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-white/10">
+                    <div
+                      className="h-full rounded-full transition-all"
+                      style={{
+                        width: `${dailyGoalProgressPercent}%`,
+                        backgroundColor: isDailyGoalReached
+                          ? "#34d399"
+                          : selectedColor,
+                      }}
+                    />
+                  </div>
+                </div>
+              </div>
             )}
           </div>
 
@@ -2407,6 +2769,23 @@ export default function TimerPage() {
             <p className="mb-2 text-xs font-semibold uppercase tracking-widest text-emerald-400">
               Break Time
             </p>
+          ) : isSubjectCountdownPriority ? (
+            isSubjectGoalReached ? (
+              <p className="mb-2 inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
+                {selectedSubject} Goal Complete 🎉
+              </p>
+            ) : (
+              <p className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-white/5 px-2.5 py-0.5 text-[11px] font-medium text-white/75">
+                <span
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{ backgroundColor: selectedColor }}
+                />
+                {selectedSubject} Goal · {formatReportDuration(subjectGoalSeconds)}
+                {activeSubjectPlanItem && activeSubjectPlanItem.daysLeft >= 0
+                  ? ` (${activeSubjectPlanItem.daysLeft === 0 ? "Exam today" : `${activeSubjectPlanItem.daysLeft}d to exam`})`
+                  : ""}
+              </p>
+            )
           ) : timerMode === "stopwatch" &&
             activeDirection === "count_down" &&
             isDailyGoalReached ? (
@@ -2460,34 +2839,120 @@ export default function TimerPage() {
               <p className="mt-2 text-[11px] text-white/45 tabular-nums">
                 {activeDirection === "count_up"
                   ? `Goal: ${formatTime(targetPomodoroSeconds)} · ${Math.round(pomodoroProgressPercent)}% complete`
-                  : `Block target: ${formatTime(targetPomodoroSeconds)} · ${formatTime(seconds)} elapsed`}
+                  : `Session Goal: ${formatTime(targetPomodoroSeconds)} · Elapsed: ${formatTime(seconds)}`}
               </p>
             </div>
           ) : (
             <div className="mx-auto mt-5 max-w-xs">
-              <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
-                <div
-                  className="h-full rounded-full transition-all"
-                  style={{
-                    width: `${dailyGoalProgressPercent}%`,
-                    backgroundColor: isDailyGoalReached ? "#34d399" : selectedColor,
-                  }}
-                />
-              </div>
-              <p className="mt-2 text-[11px] text-white/50 tabular-nums">
-                Goal: {formatReportDuration(dailyGoalSeconds)}
-                {" · "}
-                {isDailyGoalReached
-                  ? stopwatchOverGoalSeconds > 0
-                    ? `+${formatTime(stopwatchOverGoalSeconds)} over goal`
-                    : "Goal reached!"
-                  : `${formatReportDuration(stopwatchCountdownSeconds)} left`}
-                {activeDirection === "count_down" && seconds > 0
-                  ? ` · Session: ${formatTime(seconds)}`
-                  : ""}
-              </p>
+              {isSubjectCountdownPriority ? (
+                <>
+                  <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
+                    <div
+                      className="h-full rounded-full transition-all"
+                      style={{
+                        width: `${subjectGoalProgressPercent}%`,
+                        backgroundColor: isSubjectGoalReached
+                          ? "#34d399"
+                          : selectedColor,
+                      }}
+                    />
+                  </div>
+                  <p className="mt-2 text-[11px] text-white/55 tabular-nums">
+                    Subject Goal: {formatReportDuration(subjectGoalSeconds)}
+                    {" · "}
+                    {isSubjectGoalReached
+                      ? subjectOverGoalSeconds > 0
+                        ? `+${formatTime(subjectOverGoalSeconds)} over goal`
+                        : "Goal reached!"
+                      : `${formatReportDuration(subjectCountdownSeconds)} left`}
+                    {seconds > 0 ? ` · Session: ${formatTime(seconds)}` : ""}
+                  </p>
+                </>
+              ) : (
+                <>
+                  <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
+                    <div
+                      className="h-full rounded-full transition-all"
+                      style={{
+                        width: `${dailyGoalProgressPercent}%`,
+                        backgroundColor: isDailyGoalReached
+                          ? "#34d399"
+                          : selectedColor,
+                      }}
+                    />
+                  </div>
+                  <p className="mt-2 text-[11px] text-white/50 tabular-nums">
+                    Whole Day Goal: {formatReportDuration(dailyGoalSeconds)}
+                    {" · "}
+                    {isDailyGoalReached
+                      ? dailyGoalOverSeconds > 0
+                        ? `+${formatTime(dailyGoalOverSeconds)} over goal`
+                        : "Goal reached!"
+                      : `${formatReportDuration(dailyGoalCountdownSeconds)} left`}
+                  </p>
+                  {activeDirection === "count_down" && (
+                    <div className="mt-2.5 flex items-center justify-between rounded-xl border border-white/10 bg-[#09090b]/80 px-3 py-1.5 text-[11px] tabular-nums">
+                      <span className="text-white/55">Current Session</span>
+                      <span className="font-mono font-medium text-white/85">
+                        {formatTime(seconds)}
+                      </span>
+                    </div>
+                  )}
+                </>
+              )}
             </div>
           )}
+
+          {activeDirection === "count_down" &&
+            (timerMode === "pomodoro" || isSubjectCountdownPriority) && (
+              <div className="mx-auto mt-3 max-w-xs rounded-xl border border-white/10 bg-[#09090b]/80 px-3 py-2 text-left">
+                <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
+                  <span className="text-white/60">
+                    Whole Day Goal · {formatReportDuration(dailyGoalSeconds)}
+                  </span>
+                  <span
+                    className={`font-mono font-medium ${
+                      isDailyGoalReached ? "text-emerald-300" : "text-white/85"
+                    }`}
+                  >
+                    {isDailyGoalReached
+                      ? dailyGoalOverSeconds > 0
+                        ? `+${formatTime(dailyGoalOverSeconds)} over`
+                        : "Goal met 🎉"
+                      : `${formatTime(dailyGoalCountdownSeconds)} left`}
+                  </span>
+                </div>
+                <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-white/10">
+                  <div
+                    className="h-full rounded-full transition-all"
+                    style={{
+                      width: `${dailyGoalProgressPercent}%`,
+                      backgroundColor: isDailyGoalReached
+                        ? "#34d399"
+                        : selectedColor,
+                    }}
+                  />
+                </div>
+                <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-white/45 tabular-nums">
+                  <span>
+                    {formatReportDuration(
+                      todayPriorSeconds + activeStudySeconds
+                    )}{" "}
+                    / {formatReportDuration(dailyGoalSeconds)} today
+                  </span>
+                  {timerMode === "pomodoro" &&
+                    hasSubjectGoal &&
+                    !isBreakPhase && (
+                      <span className="truncate">
+                        {selectedSubject}:{" "}
+                        {isSubjectGoalReached
+                          ? "met"
+                          : `${formatReportDuration(subjectCountdownSeconds)} left`}
+                      </span>
+                    )}
+                </div>
+              </div>
+            )}
         </div>
 
         {/* Single-Row Balanced Controls (Aligned with Session Pod) */}
