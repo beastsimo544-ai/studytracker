@@ -1,8 +1,8 @@
 {
-  "version": "1.6.0",
-  "buildCode": 14,
+  "version": "1.6.1",
+  "buildCode": 15,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Added StudyTracker PC Guard (native Windows desktop app) to scan games, movies, apps & browsers all day and during active focus timers with Pro Strict Shield, Dashboard sync & /download support.",
-  "releasedAt": "2026-12-04T16:13:00Z"
+  "notes": "Added 0 -> Goal and Goal -> 0 direction toggle on the Study Timer across Stopwatch (Daily Goal), Pomodoro, and Minimal Focus Mode.",
+  "releasedAt": "2026-12-06T10:28:00Z"
 }

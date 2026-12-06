@@ -47,6 +47,9 @@ import {
 
 type TimerMode = "stopwatch" | "pomodoro";
 type PomodoroPhase = "focus" | "break";
+type TimerDirection = "count_up" | "count_down";
+
+const TIMER_DIRECTION_STORAGE_KEY = "studytracker_timer_direction_v1";
 type StudyTask = {
   id: string;
   text: string;
@@ -205,6 +208,12 @@ export default function TimerPage() {
 
   const [timerMode, setTimerMode] = useState<TimerMode>("stopwatch");
   const [pomodoroPhase, setPomodoroPhase] = useState<PomodoroPhase>("focus");
+  const [stopwatchDirection, setStopwatchDirection] =
+    useState<TimerDirection>("count_up");
+  const [pomodoroDirection, setPomodoroDirection] =
+    useState<TimerDirection>("count_down");
+  const [dailyGoalMinutes, setDailyGoalMinutes] = useState(120);
+  const [todayPriorSeconds, setTodayPriorSeconds] = useState(0);
   const [focusMinutes, setFocusMinutes] = useState(25);
   const [breakMinutes, setBreakMinutes] = useState(5);
   const [preset, setPreset] = useState<"25-5" | "50-10" | "custom">("25-5");
@@ -248,6 +257,7 @@ export default function TimerPage() {
   const pendingCloudPayloadRef = useRef<StoredTaskState | null>(null);
   const lastPullAtRef = useRef<number>(0);
   const wasFocusRunningRef = useRef(false);
+  const dailyGoalCelebratedRef = useRef(false);
   const isProRef = useRef(false);
   const liveExtAppsRef = useRef<TrackedAppEntry[]>([]);
   const sessionBaselineRef = useRef<ScreenTimeBaseline | null>(null);
@@ -319,15 +329,68 @@ export default function TimerPage() {
   const targetPomodoroSeconds =
     (pomodoroPhase === "focus" ? focusMinutes : breakMinutes) * 60;
 
+  const activeDirection: TimerDirection =
+    timerMode === "pomodoro" ? pomodoroDirection : stopwatchDirection;
+
+  const dailyGoalSeconds = Math.max(60, dailyGoalMinutes * 60);
+  const remainingDailyGoalBeforeSession = Math.max(
+    0,
+    dailyGoalSeconds - todayPriorSeconds
+  );
+  const stopwatchCountdownSeconds = Math.max(
+    0,
+    remainingDailyGoalBeforeSession - seconds
+  );
+  const stopwatchOverGoalSeconds = Math.max(
+    0,
+    todayPriorSeconds + seconds - dailyGoalSeconds
+  );
+  const isDailyGoalReached = todayPriorSeconds + seconds >= dailyGoalSeconds;
+  const dailyGoalProgressPercent =
+    dailyGoalSeconds > 0
+      ? Math.min(100, ((todayPriorSeconds + seconds) / dailyGoalSeconds) * 100)
+      : 0;
+
   const displaySeconds =
     timerMode === "pomodoro"
-      ? Math.max(0, targetPomodoroSeconds - seconds)
-      : seconds;
+      ? activeDirection === "count_up"
+        ? Math.min(targetPomodoroSeconds, seconds)
+        : Math.max(0, targetPomodoroSeconds - seconds)
+      : activeDirection === "count_down"
+        ? stopwatchCountdownSeconds
+        : seconds;
 
   const pomodoroProgressPercent =
     timerMode === "pomodoro" && targetPomodoroSeconds > 0
       ? Math.min(100, (seconds / targetPomodoroSeconds) * 100)
       : 0;
+
+  const handleChangeTimerDirection = (next: TimerDirection) => {
+    const nextStopwatch =
+      timerMode === "stopwatch" ? next : stopwatchDirection;
+    const nextPomodoro =
+      timerMode === "pomodoro" ? next : pomodoroDirection;
+
+    if (timerMode === "pomodoro") {
+      setPomodoroDirection(next);
+    } else {
+      setStopwatchDirection(next);
+    }
+
+    if (typeof window !== "undefined") {
+      try {
+        localStorage.setItem(
+          TIMER_DIRECTION_STORAGE_KEY,
+          JSON.stringify({
+            stopwatch: nextStopwatch,
+            pomodoro: nextPomodoro,
+          })
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
+    }
+  };
 
   const selectedColor = selectedSubject
     ? resolveSubjectColor(selectedSubject, colorBySubject)
@@ -524,6 +587,30 @@ export default function TimerPage() {
     const initTimerAndSubjects = async () => {
       await Promise.resolve();
 
+      try {
+        const rawDir = localStorage.getItem(TIMER_DIRECTION_STORAGE_KEY);
+        if (rawDir) {
+          const parsedDir = JSON.parse(rawDir) as {
+            stopwatch?: string;
+            pomodoro?: string;
+          };
+          if (
+            parsedDir.stopwatch === "count_up" ||
+            parsedDir.stopwatch === "count_down"
+          ) {
+            setStopwatchDirection(parsedDir.stopwatch);
+          }
+          if (
+            parsedDir.pomodoro === "count_up" ||
+            parsedDir.pomodoro === "count_down"
+          ) {
+            setPomodoroDirection(parsedDir.pomodoro);
+          }
+        }
+      } catch {
+        // Ignore malformed direction preferences
+      }
+
       let savedSubject = "";
       let hasSavedProgress = false;
 
@@ -651,11 +738,42 @@ export default function TimerPage() {
         return;
       }
 
-      const fullRes = await supabase
-        .from("subjects")
-        .select("name, color")
-        .eq("user_id", user.id)
-        .order("created_at", { ascending: true });
+      const startOfToday = new Date();
+      startOfToday.setHours(0, 0, 0, 0);
+
+      const [fullRes, profileGoalRes, todaySessRes] = await Promise.all([
+        supabase
+          .from("subjects")
+          .select("name, color")
+          .eq("user_id", user.id)
+          .order("created_at", { ascending: true }),
+        supabase
+          .from("profiles")
+          .select("daily_goal_minutes")
+          .eq("user_id", user.id)
+          .maybeSingle(),
+        supabase
+          .from("study_sessions")
+          .select("duration")
+          .eq("user_id", user.id)
+          .gte("created_at", startOfToday.toISOString()),
+      ]);
+
+      if (
+        !profileGoalRes.error &&
+        typeof profileGoalRes.data?.daily_goal_minutes === "number" &&
+        profileGoalRes.data.daily_goal_minutes > 0
+      ) {
+        setDailyGoalMinutes(profileGoalRes.data.daily_goal_minutes);
+      }
+
+      if (!todaySessRes.error && Array.isArray(todaySessRes.data)) {
+        const summed = todaySessRes.data.reduce(
+          (sum, row) => sum + Math.max(0, Number(row.duration) || 0),
+          0
+        );
+        setTodayPriorSeconds(summed);
+      }
 
       let subjectRows: { name: string; color?: string | null }[] = [];
 
@@ -947,8 +1065,13 @@ export default function TimerPage() {
             setStatusBanner(msg);
 
             if (report) {
+              setTodayPriorSeconds(report.todayStudySeconds);
+              setDailyGoalMinutes(
+                Math.max(1, Math.round(report.dailyGoalSeconds / 60))
+              );
               setSessionReport(report);
             } else {
+              setTodayPriorSeconds((prev) => prev + completedDurationSeconds);
               toast.success(
                 "🍅 Focus Block Saved!",
                 `Take a ${breakMinutes}m break.`
@@ -1328,8 +1451,13 @@ export default function TimerPage() {
       clearSessionBaseline();
 
       if (report) {
+        setTodayPriorSeconds(report.todayStudySeconds);
+        setDailyGoalMinutes(
+          Math.max(1, Math.round(report.dailyGoalSeconds / 60))
+        );
         setSessionReport(report);
       } else {
+        setTodayPriorSeconds((prev) => prev + finalSeconds);
         toast.success(
           "Study session saved!",
           `${finishedSubject} · ${formatTime(finalSeconds)}`
@@ -1342,6 +1470,33 @@ export default function TimerPage() {
       setIsSaving(false);
     }
   };
+
+  useEffect(() => {
+    if (!isDailyGoalReached) {
+      dailyGoalCelebratedRef.current = false;
+      return;
+    }
+
+    if (
+      timerMode === "stopwatch" &&
+      isRunning &&
+      remainingDailyGoalBeforeSession > 0 &&
+      !dailyGoalCelebratedRef.current
+    ) {
+      dailyGoalCelebratedRef.current = true;
+      playCompletionChime();
+      toast.success(
+        "🎯 Daily study goal reached!",
+        "Keep going or tap Finish to save your session."
+      );
+    }
+  }, [
+    timerMode,
+    isRunning,
+    isDailyGoalReached,
+    remainingDailyGoalBeforeSession,
+    toast,
+  ]);
 
   useEffect(() => {
     const label =
@@ -1626,9 +1781,42 @@ export default function TimerPage() {
             </div>
           )}
 
-          <p className="my-10 font-mono text-5xl font-bold tracking-tight tabular-nums sm:my-14 sm:text-7xl">
-            {formatTime(seconds)}
+          <p className="mt-10 font-mono text-5xl font-bold tracking-tight tabular-nums sm:mt-14 sm:text-7xl">
+            {formatTime(displaySeconds)}
           </p>
+
+          <div className="mb-8 mt-4 flex flex-col items-center gap-2 sm:mb-10">
+            <div className="inline-flex rounded-full border border-white/10 bg-[#111113] p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => handleChangeTimerDirection("count_up")}
+                className={`rounded-full px-3 py-1 font-medium transition ${
+                  activeDirection === "count_up"
+                    ? "bg-white text-black"
+                    : "text-white/55 hover:text-white"
+                }`}
+              >
+                0 &rarr; Goal
+              </button>
+              <button
+                type="button"
+                onClick={() => handleChangeTimerDirection("count_down")}
+                className={`rounded-full px-3 py-1 font-medium transition ${
+                  activeDirection === "count_down"
+                    ? "bg-white text-black"
+                    : "text-white/55 hover:text-white"
+                }`}
+              >
+                Goal &rarr; 0
+              </button>
+            </div>
+
+            {activeDirection === "count_down" && stopwatchOverGoalSeconds > 0 && (
+              <p className="font-mono text-xs font-medium text-emerald-300 tabular-nums">
+                +{formatTime(stopwatchOverGoalSeconds)} over goal 🎉
+              </p>
+            )}
+          </div>
 
           <div className="mx-auto grid max-w-sm grid-cols-[1fr_1.35fr_1fr] gap-2.5">
             <button
@@ -2214,26 +2402,90 @@ export default function TimerPage() {
         )}
 
         {/* Proportioned Timer Readout */}
-        <div className="py-9 text-center sm:py-12">
-          {isBreakPhase && (
+        <div className="py-8 text-center sm:py-10">
+          {isBreakPhase ? (
             <p className="mb-2 text-xs font-semibold uppercase tracking-widest text-emerald-400">
               Break Time
             </p>
-          )}
+          ) : timerMode === "stopwatch" &&
+            activeDirection === "count_down" &&
+            isDailyGoalReached ? (
+            <p className="mb-2 inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
+              Daily Goal Complete 🎉
+            </p>
+          ) : null}
+
+          <div className="mb-3 flex justify-center">
+            <div className="inline-flex rounded-xl border border-white/10 bg-[#09090b] p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => handleChangeTimerDirection("count_up")}
+                className={`rounded-lg px-2.5 py-1 font-medium transition ${
+                  activeDirection === "count_up"
+                    ? "bg-white text-black"
+                    : "text-white/55 hover:text-white"
+                }`}
+              >
+                0 &rarr; Goal
+              </button>
+              <button
+                type="button"
+                onClick={() => handleChangeTimerDirection("count_down")}
+                className={`rounded-lg px-2.5 py-1 font-medium transition ${
+                  activeDirection === "count_down"
+                    ? "bg-white text-black"
+                    : "text-white/55 hover:text-white"
+                }`}
+              >
+                Goal &rarr; 0
+              </button>
+            </div>
+          </div>
 
           <p className="font-mono text-5xl font-bold tracking-tight tabular-nums sm:text-7xl">
             {formatTime(displaySeconds)}
           </p>
 
-          {timerMode === "pomodoro" && (
-            <div className="mx-auto mt-5 h-1.5 max-w-xs overflow-hidden rounded-full bg-white/10">
-              <div
-                className="h-full rounded-full transition-all"
-                style={{
-                  width: `${pomodoroProgressPercent}%`,
-                  backgroundColor: isBreakPhase ? "#34d399" : selectedColor,
-                }}
-              />
+          {timerMode === "pomodoro" ? (
+            <div className="mx-auto mt-5 max-w-xs">
+              <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
+                <div
+                  className="h-full rounded-full transition-all"
+                  style={{
+                    width: `${pomodoroProgressPercent}%`,
+                    backgroundColor: isBreakPhase ? "#34d399" : selectedColor,
+                  }}
+                />
+              </div>
+              <p className="mt-2 text-[11px] text-white/45 tabular-nums">
+                {activeDirection === "count_up"
+                  ? `Goal: ${formatTime(targetPomodoroSeconds)} · ${Math.round(pomodoroProgressPercent)}% complete`
+                  : `Block target: ${formatTime(targetPomodoroSeconds)} · ${formatTime(seconds)} elapsed`}
+              </p>
+            </div>
+          ) : (
+            <div className="mx-auto mt-5 max-w-xs">
+              <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
+                <div
+                  className="h-full rounded-full transition-all"
+                  style={{
+                    width: `${dailyGoalProgressPercent}%`,
+                    backgroundColor: isDailyGoalReached ? "#34d399" : selectedColor,
+                  }}
+                />
+              </div>
+              <p className="mt-2 text-[11px] text-white/50 tabular-nums">
+                Goal: {formatReportDuration(dailyGoalSeconds)}
+                {" · "}
+                {isDailyGoalReached
+                  ? stopwatchOverGoalSeconds > 0
+                    ? `+${formatTime(stopwatchOverGoalSeconds)} over goal`
+                    : "Goal reached!"
+                  : `${formatReportDuration(stopwatchCountdownSeconds)} left`}
+                {activeDirection === "count_down" && seconds > 0
+                  ? ` · Session: ${formatTime(seconds)}`
+                  : ""}
+              </p>
             </div>
           )}
         </div>
