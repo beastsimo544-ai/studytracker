@@ -233,10 +233,26 @@ public class ScreenTimePlugin extends Plugin {
             }
         }
 
+        ArrayList<String> allowedList = new ArrayList<>();
+        JSArray allowedArr = call.getArray("allowedPackages");
+        if (allowedArr != null) {
+            for (int i = 0; i < allowedArr.length(); i++) {
+                try {
+                    String val = allowedArr.getString(i);
+                    if (val != null && !val.trim().isEmpty()) {
+                        allowedList.add(val.trim());
+                    }
+                } catch (JSONException ignored) {
+                    // Skip invalid entry
+                }
+            }
+        }
+
         Intent intent = new Intent(context, FocusBlockerService.class);
         intent.setAction(FocusBlockerService.ACTION_START);
         intent.putExtra(FocusBlockerService.EXTRA_SUBJECT, subject);
         intent.putStringArrayListExtra(FocusBlockerService.EXTRA_CUSTOM_PACKAGES, customList);
+        intent.putStringArrayListExtra(FocusBlockerService.EXTRA_ALLOWED_PACKAGES, allowedList);
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

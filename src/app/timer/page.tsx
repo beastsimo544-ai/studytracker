@@ -58,6 +58,56 @@ type TimerDirection = "count_up" | "count_down";
 
 const TIMER_DIRECTION_STORAGE_KEY = "studytracker_timer_direction_v1";
 
+function toLocalDayKey(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function resolveLockedSessionCreatedAt(
+  sessionStartMs: number,
+  finishMs: number
+): {
+  createdAtIso: string;
+  isStartDayToday: boolean;
+  startDayLabel: string;
+} {
+  const startDate = new Date(sessionStartMs);
+  const finishDate = new Date(finishMs);
+  const startDayKey = toLocalDayKey(startDate);
+  const finishDayKey = toLocalDayKey(finishDate);
+  const startDayLabel = startDate.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+  });
+
+  if (startDayKey === finishDayKey) {
+    return {
+      createdAtIso: finishDate.toISOString(),
+      isStartDayToday: true,
+      startDayLabel,
+    };
+  }
+
+  // Lock sessions that cross midnight to the end of the local day they started in
+  const lockedEndOfStartDay = new Date(
+    startDate.getFullYear(),
+    startDate.getMonth(),
+    startDate.getDate(),
+    23,
+    59,
+    59,
+    0
+  );
+
+  return {
+    createdAtIso: lockedEndOfStartDay.toISOString(),
+    isStartDayToday: false,
+    startDayLabel,
+  };
+}
+
 function getExamDaysRemaining(examDateStr: string): number {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(examDateStr);
   if (!match) return 999;
@@ -226,6 +276,7 @@ async function insertSessionWithOptionalNote(payload: {
   subject: string;
   duration: number;
   note: string | null;
+  created_at?: string;
 }) {
   if (payload.note) {
     const withNote = await supabase.from("study_sessions").insert(payload);
@@ -235,11 +286,23 @@ async function insertSessionWithOptionalNote(payload: {
     }
   }
 
-  const withoutNote = await supabase.from("study_sessions").insert({
+  const fallbackPayload: {
+    user_id: string;
+    subject: string;
+    duration: number;
+    created_at?: string;
+  } = {
     user_id: payload.user_id,
     subject: payload.subject,
     duration: payload.duration,
-  });
+  };
+  if (payload.created_at) {
+    fallbackPayload.created_at = payload.created_at;
+  }
+
+  const withoutNote = await supabase
+    .from("study_sessions")
+    .insert(fallbackPayload);
 
   return { error: withoutNote.error };
 }
@@ -280,6 +343,10 @@ export default function TimerPage() {
 
   const [accumulatedMs, setAccumulatedMs] = useState(0);
   const [startedAt, setStartedAt] = useState<number | null>(null);
+  const [sessionStartedAt, setSessionStartedAt] = useState<number | null>(null);
+  const [todayDayKey, setTodayDayKey] = useState<string>(() =>
+    toLocalDayKey(new Date())
+  );
   const [seconds, setSeconds] = useState(0);
   const [selectedSubject, setSelectedSubject] = useState("");
   const [subjects, setSubjects] = useState<string[]>([]);
@@ -311,6 +378,7 @@ export default function TimerPage() {
   const subjectGoalCelebratedRef = useRef<string | null>(null);
   const isProRef = useRef(false);
   const liveExtAppsRef = useRef<TrackedAppEntry[]>([]);
+  const sessionStartedAtRef = useRef<number | null>(null);
   const sessionBaselineRef = useRef<ScreenTimeBaseline | null>(null);
 
   useEffect(() => {
@@ -380,11 +448,31 @@ export default function TimerPage() {
   const targetPomodoroSeconds =
     (pomodoroPhase === "focus" ? focusMinutes : breakMinutes) * 60;
 
+  useEffect(() => {
+    sessionStartedAtRef.current = sessionStartedAt;
+  }, [sessionStartedAt]);
+
   const activeDirection: TimerDirection =
     timerMode === "pomodoro" ? pomodoroDirection : stopwatchDirection;
 
+  const isSessionLockedToPastDay = Boolean(
+    hasSessionProgress &&
+      sessionStartedAt !== null &&
+      toLocalDayKey(new Date(sessionStartedAt)) !== todayDayKey
+  );
+  const lockedStartDayLabel =
+    isSessionLockedToPastDay && sessionStartedAt !== null
+      ? new Date(sessionStartedAt).toLocaleDateString(undefined, {
+          month: "short",
+          day: "numeric",
+        })
+      : "";
+
   const activeStudySeconds =
-    timerMode === "pomodoro" && pomodoroPhase === "break" ? 0 : seconds;
+    (timerMode === "pomodoro" && pomodoroPhase === "break") ||
+    isSessionLockedToPastDay
+      ? 0
+      : seconds;
 
   const dailyGoalSeconds = Math.max(60, dailyGoalMinutes * 60);
   const remainingDailyGoalBeforeSession = Math.max(
@@ -793,6 +881,14 @@ export default function TimerPage() {
               (restoredStart ? Math.max(0, Date.now() - restoredStart) : 0);
 
             hasSavedProgress = Boolean(restoredStart) || restoredAcc > 0;
+            const restoredSessionStart =
+              typeof parsedTimer.sessionStartedAt === "number"
+                ? parsedTimer.sessionStartedAt
+                : hasSavedProgress
+                  ? (restoredStart ?? Date.now()) - restoredAcc
+                  : null;
+            sessionStartedAtRef.current = restoredSessionStart;
+            setSessionStartedAt(restoredSessionStart);
             setAccumulatedMs(restoredAcc);
             setStartedAt(restoredStart);
             setSeconds(Math.floor(totalMs / 1000));
@@ -801,6 +897,11 @@ export default function TimerPage() {
             const restoredStart = parsedTimer.isRunning ? Date.now() : null;
 
             hasSavedProgress = Boolean(restoredStart) || legacyMs > 0;
+            const restoredSessionStart = hasSavedProgress
+              ? Date.now() - legacyMs
+              : null;
+            sessionStartedAtRef.current = restoredSessionStart;
+            setSessionStartedAt(restoredSessionStart);
             setAccumulatedMs(legacyMs);
             setStartedAt(restoredStart);
             setSeconds(Math.floor(legacyMs / 1000));
@@ -1129,6 +1230,7 @@ export default function TimerPage() {
         completedPomodoros,
         accumulatedMs,
         startedAt,
+        sessionStartedAt,
         isRunning: startedAt !== null,
         seconds: Math.floor(currentMs / 1000),
         selectedSubject,
@@ -1143,6 +1245,7 @@ export default function TimerPage() {
     completedPomodoros,
     accumulatedMs,
     startedAt,
+    sessionStartedAt,
     selectedSubject,
     hasHydrated,
   ]);
@@ -1220,7 +1323,13 @@ export default function TimerPage() {
       const finishedNote = activeTask
         ? sanitizeMultilineText(activeTask.text, 500) || null
         : null;
+      const finishNow = Date.now();
+      const effectiveStartMs =
+        sessionStartedAtRef.current ?? finishNow - completedDurationSeconds * 1000;
+      const locked = resolveLockedSessionCreatedAt(effectiveStartMs, finishNow);
 
+      sessionStartedAtRef.current = null;
+      setSessionStartedAt(null);
       setStartedAt(null);
       setAccumulatedMs(0);
       setSeconds(0);
@@ -1243,6 +1352,7 @@ export default function TimerPage() {
             duration: completedDurationSeconds,
             user_id: user.id,
             note: finishedNote,
+            created_at: locked.createdAtIso,
           });
 
           if (!error) {
@@ -1270,6 +1380,7 @@ export default function TimerPage() {
                 isPomodoroBreakNext: true,
                 breakMinutes,
                 trackDistractions: isProRef.current,
+                sessionCreatedAtIso: locked.createdAtIso,
               });
             } catch (reportErr) {
               console.warn("Could not build session report:", reportErr);
@@ -1278,7 +1389,9 @@ export default function TimerPage() {
             sessionBaselineRef.current = null;
             clearSessionBaseline();
 
-            const msg = `Focus block complete (${focusMinutes}m saved)! Time for a ${breakMinutes}m break.`;
+            const msg = locked.isStartDayToday
+              ? `Focus block complete (${focusMinutes}m saved)! Time for a ${breakMinutes}m break.`
+              : `Focus block complete (${focusMinutes}m saved to ${locked.startDayLabel})! Time for a ${breakMinutes}m break.`;
             setStatusBanner(msg);
 
             if (finishedSubject) {
@@ -1287,11 +1400,13 @@ export default function TimerPage() {
                 [finishedSubject]:
                   (prev[finishedSubject] || 0) + completedDurationSeconds,
               }));
-              setTodaySubjectTotals((prev) => ({
-                ...prev,
-                [finishedSubject]:
-                  (prev[finishedSubject] || 0) + completedDurationSeconds,
-              }));
+              if (locked.isStartDayToday) {
+                setTodaySubjectTotals((prev) => ({
+                  ...prev,
+                  [finishedSubject]:
+                    (prev[finishedSubject] || 0) + completedDurationSeconds,
+                }));
+              }
             }
 
             if (report) {
@@ -1301,10 +1416,14 @@ export default function TimerPage() {
               );
               setSessionReport(report);
             } else {
-              setTodayPriorSeconds((prev) => prev + completedDurationSeconds);
+              if (locked.isStartDayToday) {
+                setTodayPriorSeconds((prev) => prev + completedDurationSeconds);
+              }
               toast.success(
                 "🍅 Focus Block Saved!",
-                `Take a ${breakMinutes}m break.`
+                locked.isStartDayToday
+                  ? `Take a ${breakMinutes}m break.`
+                  : `Saved to ${locked.startDayLabel} · Take a ${breakMinutes}m break.`
               );
             }
 
@@ -1376,6 +1495,9 @@ export default function TimerPage() {
     if (startedAt === null) return;
 
     const syncElapsed = () => {
+      const nextDayKey = toLocalDayKey(new Date());
+      setTodayDayKey((prev) => (prev === nextDayKey ? prev : nextDayKey));
+
       const totalMs = accumulatedMs + Math.max(0, Date.now() - startedAt);
       const elapsedSecs = Math.floor(totalMs / 1000);
 
@@ -1461,6 +1583,19 @@ export default function TimerPage() {
     const isFreshFocusStart =
       accumulatedMs === 0 &&
       (timerMode === "stopwatch" || pomodoroPhase === "focus");
+    if (isFreshFocusStart || sessionStartedAtRef.current === null) {
+      const startTimestamp =
+        pomodoroPhase === "focus" || timerMode === "stopwatch"
+          ? isFreshFocusStart
+            ? now
+            : sessionStartedAtRef.current ?? now - accumulatedMs
+          : null;
+      if (startTimestamp !== null) {
+        sessionStartedAtRef.current = startTimestamp;
+        setSessionStartedAt(startTimestamp);
+      }
+    }
+    setTodayDayKey(toLocalDayKey(new Date(now)));
     setStartedAt(now);
 
     if (isFreshFocusStart) {
@@ -1527,6 +1662,8 @@ export default function TimerPage() {
   };
 
   const resetTimer = () => {
+    sessionStartedAtRef.current = null;
+    setSessionStartedAt(null);
     setStartedAt(null);
     setAccumulatedMs(0);
     setSeconds(0);
@@ -1555,6 +1692,8 @@ export default function TimerPage() {
   };
 
   const skipBreak = () => {
+    sessionStartedAtRef.current = null;
+    setSessionStartedAt(null);
     setStartedAt(null);
     setAccumulatedMs(0);
     setSeconds(0);
@@ -1621,6 +1760,11 @@ export default function TimerPage() {
         return;
       }
 
+      const finishNow = Date.now();
+      const effectiveStartMs =
+        sessionStartedAtRef.current ?? finishNow - totalMs;
+      const locked = resolveLockedSessionCreatedAt(effectiveStartMs, finishNow);
+
       const cleanedSubject = sanitizeText(finishedSubject, 80);
       const cleanedNote = activeTask
         ? sanitizeMultilineText(activeTask.text, 500) || null
@@ -1630,6 +1774,7 @@ export default function TimerPage() {
         duration: finalSeconds,
         user_id: user.id,
         note: cleanedNote,
+        created_at: locked.createdAtIso,
       });
 
       if (error) {
@@ -1650,6 +1795,8 @@ export default function TimerPage() {
         );
       }
 
+      sessionStartedAtRef.current = null;
+      setSessionStartedAt(null);
       setStartedAt(null);
       setAccumulatedMs(0);
       setSeconds(0);
@@ -1657,7 +1804,11 @@ export default function TimerPage() {
         localStorage.removeItem("studyTimer");
       }
 
-      setStatusBanner("Study session saved!");
+      setStatusBanner(
+        locked.isStartDayToday
+          ? "Study session saved!"
+          : `Study session saved to ${locked.startDayLabel}!`
+      );
 
       let report: SessionReportData | null = null;
       try {
@@ -1672,6 +1823,7 @@ export default function TimerPage() {
           baseline: sessionBaselineRef.current,
           liveExtApps: liveExtAppsRef.current,
           trackDistractions: isProRef.current,
+          sessionCreatedAtIso: locked.createdAtIso,
         });
       } catch (reportErr) {
         console.warn("Could not build session report:", reportErr);
@@ -1685,10 +1837,12 @@ export default function TimerPage() {
           ...prev,
           [finishedSubject]: (prev[finishedSubject] || 0) + finalSeconds,
         }));
-        setTodaySubjectTotals((prev) => ({
-          ...prev,
-          [finishedSubject]: (prev[finishedSubject] || 0) + finalSeconds,
-        }));
+        if (locked.isStartDayToday) {
+          setTodaySubjectTotals((prev) => ({
+            ...prev,
+            [finishedSubject]: (prev[finishedSubject] || 0) + finalSeconds,
+          }));
+        }
       }
 
       if (report) {
@@ -1698,9 +1852,13 @@ export default function TimerPage() {
         );
         setSessionReport(report);
       } else {
-        setTodayPriorSeconds((prev) => prev + finalSeconds);
+        if (locked.isStartDayToday) {
+          setTodayPriorSeconds((prev) => prev + finalSeconds);
+        }
         toast.success(
-          "Study session saved!",
+          locked.isStartDayToday
+            ? "Study session saved!"
+            : `Study session locked to ${locked.startDayLabel}!`,
           `${finishedSubject} · ${formatTime(finalSeconds)}`
         );
       }
@@ -2765,6 +2923,11 @@ export default function TimerPage() {
 
         {/* Proportioned Timer Readout */}
         <div className="py-8 text-center sm:py-10">
+          {isSessionLockedToPastDay && (
+            <p className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-sky-400/35 bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-medium text-sky-200">
+              📅 Session locked to {lockedStartDayLabel}
+            </p>
+          )}
           {isBreakPhase ? (
             <p className="mb-2 text-xs font-semibold uppercase tracking-widest text-emerald-400">
               Break Time

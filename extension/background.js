@@ -102,9 +102,18 @@ function getHostnameFromUrl(url) {
 }
 
 function classifyDomain(domain, overrides = {}) {
-  const key = (domain || "").toLowerCase().trim();
+  const key = (domain || "").toLowerCase().trim().replace(/^www\./, "");
   if (!key) return "neutral";
   if (overrides[key]) return overrides[key];
+  for (const [rawRule, cat] of Object.entries(overrides)) {
+    const rule = String(rawRule || "")
+      .toLowerCase()
+      .trim()
+      .replace(/^www\./, "");
+    if (rule && (key === rule || key.endsWith("." + rule))) {
+      return cat;
+    }
+  }
   if (STUDY_KEYWORDS.some((kw) => key.includes(kw))) return "study";
   if (DISTRACTING_KEYWORDS.some((kw) => key.includes(kw))) return "distracting";
   return "neutral";
@@ -1065,6 +1074,38 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         updatedStore.activeSession?.domain || null
       );
       await syncTodayToSupabase(true);
+      sendResponse({ ok: true, summary });
+      return;
+    }
+
+    if (message?.type === "SET_OVERRIDES") {
+      const store = await getStore();
+      const rawOverrides =
+        message.overrides && typeof message.overrides === "object"
+          ? message.overrides
+          : {};
+      const nextOverrides = {};
+      for (const [rawKey, val] of Object.entries(rawOverrides)) {
+        const cleanKey = String(rawKey || "")
+          .toLowerCase()
+          .trim()
+          .replace(/^www\./, "");
+        if (
+          cleanKey &&
+          (val === "distracting" || val === "study" || val === "neutral")
+        ) {
+          nextOverrides[cleanKey] = val;
+        }
+      }
+      await chrome.storage.local.set({ overrides: nextOverrides });
+      const updatedStore = { ...store, overrides: nextOverrides };
+      const summary = await updateBadgeAndAlert(
+        updatedStore,
+        updatedStore.activeSession?.domain || null
+      );
+      if (store.isPro) {
+        await syncTodayToSupabase(true);
+      }
       sendResponse({ ok: true, summary });
       return;
     }

@@ -123,6 +123,27 @@
       return;
     }
 
+    if (data.type === "STUDYTRACKER_EXT_SET_OVERRIDES") {
+      try {
+        chrome.runtime.sendMessage(
+          {
+            type: "SET_OVERRIDES",
+            overrides:
+              data.overrides && typeof data.overrides === "object"
+                ? data.overrides
+                : {},
+          },
+          () => {
+            if (chrome.runtime.lastError) return;
+            forwardState(false);
+          }
+        );
+      } catch {
+        // Ignore invalidated extension context
+      }
+      return;
+    }
+
     if (data.type === "STUDYTRACKER_EXT_SET_STRICT_BLOCKER") {
       try {
         chrome.runtime.sendMessage(

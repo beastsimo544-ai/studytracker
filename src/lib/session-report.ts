@@ -381,6 +381,7 @@ export async function buildSessionReport({
   isPomodoroBreakNext = false,
   breakMinutes = 5,
   trackDistractions = true,
+  sessionCreatedAtIso,
 }: {
   userId: string;
   subject: string;
@@ -394,12 +395,16 @@ export async function buildSessionReport({
   isPomodoroBreakNext?: boolean;
   breakMinutes?: number;
   trackDistractions?: boolean;
+  sessionCreatedAtIso?: string;
 }): Promise<SessionReportData> {
   const safeDuration = Math.max(1, Math.floor(durationSeconds));
   const now = new Date();
   const todayKey = getTodayLocalDateKey(now);
   const startOfToday = new Date(now);
   startOfToday.setHours(0, 0, 0, 0);
+  const isSessionForToday =
+    !sessionCreatedAtIso ||
+    getTodayLocalDateKey(new Date(sessionCreatedAtIso)) === todayKey;
 
   const emptySnapshot: ScreenTimeBaseline = {
     capturedAt: now.getTime(),
@@ -439,12 +444,15 @@ export async function buildSessionReport({
     0
   );
 
-  const todayStudySeconds = Math.max(safeDuration, rawTodaySeconds);
-  const sessionsTodayCount = Math.max(1, todayRows.length);
-  const beforeSessionStudySeconds = Math.max(
-    0,
-    todayStudySeconds - safeDuration
-  );
+  const todayStudySeconds = isSessionForToday
+    ? Math.max(safeDuration, rawTodaySeconds)
+    : rawTodaySeconds;
+  const sessionsTodayCount = isSessionForToday
+    ? Math.max(1, todayRows.length)
+    : todayRows.length;
+  const beforeSessionStudySeconds = isSessionForToday
+    ? Math.max(0, todayStudySeconds - safeDuration)
+    : todayStudySeconds;
 
   const goalPercentBefore = Math.min(
     100,
@@ -535,7 +543,7 @@ export async function buildSessionReport({
     mode,
     pomodoroMinutes,
     note,
-    completedAtIso: now.toISOString(),
+    completedAtIso: sessionCreatedAtIso || now.toISOString(),
     sessionsTodayCount,
     todayStudySeconds,
     beforeSessionStudySeconds,

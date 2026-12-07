@@ -1,8 +1,8 @@
 {
-  "version": "1.6.3",
-  "buildCode": 17,
+  "version": "1.6.4",
+  "buildCode": 18,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Fixed mobile horizontal layout overflow across Dashboard and app pages, and switched Friends & Group leaderboards to default to Daily comparison.",
-  "releasedAt": "2026-12-06T20:23:00Z"
+  "notes": "Locked study sessions to the calendar day they were started in, and added Distracting & Study Sites rules (including allowing YouTube for study) across Web, Chrome Extension, and Android Focus Blocker.",
+  "releasedAt": "2026-12-07T12:45:00Z"
 }

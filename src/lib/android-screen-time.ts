@@ -1,8 +1,10 @@
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import {
   classifyAppOrDomain,
+  getRuleRootKeyword,
   getTodayLocalDateKey,
   loadCategoryOverrides,
+  normalizeSiteRuleKey,
   type TrackedAppEntry,
 } from "@/lib/screen-time";
 import { supabase } from "@/lib/supabase";
@@ -37,6 +39,7 @@ type ScreenTimePluginInterface = {
   startFocusBlocker(options?: {
     subject?: string;
     blockedPackages?: string[];
+    allowedPackages?: string[];
   }): Promise<{ started: boolean; reason?: string }>;
   stopFocusBlocker(): Promise<void>;
   getTodayUsage(options?: {
@@ -110,12 +113,25 @@ export async function startAndroidFocusBlocker(
   if (!isAndroidNative()) return false;
   try {
     const overrides = loadCategoryOverrides();
-    const customDistracting = Object.entries(overrides)
-      .filter(([, cat]) => cat === "distracting")
-      .map(([pkg]) => pkg);
+    const customDistracting = new Set<string>();
+    const customAllowed = new Set<string>();
+
+    for (const [rawKey, cat] of Object.entries(overrides)) {
+      const cleanKey = normalizeSiteRuleKey(rawKey);
+      const rootKw = getRuleRootKeyword(rawKey);
+      if (cat === "distracting") {
+        if (cleanKey) customDistracting.add(cleanKey);
+        if (rootKw) customDistracting.add(rootKw);
+      } else {
+        if (cleanKey) customAllowed.add(cleanKey);
+        if (rootKw) customAllowed.add(rootKw);
+      }
+    }
+
     const res = await ScreenTime.startFocusBlocker({
       subject: subject || "Focus Session",
-      blockedPackages: customDistracting,
+      blockedPackages: Array.from(customDistracting),
+      allowedPackages: Array.from(customAllowed),
     });
     return Boolean(res?.started);
   } catch {

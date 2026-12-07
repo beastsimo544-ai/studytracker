@@ -40,6 +40,71 @@ export type ScreenTimeRiskSummary = {
 
 const OVERRIDES_STORAGE_KEY = "studytracker_screentime_overrides";
 
+export const SCREEN_TIME_OVERRIDES_UPDATED_EVENT =
+  "studytracker-screentime-overrides-updated";
+
+export const POPULAR_SITE_PRESETS: {
+  id: string;
+  name: string;
+  defaultCategory: ScreenTimeCategory;
+  hint?: string;
+}[] = [
+  {
+    id: "youtube.com",
+    name: "YouTube",
+    defaultCategory: "distracting",
+    hint: "Switch to Study if you watch lectures or study tutorials here",
+  },
+  { id: "tiktok.com", name: "TikTok", defaultCategory: "distracting" },
+  { id: "instagram.com", name: "Instagram", defaultCategory: "distracting" },
+  { id: "reddit.com", name: "Reddit", defaultCategory: "distracting" },
+  { id: "x.com", name: "X / Twitter", defaultCategory: "distracting" },
+  { id: "twitch.tv", name: "Twitch", defaultCategory: "distracting" },
+  { id: "netflix.com", name: "Netflix", defaultCategory: "distracting" },
+  { id: "discord.com", name: "Discord", defaultCategory: "distracting" },
+  { id: "facebook.com", name: "Facebook", defaultCategory: "distracting" },
+  { id: "pinterest.com", name: "Pinterest", defaultCategory: "distracting" },
+  { id: "roblox.com", name: "Roblox", defaultCategory: "distracting" },
+  { id: "crunchyroll.com", name: "Crunchyroll", defaultCategory: "distracting" },
+];
+
+export function normalizeSiteRuleKey(raw: string): string {
+  let clean = (raw || "").toLowerCase().trim();
+  if (!clean) return "";
+  clean = clean.replace(/^site:/, "");
+  clean = clean.replace(/^https?:\/\//, "");
+  clean = clean.split(/[/?#]/)[0]?.trim() || "";
+  clean = clean.replace(/^(www|m)\./, "");
+  clean = clean.replace(/:\d+$/, "");
+  return clean;
+}
+
+export function getRuleRootKeyword(ruleKey: string): string | null {
+  const normalized = normalizeSiteRuleKey(ruleKey);
+  if (!normalized) return null;
+  if (!normalized.includes(".")) {
+    return normalized.length >= 4 ? normalized : null;
+  }
+  const parts = normalized.split(".").filter(Boolean);
+  if (
+    parts.length >= 3 &&
+    (parts[0] === "com" || parts[0] === "org" || parts[0] === "net")
+  ) {
+    const last = parts[parts.length - 1];
+    return last && last.length >= 4 ? last : null;
+  }
+  const candidate = parts.length >= 2 ? parts[parts.length - 2] : parts[0];
+  if (!candidate || candidate.length < 4) return null;
+  if (
+    ["co", "com", "org", "net", "edu", "gov"].includes(candidate) &&
+    parts.length >= 3
+  ) {
+    const fallback = parts[parts.length - 3];
+    return fallback && fallback.length >= 4 ? fallback : null;
+  }
+  return candidate;
+}
+
 const DISTRACTING_KEYWORDS = [
   "tiktok",
   "musically",
@@ -199,23 +264,110 @@ export function loadCategoryOverrides(): Record<string, ScreenTimeCategory> {
   }
 }
 
-export function saveCategoryOverride(
-  appId: string,
-  category: ScreenTimeCategory
+function persistAndBroadcastOverrides(
+  next: Record<string, ScreenTimeCategory>
 ): Record<string, ScreenTimeCategory> {
-  const current = loadCategoryOverrides();
-  const next = {
-    ...current,
-    [appId.toLowerCase()]: category,
-  };
   if (typeof window !== "undefined") {
     try {
       window.localStorage.setItem(OVERRIDES_STORAGE_KEY, JSON.stringify(next));
     } catch {
       // Ignore storage quota errors
     }
+    window.dispatchEvent(
+      new CustomEvent(SCREEN_TIME_OVERRIDES_UPDATED_EVENT, { detail: next })
+    );
+    window.postMessage(
+      { type: "STUDYTRACKER_EXT_SET_OVERRIDES", overrides: next },
+      window.location.origin
+    );
   }
   return next;
+}
+
+export function saveCategoryOverrides(
+  next: Record<string, ScreenTimeCategory>
+): Record<string, ScreenTimeCategory> {
+  const sanitized: Record<string, ScreenTimeCategory> = {};
+  Object.entries(next).forEach(([key, val]) => {
+    const cleanKey = normalizeSiteRuleKey(key);
+    if (
+      cleanKey &&
+      (val === "distracting" || val === "study" || val === "neutral")
+    ) {
+      sanitized[cleanKey] = val;
+    }
+  });
+  return persistAndBroadcastOverrides(sanitized);
+}
+
+export function saveCategoryOverride(
+  appId: string,
+  category: ScreenTimeCategory
+): Record<string, ScreenTimeCategory> {
+  const cleanKey = normalizeSiteRuleKey(appId);
+  const current = loadCategoryOverrides();
+  if (!cleanKey) return current;
+  const next = {
+    ...current,
+    [cleanKey]: category,
+  };
+  return persistAndBroadcastOverrides(next);
+}
+
+export function removeCategoryOverride(
+  appId: string
+): Record<string, ScreenTimeCategory> {
+  const cleanKey = normalizeSiteRuleKey(appId);
+  const rawKey = (appId || "").toLowerCase().trim();
+  const current = loadCategoryOverrides();
+  const next: Record<string, ScreenTimeCategory> = {};
+  Object.entries(current).forEach(([key, val]) => {
+    if (key !== cleanKey && key !== rawKey) {
+      next[key] = val;
+    }
+  });
+  return persistAndBroadcastOverrides(next);
+}
+
+export function resetAllCategoryOverrides(): Record<string, ScreenTimeCategory> {
+  return persistAndBroadcastOverrides({});
+}
+
+export function resolveOverrideCategory(
+  id: string,
+  name: string,
+  overrides?: Record<string, ScreenTimeCategory>
+): ScreenTimeCategory | null {
+  if (!overrides) return null;
+  const rawId = (id || "").toLowerCase().trim();
+  const cleanId = normalizeSiteRuleKey(id);
+
+  if (rawId && overrides[rawId]) return overrides[rawId];
+  if (cleanId && overrides[cleanId]) return overrides[cleanId];
+
+  // Subdomain match (e.g. m.youtube.com or music.youtube.com matches youtube.com)
+  const entries = Object.entries(overrides);
+  for (const [ruleKey, cat] of entries) {
+    const cleanRule = normalizeSiteRuleKey(ruleKey);
+    if (!cleanRule) continue;
+    if (
+      (cleanId && cleanId.endsWith(`.${cleanRule}`)) ||
+      (rawId && rawId.endsWith(`.${cleanRule}`))
+    ) {
+      return cat;
+    }
+  }
+
+  // Cross-platform root keyword match (e.g. youtube.com rule also covers YouTube Android app / PC Guard title)
+  const combined = `${rawId} ${(name || "").toLowerCase().trim()}`;
+  for (const [ruleKey, cat] of entries) {
+    const root = getRuleRootKeyword(ruleKey);
+    if (root && combined.includes(root)) {
+      return cat;
+    }
+  }
+
+  return null;
 }
 
 export function classifyAppOrDomain(
@@ -223,13 +375,13 @@ export function classifyAppOrDomain(
   name: string,
   overrides?: Record<string, ScreenTimeCategory>
 ): ScreenTimeCategory {
-  const normalizedId = (id || "").toLowerCase().trim();
-  const normalizedName = (name || "").toLowerCase().trim();
-
-  if (overrides && overrides[normalizedId]) {
-    return overrides[normalizedId];
+  const overrideCat = resolveOverrideCategory(id, name, overrides);
+  if (overrideCat) {
+    return overrideCat;
   }
 
+  const normalizedId = (id || "").toLowerCase().trim();
+  const normalizedName = (name || "").toLowerCase().trim();
   const combined = `${normalizedId} ${normalizedName}`;
 
   if (STUDY_KEYWORDS.some((kw) => combined.includes(kw))) {
@@ -258,7 +410,8 @@ export function recomputeTotalsWithOverrides(
 
   const updatedApps = apps.map((app) => {
     const seconds = Math.max(0, Math.round(Number(app.seconds) || 0));
-    const category = overrides[app.id.toLowerCase()] ?? app.category;
+    const category =
+      resolveOverrideCategory(app.id, app.name, overrides) ?? app.category;
     totalSeconds += seconds;
     if (category === "distracting") distractingSeconds += seconds;
     else if (category === "study") studySeconds += seconds;

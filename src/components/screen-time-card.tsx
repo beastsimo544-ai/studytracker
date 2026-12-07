@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import DistractionSitesManager from "@/components/distraction-sites-manager";
 import { useNotifications } from "@/components/notification-provider";
 import { ProBadge, ProChartGate } from "@/components/pro-gate-badge";
 import {
@@ -23,6 +24,7 @@ import {
   loadCategoryOverrides,
   recomputeTotalsWithOverrides,
   saveCategoryOverride,
+  SCREEN_TIME_OVERRIDES_UPDATED_EVENT,
   type ScreenTimeCategory,
   type ScreenTimeLogRow,
   type TrackedAppEntry,
@@ -151,6 +153,7 @@ export default function ScreenTimeCard({
   const [overrides, setOverrides] = useState<
     Record<string, ScreenTimeCategory>
   >({});
+  const [showSiteRules, setShowSiteRules] = useState(false);
 
   const [androidApps, setAndroidApps] = useState<TrackedAppEntry[]>([]);
   const [desktopApps, setDesktopApps] = useState<TrackedAppEntry[]>([]);
@@ -357,6 +360,19 @@ export default function ScreenTimeCard({
       }
     };
 
+    const handleOverridesEvent = (event: Event) => {
+      const custom = event as CustomEvent<Record<string, ScreenTimeCategory>>;
+      if (custom.detail && typeof custom.detail === "object") {
+        setOverrides(custom.detail);
+      } else {
+        setOverrides(loadCategoryOverrides());
+      }
+    };
+
+    window.addEventListener(
+      SCREEN_TIME_OVERRIDES_UPDATED_EVENT,
+      handleOverridesEvent
+    );
     window.addEventListener("message", handleExtensionMessage);
     window.addEventListener("focus", handleResume);
     window.addEventListener("storage", handleStorage);
@@ -383,6 +399,10 @@ export default function ScreenTimeCard({
 
     return () => {
       clearTimeout(timer);
+      window.removeEventListener(
+        SCREEN_TIME_OVERRIDES_UPDATED_EVENT,
+        handleOverridesEvent
+      );
       window.removeEventListener("message", handleExtensionMessage);
       window.removeEventListener("focus", handleResume);
       window.removeEventListener("storage", handleStorage);
@@ -587,6 +607,46 @@ export default function ScreenTimeCard({
     );
   };
 
+  const handleOverridesBulkUpdate = async (
+    nextOverrides: Record<string, ScreenTimeCategory>
+  ) => {
+    setOverrides(nextOverrides);
+    if (!userId || !isPro) return;
+
+    const todayKey = getTodayLocalDateKey();
+    const nowIso = new Date().toISOString();
+    const sourceBatches: {
+      source: "android" | "desktop" | "extension";
+      apps: TrackedAppEntry[];
+    }[] = [
+      { source: "android", apps: androidApps },
+      { source: "desktop", apps: desktopApps },
+      { source: "extension", apps: effectiveExtensionApps },
+    ];
+
+    const rowsToUpsert = sourceBatches
+      .filter((batch) => batch.apps.length > 0)
+      .map((batch) => {
+        const computed = recomputeTotalsWithOverrides(batch.apps, nextOverrides);
+        return {
+          user_id: userId,
+          log_date: todayKey,
+          source: batch.source,
+          total_seconds: computed.totalSeconds,
+          distracting_seconds: computed.distractingSeconds,
+          study_seconds: computed.studySeconds,
+          apps: computed.apps.slice(0, 20),
+          updated_at: nowIso,
+        };
+      });
+
+    if (rowsToUpsert.length > 0) {
+      await supabase
+        .from("screen_time_logs")
+        .upsert(rowsToUpsert, { onConflict: "user_id,log_date,source" });
+    }
+  };
+
   const hasAccountMismatch = Boolean(
     extAccountEmail &&
       userEmail &&
@@ -674,6 +734,18 @@ export default function ScreenTimeCard({
 
             <button
               type="button"
+              onClick={() => setShowSiteRules((prev) => !prev)}
+              className={`h-8 rounded-xl border px-3 text-xs font-medium transition ${
+                showSiteRules
+                  ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-200"
+                  : "border-white/15 bg-[#09090b] text-white/80 hover:border-white/30 hover:text-white"
+              }`}
+            >
+              {showSiteRules ? "Hide Sites" : "Customize Sites"}
+            </button>
+
+            <button
+              type="button"
               disabled={isRefreshing}
               onClick={() => void loadAllUsage()}
               className="h-8 rounded-xl border border-white/15 bg-[#09090b] px-3 text-xs font-medium text-white/80 transition hover:border-white/30 hover:text-white disabled:opacity-50"
@@ -682,6 +754,26 @@ export default function ScreenTimeCard({
             </button>
           </div>
         </div>
+
+        {showSiteRules && (
+          <div className="mt-4 rounded-xl border border-white/[0.08] bg-[#111113]/95 p-3.5 sm:p-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-white">
+                Distracting &amp; Study Sites
+              </p>
+              <Link
+                href="/settings#distraction-sites"
+                className="text-[11px] text-white/55 transition hover:text-white"
+              >
+                Open full list in Settings &rarr;
+              </Link>
+            </div>
+            <DistractionSitesManager
+              compact
+              onOverridesChange={handleOverridesBulkUpdate}
+            />
+          </div>
+        )}
 
         {/* Green -> Red Danger Meter */}
         <div className="mt-4 rounded-xl border border-white/[0.08] bg-[#09090b] p-3.5 sm:p-4">

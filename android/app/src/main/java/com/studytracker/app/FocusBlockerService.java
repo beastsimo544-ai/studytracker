@@ -42,6 +42,7 @@ public class FocusBlockerService extends Service {
     public static final String ACTION_STOP = "com.studytracker.app.ACTION_STOP_BLOCKER";
     public static final String EXTRA_SUBJECT = "subject";
     public static final String EXTRA_CUSTOM_PACKAGES = "blockedPackages";
+    public static final String EXTRA_ALLOWED_PACKAGES = "allowedPackages";
 
     private static final String CHANNEL_ID = "studytracker_focus_shield";
     private static final int NOTIFICATION_ID = 4401;
@@ -74,6 +75,7 @@ public class FocusBlockerService extends Service {
     private TextView overlayMessageView;
     private String activeSubject = "Focus Session";
     private final Set<String> customBlockedPackages = new HashSet<>();
+    private final Set<String> customAllowedKeywords = new HashSet<>();
     private long snoozeUntilMs = 0L;
     private String currentBlockedPkg = null;
 
@@ -114,6 +116,15 @@ public class FocusBlockerService extends Service {
                 for (String pkg : extras) {
                     if (pkg != null && !pkg.trim().isEmpty()) {
                         customBlockedPackages.add(pkg.trim().toLowerCase(Locale.US));
+                    }
+                }
+            }
+            ArrayList<String> allowedExtras = intent.getStringArrayListExtra(EXTRA_ALLOWED_PACKAGES);
+            customAllowedKeywords.clear();
+            if (allowedExtras != null) {
+                for (String pkg : allowedExtras) {
+                    if (pkg != null && !pkg.trim().isEmpty()) {
+                        customAllowedKeywords.add(pkg.trim().toLowerCase(Locale.US));
                     }
                 }
             }
@@ -218,8 +229,21 @@ public class FocusBlockerService extends Service {
 
     private boolean isPackageDistracting(String pkg) {
         String lower = pkg.toLowerCase(Locale.US);
+        if (customAllowedKeywords.contains(lower)) {
+            return false;
+        }
+        for (String allowed : customAllowedKeywords) {
+            if (allowed.length() >= 4 && lower.contains(allowed)) {
+                return false;
+            }
+        }
         if (customBlockedPackages.contains(lower)) {
             return true;
+        }
+        for (String blocked : customBlockedPackages) {
+            if (blocked.length() >= 4 && lower.contains(blocked)) {
+                return true;
+            }
         }
         for (String kw : DEFAULT_DISTRACTING_KEYWORDS) {
             if (lower.contains(kw)) {

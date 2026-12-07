@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
 import BillingSettingsCard from "@/components/billing-settings-card";
+import DistractionSitesManager from "@/components/distraction-sites-manager";
 import { openFeedbackModal } from "@/components/feedback-modal";
 import OwnerGiftPanel from "@/components/owner-gift-panel";
 import ProfileEffectPicker from "@/components/profile-effect-picker";
@@ -1503,6 +1504,28 @@ export default function SettingsPage() {
               </button>
             </div>
           </div>
+        </div>
+      </section>
+
+      {/* DISTRACTING & STUDY SITES */}
+      <section
+        id="distraction-sites"
+        className="mt-4 rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-6"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold">
+              Distracting &amp; Study Sites
+            </h2>
+            <p className="mt-0.5 text-xs text-white/50">
+              Choose which websites and apps count as distracting or allowed for
+              studying across Web, Chrome Extension, PC Guard, and Android.
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-4">
+          <DistractionSitesManager />
         </div>
       </section>
 
