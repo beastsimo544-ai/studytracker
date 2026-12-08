@@ -38,9 +38,13 @@ import {
   stopCalmAlarmMusic,
 } from "@/lib/calm-alarm-audio";
 import {
+  STUDY_STARTED_TODAY_EVENT,
+  buildDailyExamCountdownMessage,
   cancelBreakAlarmNotification,
   formatBreakDurationLabel,
+  hasStartedStudyingTodayLocally,
   loadNotificationPrefs,
+  markStudyStartedToday,
   scheduleBreakAlarmNotification,
   sendAppUpdateSystemNotification,
   sendInstantSystemNotification,
@@ -344,6 +348,10 @@ export default function NotificationProvider({
   const breakAlarmRef = useRef<BreakAlarmState | null>(null);
   const triggeredAlarmIdRef = useRef<string | null>(null);
   const lastUpdateCheckAtRef = useRef<number>(0);
+  const studiedTodayRef = useRef<boolean>(false);
+  const upcomingExamsRef = useRef<
+    Array<{ id?: number; title: string; subject: string | null; exam_date: string }>
+  >([]);
 
   useEffect(() => {
     userIdRef.current = userId;
@@ -953,14 +961,20 @@ export default function NotificationProvider({
       }
     }
 
-    // Also refresh streak-saver schedule after logging a session
+    // Also refresh streak-saver & hourly start schedules after logging a session
     const { currentStreak, studiedToday } = computeStreakAndStudiedToday(
       sessions.map((s) => s.created_at)
     );
+    if (studiedToday) {
+      markStudyStartedToday(user.id);
+    }
+    const effectiveStudiedToday =
+      studiedToday || hasStartedStudyingTodayLocally(user.id);
+    studiedTodayRef.current = effectiveStudiedToday;
     await syncDailyAndStreakSchedules({
       prefs: prefsRef.current,
       currentStreak,
-      studiedToday,
+      studiedToday: effectiveStudiedToday,
     });
 
     // Check if this session completed a pending referral milestone for the current user
@@ -985,6 +999,57 @@ export default function NotificationProvider({
     }
   }, [announceCompletedReferralRewards, pushToast, upsertNotification]);
 
+  const maybeTriggerWebDailyExamCountdown = useCallback(
+    (
+      uid: string,
+      exams: Array<{ title: string; subject: string | null; exam_date: string }>,
+      prefs: NotificationPrefs,
+      now: Date
+    ) => {
+      if (Capacitor.isNativePlatform()) return;
+      if (!prefs.examRemindersEnabled || exams.length === 0) return;
+
+      const [mh, mm] = (prefs.hourlyStartMorningTime || "08:00")
+        .split(":")
+        .map(Number);
+      const morningStartMinutes =
+        (Number.isFinite(mh) ? mh : 8) * 60 + (Number.isFinite(mm) ? mm : 0);
+      const nowMinutes = now.getHours() * 60 + now.getMinutes();
+      if (nowMinutes < morningStartMinutes) return;
+
+      const todayKey = toLocalDateKey(now);
+      const storageKey = `studyDailyExamNotif_${uid}_${todayKey}`;
+      try {
+        if (localStorage.getItem(storageKey)) return;
+      } catch {
+        return;
+      }
+
+      const msg = buildDailyExamCountdownMessage(exams, now);
+      if (!msg) return;
+
+      try {
+        localStorage.setItem(storageKey, "1");
+      } catch {
+        // Ignore storage quota errors
+      }
+
+      upsertNotification(uid, {
+        id: `exam_countdown_${todayKey}`,
+        icon: "📅",
+        title: msg.title,
+        body: msg.body,
+        href: "/dashboard",
+      });
+      pushToast("info", msg.title, msg.body, "/dashboard");
+      void sendInstantSystemNotification({
+        title: msg.title,
+        body: msg.body,
+      });
+    },
+    [pushToast, upsertNotification]
+  );
+
   const refreshSchedules = useCallback(async () => {
     const prefs = loadNotificationPrefs();
     prefsRef.current = prefs;
@@ -1006,17 +1071,39 @@ export default function NotificationProvider({
     const { currentStreak, studiedToday } = computeStreakAndStudiedToday(
       (sessions || []).map((s) => s.created_at)
     );
+    const effectiveStudiedToday =
+      studiedToday || hasStartedStudyingTodayLocally(user.id);
+    studiedTodayRef.current = effectiveStudiedToday;
 
     await syncDailyAndStreakSchedules({
       prefs,
       currentStreak,
-      studiedToday,
+      studiedToday: effectiveStudiedToday,
     });
 
     if (!examsRes.error && examsRes.data) {
-      await syncExamReminderSchedules(examsRes.data, prefs.examRemindersEnabled);
+      upcomingExamsRef.current = examsRes.data;
+      await syncExamReminderSchedules(
+        examsRes.data,
+        prefs.examRemindersEnabled,
+        prefs.hourlyStartMorningTime
+      );
     }
   }, []);
+
+  // Refresh schedules immediately when a study session starts today
+  useEffect(() => {
+    const handleStudyStarted = () => {
+      studiedTodayRef.current = true;
+      void refreshSchedules();
+    };
+    window.addEventListener(STUDY_STARTED_TODAY_EVENT, handleStudyStarted);
+    return () =>
+      window.removeEventListener(
+        STUDY_STARTED_TODAY_EVENT,
+        handleStudyStarted
+      );
+  }, [refreshSchedules]);
 
   // Listen to preference updates from /settings
   useEffect(() => {
@@ -1078,10 +1165,57 @@ export default function NotificationProvider({
           });
         }
       }
+
+      const uid = userIdRef.current;
+      if (uid) {
+        maybeTriggerWebDailyExamCountdown(
+          uid,
+          upcomingExamsRef.current,
+          prefs,
+          now
+        );
+
+        if (
+          prefs.hourlyStartReminderEnabled &&
+          !studiedTodayRef.current &&
+          !hasStartedStudyingTodayLocally(uid)
+        ) {
+          const [mh, mm] = (prefs.hourlyStartMorningTime || "08:00")
+            .split(":")
+            .map(Number);
+          const startMinutes =
+            (Number.isFinite(mh) ? mh : 8) * 60 +
+            (Number.isFinite(mm) ? mm : 0);
+          const nowMinutes = now.getHours() * 60 + now.getMinutes();
+
+          if (nowMinutes >= startMinutes && now.getHours() <= 22) {
+            const lastTsKey = `studyHourlyStartLastTs_${uid}_${todayKey}`;
+            const lastTsRaw = localStorage.getItem(lastTsKey);
+            const lastTs = lastTsRaw ? Number(lastTsRaw) : 0;
+            const nowEpoch = Date.now();
+
+            if (!lastTs || nowEpoch - lastTs >= 60 * 60 * 1000) {
+              localStorage.setItem(lastTsKey, String(nowEpoch));
+              const title = "Time to Start Studying 📚";
+              const body =
+                "You haven't started studying yet today — open the timer and start your first session!";
+              upsertNotification(uid, {
+                id: `start_study_${todayKey}_${now.getHours()}`,
+                icon: "📚",
+                title,
+                body,
+                href: "/timer",
+              });
+              pushToast("info", title, body, "/timer");
+              void sendInstantSystemNotification({ title, body });
+            }
+          }
+        }
+      }
     }, 30000);
 
     return () => clearInterval(interval);
-  }, [pushToast]);
+  }, [maybeTriggerWebDailyExamCountdown, pushToast, upsertNotification]);
 
   // Apply saved Pro accent theme cleanly after mount
   useEffect(() => {
@@ -1306,49 +1440,40 @@ export default function NotificationProvider({
         const { currentStreak, studiedToday } = computeStreakAndStudiedToday(
           mySessions.map((s) => s.created_at)
         );
+        if (studiedToday) {
+          markStudyStartedToday(uid);
+        }
+        const effectiveStudiedToday =
+          studiedToday || hasStartedStudyingTodayLocally(uid);
+        studiedTodayRef.current = effectiveStudiedToday;
+
         await syncDailyAndStreakSchedules({
           prefs: prefsRef.current,
           currentStreak,
-          studiedToday,
+          studiedToday: effectiveStudiedToday,
         });
       }
 
       if (!examsRes.error && examsRes.data) {
+        upcomingExamsRef.current = examsRes.data;
         await syncExamReminderSchedules(
           examsRes.data,
-          prefsRef.current.examRemindersEnabled
+          prefsRef.current.examRemindersEnabled,
+          prefsRef.current.hourlyStartMorningTime
+        );
+
+        const now = new Date();
+        maybeTriggerWebDailyExamCountdown(
+          uid,
+          examsRes.data,
+          prefsRef.current,
+          now
         );
 
         if (prefsRef.current.examRemindersEnabled) {
-          const today = new Date();
+          const today = new Date(now);
           today.setHours(0, 0, 0, 0);
           const todayKey = toLocalDateKey(today);
-
-          examsRes.data.forEach((exam) => {
-            const [y, m, d] = exam.exam_date.split("-").map(Number);
-            const target = new Date(y, (m || 1) - 1, d || 1);
-            target.setHours(0, 0, 0, 0);
-            const diffDays = Math.round(
-              (target.getTime() - today.getTime()) / (24 * 60 * 60 * 1000)
-            );
-
-            if (diffDays === 0 || diffDays === 1) {
-              const label = exam.subject
-                ? `${exam.title} (${exam.subject})`
-                : exam.title;
-              upsertNotification(uid, {
-                id: `exam_${exam.id}_${todayKey}`,
-                icon: diffDays === 0 ? "🍀" : "📝",
-                title:
-                  diffDays === 0 ? `Exam Today: ${label}` : `Exam Tomorrow: ${label}`,
-                body:
-                  diffDays === 0
-                    ? "Your exam is today — good luck!"
-                    : "One day left — review your key topics today!",
-                href: "/dashboard",
-              });
-            }
-          });
 
           const focusCheck = analyzeExamFocusCheck({
             exams: examsRes.data,
@@ -1727,7 +1852,12 @@ export default function NotificationProvider({
         realtimeChannel = null;
       }
     };
-  }, [announceCompletedReferralRewards, pushToast, upsertNotification]);
+  }, [
+    announceCompletedReferralRewards,
+    maybeTriggerWebDailyExamCountdown,
+    pushToast,
+    upsertNotification,
+  ]);
 
   const unreadCount = useMemo(
     () => notifications.filter((n) => !n.read).length,

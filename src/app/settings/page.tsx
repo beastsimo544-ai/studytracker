@@ -518,7 +518,8 @@ export default function SettingsPage() {
     saveNotificationPrefs(next);
 
     if (
-      (patch.dailyReminderEnabled ||
+      (patch.hourlyStartReminderEnabled ||
+        patch.dailyReminderEnabled ||
         patch.streakSaverEnabled ||
         patch.examRemindersEnabled) &&
       notifPermission !== "granted"
@@ -1555,6 +1556,48 @@ export default function SettingsPage() {
         </div>
 
         <div className="mt-4 space-y-3.5 text-sm">
+          {/* Hourly Start-Studying Reminder */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-3.5">
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium">
+                Hourly Start-Studying Reminder
+              </p>
+              <p className="text-xs text-white/50">
+                Starts in the morning (your local time) and repeats every 1h
+                until you start studying.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <input
+                type="time"
+                aria-label="Morning start-studying reminder time"
+                value={notifPrefs.hourlyStartMorningTime}
+                onChange={(e) =>
+                  updatePref({ hourlyStartMorningTime: e.target.value })
+                }
+                className="h-8 rounded-lg border border-white/12 bg-[#09090b] px-2.5 text-xs tabular-nums outline-none"
+              />
+
+              <button
+                type="button"
+                onClick={() =>
+                  updatePref({
+                    hourlyStartReminderEnabled:
+                      !notifPrefs.hourlyStartReminderEnabled,
+                  })
+                }
+                className={`h-8 min-w-[52px] rounded-full px-3 text-xs font-semibold transition ${
+                  notifPrefs.hourlyStartReminderEnabled
+                    ? "bg-emerald-400 text-black"
+                    : "border border-white/15 bg-[#09090b] text-white/60"
+                }`}
+              >
+                {notifPrefs.hourlyStartReminderEnabled ? "On" : "Off"}
+              </button>
+            </div>
+          </div>
+
           {/* Daily Reminder */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-3.5">
             <div className="min-w-0 flex-1">
@@ -1621,9 +1664,10 @@ export default function SettingsPage() {
           {/* Exam Reminders */}
           <div className="flex items-center justify-between gap-3 border-b border-white/[0.08] pb-3.5">
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-medium">Upcoming Exam Reminders</p>
+              <p className="text-sm font-medium">Daily Exam Countdown</p>
               <p className="text-xs text-white/50">
-                Alerts the day before (09:00) and morning of (08:00) exams.
+                Daily morning notification showing how many days are left until
+                your exams.
               </p>
             </div>
 

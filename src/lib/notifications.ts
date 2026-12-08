@@ -5,6 +5,8 @@ import {
 } from "@capacitor/local-notifications";
 
 export type NotificationPrefs = {
+  hourlyStartReminderEnabled: boolean;
+  hourlyStartMorningTime: string; // "HH:MM", e.g. "08:00"
   dailyReminderEnabled: boolean;
   dailyReminderTime: string; // "HH:MM", e.g. "19:00"
   streakSaverEnabled: boolean;
@@ -14,6 +16,8 @@ export type NotificationPrefs = {
 };
 
 export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
+  hourlyStartReminderEnabled: true,
+  hourlyStartMorningTime: "08:00",
   dailyReminderEnabled: false,
   dailyReminderTime: "19:00",
   streakSaverEnabled: true,
@@ -23,6 +27,7 @@ export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
 };
 
 const PREFS_STORAGE_KEY = "studyNotificationPrefs";
+export const STUDY_STARTED_TODAY_EVENT = "study-started-today";
 
 // Notification ID ranges (must be 32-bit integers on Android)
 const ID_ONGOING_TIMER = 1001;
@@ -31,6 +36,8 @@ const ID_BREAK_ALARM = 1003;
 const ID_DAILY_REMINDER = 2001;
 const ID_STREAK_SAVER = 2002;
 const ID_APP_UPDATE = 2003;
+const ID_HOURLY_START_BASE = 2100;
+const ID_HOURLY_START_MAX = 2145;
 const ID_EXAM_BASE = 3000;
 const ID_EXAM_MAX = 3099;
 
@@ -53,6 +60,15 @@ export function loadNotificationPrefs(): NotificationPrefs {
     if (!raw) return DEFAULT_NOTIFICATION_PREFS;
     const parsed = JSON.parse(raw) as Partial<NotificationPrefs>;
     return {
+      hourlyStartReminderEnabled:
+        typeof parsed.hourlyStartReminderEnabled === "boolean"
+          ? parsed.hourlyStartReminderEnabled
+          : DEFAULT_NOTIFICATION_PREFS.hourlyStartReminderEnabled,
+      hourlyStartMorningTime:
+        typeof parsed.hourlyStartMorningTime === "string" &&
+        /^\d{2}:\d{2}$/.test(parsed.hourlyStartMorningTime)
+          ? parsed.hourlyStartMorningTime
+          : DEFAULT_NOTIFICATION_PREFS.hourlyStartMorningTime,
       dailyReminderEnabled:
         typeof parsed.dailyReminderEnabled === "boolean"
           ? parsed.dailyReminderEnabled
@@ -386,6 +402,129 @@ export async function cancelBreakAlarmNotification(): Promise<void> {
   }
 }
 
+export function getLocalDateKey(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+export function markStudyStartedToday(userId: string): void {
+  if (typeof window === "undefined" || !userId) return;
+  try {
+    localStorage.setItem(`studyStartedToday_${userId}`, getLocalDateKey());
+    window.dispatchEvent(new Event(STUDY_STARTED_TODAY_EVENT));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function hasStartedStudyingTodayLocally(userId: string | null): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    if (
+      userId &&
+      localStorage.getItem(`studyStartedToday_${userId}`) === getLocalDateKey()
+    ) {
+      return true;
+    }
+    const rawTimer = localStorage.getItem("studyTimer");
+    if (rawTimer) {
+      const parsed = JSON.parse(rawTimer) as {
+        isRunning?: boolean;
+        startedAt?: number | null;
+      };
+      if (parsed.isRunning === true || parsed.startedAt != null) {
+        return true;
+      }
+    }
+  } catch {
+    // Ignore storage / parse errors
+  }
+  return false;
+}
+
+export function buildDailyExamCountdownMessage(
+  exams: { title: string; subject: string | null; exam_date: string }[],
+  referenceDate: Date = new Date()
+): { title: string; body: string; daysUntilNearest: number } | null {
+  const refMidnight = new Date(
+    referenceDate.getFullYear(),
+    referenceDate.getMonth(),
+    referenceDate.getDate(),
+    0,
+    0,
+    0,
+    0
+  );
+  const refMs = refMidnight.getTime();
+
+  const upcoming = exams
+    .map((exam) => {
+      const parts = exam.exam_date.split("-").map(Number);
+      if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) {
+        return null;
+      }
+      const targetMidnight = new Date(
+        parts[0],
+        parts[1] - 1,
+        parts[2],
+        0,
+        0,
+        0,
+        0
+      );
+      const diffDays = Math.round(
+        (targetMidnight.getTime() - refMs) / 86_400_000
+      );
+      if (!Number.isFinite(diffDays) || diffDays < 0) return null;
+      const label = exam.title?.trim() || exam.subject?.trim() || "Exam";
+      return { label, diffDays };
+    })
+    .filter((item): item is { label: string; diffDays: number } => item !== null)
+    .sort((a, b) => a.diffDays - b.diffDays);
+
+  if (upcoming.length === 0) return null;
+
+  const nearest = upcoming[0];
+  const title =
+    nearest.diffDays === 0
+      ? "Exam Day — Good Luck! 🍀"
+      : nearest.diffDays === 1
+        ? "Exam Tomorrow! 📝"
+        : "Exam Countdown 📅";
+
+  const formatDays = (days: number, compact = false) => {
+    if (days === 0) return "Today!";
+    if (days === 1) return compact ? "1d left" : "1 day left";
+    return compact ? `${days}d left` : `${days} days left`;
+  };
+
+  let body: string;
+  if (upcoming.length === 1) {
+    body = `${upcoming[0].label}: ${formatDays(upcoming[0].diffDays)}`;
+  } else if (upcoming.length === 2) {
+    body = `${upcoming[0].label}: ${formatDays(upcoming[0].diffDays)} · ${upcoming[1].label}: ${formatDays(upcoming[1].diffDays)}`;
+  } else {
+    body = `${upcoming[0].label}: ${formatDays(upcoming[0].diffDays, true)} · ${upcoming[1].label}: ${formatDays(upcoming[1].diffDays, true)} · +${upcoming.length - 2} more`;
+  }
+
+  return {
+    title,
+    body,
+    daysUntilNearest: nearest.diffDays,
+  };
+}
+
+function parseClockTime(raw: string | undefined, fallbackHour = 8, fallbackMinute = 0) {
+  const [hh, mm] = (raw || "").split(":").map(Number);
+  const hour =
+    Number.isFinite(hh) && hh >= 0 && hh <= 23 ? hh : fallbackHour;
+  const minute =
+    Number.isFinite(mm) && mm >= 0 && mm <= 59 ? mm : fallbackMinute;
+  return { hour, minute };
+}
+
 export async function syncDailyAndStreakSchedules(options: {
   prefs: NotificationPrefs;
   currentStreak?: number;
@@ -397,12 +536,54 @@ export async function syncDailyAndStreakSchedules(options: {
     const perm = await LocalNotifications.checkPermissions();
     if (perm.display !== "granted") return;
 
-    // Cancel existing daily + streak schedules first
-    await LocalNotifications.cancel({
-      notifications: [{ id: ID_DAILY_REMINDER }, { id: ID_STREAK_SAVER }],
-    });
+    // Cancel existing daily + streak + hourly start-studying schedules first
+    const cancelIds = [{ id: ID_DAILY_REMINDER }, { id: ID_STREAK_SAVER }];
+    for (let id = ID_HOURLY_START_BASE; id <= ID_HOURLY_START_MAX; id += 1) {
+      cancelIds.push({ id });
+    }
+    await LocalNotifications.cancel({ notifications: cancelIds });
 
     const toSchedule: LocalNotificationSchema[] = [];
+
+    if (options.prefs.hourlyStartReminderEnabled) {
+      const now = new Date();
+      const nowMs = now.getTime();
+      const { hour: startHour, minute: startMinute } = parseClockTime(
+        options.prefs.hourlyStartMorningTime,
+        8,
+        0
+      );
+      let nextId = ID_HOURLY_START_BASE;
+
+      const scheduleDaySlots = (dayOffset: number) => {
+        for (let hour = startHour; hour <= 22; hour += 1) {
+          if (nextId > ID_HOURLY_START_MAX) break;
+          const slotDate = new Date(
+            now.getFullYear(),
+            now.getMonth(),
+            now.getDate() + dayOffset,
+            hour,
+            startMinute,
+            0,
+            0
+          );
+          if (slotDate.getTime() <= nowMs) continue;
+          toSchedule.push({
+            id: nextId,
+            title: "Time to Start Studying 📚",
+            body: "You haven't started studying yet today — open the timer and start your first session!",
+            schedule: { at: slotDate, allowWhileIdle: true },
+            extra: { route: "/timer" },
+          });
+          nextId += 1;
+        }
+      };
+
+      if (!options.studiedToday) {
+        scheduleDaySlots(0);
+      }
+      scheduleDaySlots(1);
+    }
 
     if (options.prefs.dailyReminderEnabled) {
       const [hh, mm] = options.prefs.dailyReminderTime.split(":").map(Number);
@@ -455,7 +636,8 @@ export async function syncDailyAndStreakSchedules(options: {
 
 export async function syncExamReminderSchedules(
   exams: { title: string; subject: string | null; exam_date: string }[],
-  enabled: boolean
+  enabled: boolean,
+  morningTime: string = "08:00"
 ) {
   if (!Capacitor.isNativePlatform()) return;
 
@@ -471,42 +653,37 @@ export async function syncExamReminderSchedules(
 
     if (!enabled || exams.length === 0) return;
 
-    const nowMs = Date.now();
+    const now = new Date();
+    const nowMs = now.getTime();
+    const { hour, minute } = parseClockTime(morningTime, 8, 0);
     const notifications: LocalNotificationSchema[] = [];
     let nextId = ID_EXAM_BASE;
 
-    exams.slice(0, 40).forEach((exam) => {
-      const [y, m, d] = exam.exam_date.split("-").map(Number);
-      if (!y || !m || !d) return;
+    for (let dayOffset = 0; dayOffset < 14; dayOffset += 1) {
+      if (nextId > ID_EXAM_MAX) break;
+      const slotDate = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate() + dayOffset,
+        hour,
+        minute,
+        0,
+        0
+      );
+      if (slotDate.getTime() <= nowMs) continue;
 
-      const label = exam.subject
-        ? `${exam.title} (${exam.subject})`
-        : exam.title;
+      const msg = buildDailyExamCountdownMessage(exams, slotDate);
+      if (!msg) break;
 
-      // Day before at 09:00
-      const dayBefore = new Date(y, m - 1, d - 1, 9, 0, 0, 0);
-      if (dayBefore.getTime() > nowMs && nextId <= ID_EXAM_MAX) {
-        notifications.push({
-          id: nextId,
-          title: "Exam Tomorrow! 📝",
-          body: `${label} is tomorrow. Review your notes today!`,
-          schedule: { at: dayBefore, allowWhileIdle: true },
-        });
-        nextId += 1;
-      }
-
-      // Exam morning at 08:00
-      const examMorning = new Date(y, m - 1, d, 8, 0, 0, 0);
-      if (examMorning.getTime() > nowMs && nextId <= ID_EXAM_MAX) {
-        notifications.push({
-          id: nextId,
-          title: "Exam Day — Good Luck! 🍀",
-          body: `${label} is today. You've got this!`,
-          schedule: { at: examMorning, allowWhileIdle: true },
-        });
-        nextId += 1;
-      }
-    });
+      notifications.push({
+        id: nextId,
+        title: msg.title,
+        body: msg.body,
+        schedule: { at: slotDate, allowWhileIdle: true },
+        extra: { route: "/dashboard" },
+      });
+      nextId += 1;
+    }
 
     if (notifications.length > 0) {
       await LocalNotifications.schedule({ notifications });

@@ -27,6 +27,7 @@ import {
 import {
   cancelPomodoroFinishNotification,
   clearOngoingTimerNotification,
+  markStudyStartedToday,
   requestNotificationPermissions,
   schedulePomodoroFinishNotification,
   sendInstantSystemNotification,
@@ -621,6 +622,10 @@ export default function TimerPage() {
         const user = await getFastSessionUser();
 
         if (!user) return;
+
+        if (activeSubject) {
+          markStudyStartedToday(user.id);
+        }
 
         await supabase
           .from("profiles")
