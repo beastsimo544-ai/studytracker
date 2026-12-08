@@ -31,6 +31,7 @@ export type ProfileEffectPreference = "auto" | "none" | ProfileEffectId;
 export type ProfileEffectBundle = {
   effectPref: ProfileEffectPreference;
   customGifUrl: string | null;
+  profileQuote?: string | null;
 };
 
 export type ProfileEffectCategory = "classic" | "anime_game" | "challenge";
@@ -528,7 +529,10 @@ export function mergeUnlockKeys(
 const BUNDLE_PREFIX = "STPE1:";
 const PREF_STORAGE_KEY = "studytracker_profile_effect_pref";
 const CUSTOM_GIF_STORAGE_KEY = "studytracker_profile_custom_gif";
+const QUOTE_STORAGE_KEY = "studytracker_profile_quote_v1";
 const RESOLVED_STORAGE_KEY = "studytracker_resolved_profile_effect";
+export const PROFILE_QUOTE_UPDATED_EVENT = "profile-quote-updated";
+export const MAX_PROFILE_QUOTE_CHARS = 160;
 export const EFFECTS_DISABLED_STORAGE_KEY = "studytracker_effects_disabled";
 const UNLOCKED_CHALLENGES_STORAGE_KEY = "studytracker_unlocked_challenge_effects";
 const MAX_CUSTOM_GIF_BYTES = Math.round(1.8 * 1024 * 1024); // 1.8 MB animated GIF
@@ -570,22 +574,38 @@ export function parseProfileEffectPreference(
   return matched ? matched.id : "auto";
 }
 
+export function sanitizeProfileQuote(
+  raw: string | null | undefined
+): string | null {
+  if (typeof raw !== "string") return null;
+  const cleaned = raw
+    .replace(/[\u0000-\u001F\u007F<>]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, MAX_PROFILE_QUOTE_CHARS)
+    .trim();
+  return cleaned.length > 0 ? cleaned : null;
+}
+
 export function encodeProfileEffectBundle(
   effectPref: ProfileEffectPreference,
-  customGifUrl: string | null
+  customGifUrl: string | null,
+  profileQuote: string | null = null
 ): string {
   const safeGif =
     typeof customGifUrl === "string" && customGifUrl.startsWith("data:image/")
       ? customGifUrl
       : null;
+  const safeQuote = sanitizeProfileQuote(profileQuote);
 
-  if (!safeGif) {
+  if (!safeGif && !safeQuote) {
     return effectPref;
   }
 
   return `${BUNDLE_PREFIX}${JSON.stringify({
     e: effectPref,
-    g: safeGif,
+    ...(safeGif ? { g: safeGif } : {}),
+    ...(safeQuote ? { q: safeQuote } : {}),
   })}`;
 }
 
@@ -593,12 +613,12 @@ export function parseProfileEffectBundle(
   raw: string | null | undefined
 ): ProfileEffectBundle {
   if (!raw) {
-    return { effectPref: "auto", customGifUrl: null };
+    return { effectPref: "auto", customGifUrl: null, profileQuote: null };
   }
 
   const trimmed = raw.trim();
   if (!trimmed) {
-    return { effectPref: "auto", customGifUrl: null };
+    return { effectPref: "auto", customGifUrl: null, profileQuote: null };
   }
 
   if (trimmed.startsWith(BUNDLE_PREFIX)) {
@@ -606,6 +626,7 @@ export function parseProfileEffectBundle(
       const parsed = JSON.parse(trimmed.slice(BUNDLE_PREFIX.length)) as {
         e?: unknown;
         g?: unknown;
+        q?: unknown;
       };
       const effectPref =
         typeof parsed?.e === "string"
@@ -615,9 +636,13 @@ export function parseProfileEffectBundle(
         typeof parsed?.g === "string" && parsed.g.startsWith("data:image/")
           ? parsed.g
           : null;
-      return { effectPref, customGifUrl };
+      const profileQuote =
+        typeof parsed?.q === "string"
+          ? sanitizeProfileQuote(parsed.q)
+          : null;
+      return { effectPref, customGifUrl, profileQuote };
     } catch {
-      return { effectPref: "auto", customGifUrl: null };
+      return { effectPref: "auto", customGifUrl: null, profileQuote: null };
     }
   }
 
@@ -626,13 +651,67 @@ export function parseProfileEffectBundle(
     return {
       effectPref: "auto",
       customGifUrl: trimmed.slice(4),
+      profileQuote: null,
     };
   }
 
   return {
     effectPref: parseProfileEffectPreference(trimmed),
     customGifUrl: null,
+    profileQuote: null,
   };
+}
+
+export function resolveProfileQuote(
+  profileRow:
+    | {
+        profile_quote?: string | null;
+        profile_effect?: string | null;
+      }
+    | null
+    | undefined
+): string | null {
+  const direct = sanitizeProfileQuote(profileRow?.profile_quote);
+  if (direct) return direct;
+  if (profileRow?.profile_effect) {
+    return parseProfileEffectBundle(profileRow.profile_effect).profileQuote ?? null;
+  }
+  return null;
+}
+
+export function loadLocalProfileQuote(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return sanitizeProfileQuote(window.localStorage.getItem(QUOTE_STORAGE_KEY));
+  } catch {
+    return null;
+  }
+}
+
+export function saveLocalProfileQuote(quote: string | null) {
+  if (typeof window === "undefined") return;
+  const cleaned = sanitizeProfileQuote(quote);
+  try {
+    if (cleaned) {
+      window.localStorage.setItem(QUOTE_STORAGE_KEY, cleaned);
+    } else {
+      window.localStorage.removeItem(QUOTE_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function notifyProfileQuoteUpdated(quote: string | null) {
+  const cleaned = sanitizeProfileQuote(quote);
+  saveLocalProfileQuote(cleaned);
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent(PROFILE_QUOTE_UPDATED_EVENT, {
+        detail: { profileQuote: cleaned },
+      })
+    );
+  }
 }
 
 export function getHighestUnlockedEffect(

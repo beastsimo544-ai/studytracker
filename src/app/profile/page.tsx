@@ -22,11 +22,19 @@ import {
 } from "@/lib/billing";
 import { fetchUnlockedChallengeEffectsForUsers } from "@/lib/challenges";
 import {
+  encodeProfileEffectBundle,
   loadLocalProfileEffectBundle,
+  loadLocalProfileQuote,
   loadUnlockedChallengeEffects,
+  MAX_PROFILE_QUOTE_CHARS,
   mergeUnlockKeys,
+  notifyProfileQuoteUpdated,
   parseProfileEffectBundle,
+  PROFILE_QUOTE_UPDATED_EVENT,
   resolveActiveProfileEffect,
+  resolveProfileQuote,
+  sanitizeProfileQuote,
+  saveLocalProfileQuote,
   sanitizeUnlockedChallengeEffects,
   saveUnlockedChallengeEffects,
   type ProfileEffectId,
@@ -43,6 +51,7 @@ type TargetProfileRow = {
   studying_subject?: string | null;
   studying_started_at?: string | null;
   profile_effect?: string | null;
+  profile_quote?: string | null;
   unlocked_effects?: unknown;
   plan?: string | null;
   is_comped?: boolean | null;
@@ -118,6 +127,10 @@ function ProfilePageContent() {
   const [calendarDate, setCalendarDate] = useState(() => new Date());
   const [effectPref, setEffectPref] = useState<ProfileEffectPreference>("auto");
   const [customGifUrl, setCustomGifUrl] = useState<string | null>(null);
+  const [profileQuote, setProfileQuote] = useState<string | null>(null);
+  const [isEditingQuote, setIsEditingQuote] = useState(false);
+  const [quoteDraft, setQuoteDraft] = useState("");
+  const [isSavingQuote, setIsSavingQuote] = useState(false);
   const [unlockedChallengeEffects, setUnlockedChallengeEffects] = useState<
     ProfileEffectId[]
   >([]);
@@ -152,7 +165,9 @@ function ProfilePageContent() {
 
     const resolveTargetRow = async (): Promise<TargetProfileRow | null> => {
       const selectAttempts = [
+        "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, profile_effect, profile_quote, unlocked_effects, plan, is_comped, premium_expires_at",
         "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, profile_effect, unlocked_effects, plan, is_comped, premium_expires_at",
+        "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, profile_effect, profile_quote, unlocked_effects",
         "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, profile_effect, unlocked_effects",
         "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, profile_effect",
         "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at",
@@ -233,9 +248,17 @@ function ProfilePageContent() {
       ? parseProfileEffectBundle(resolvedProfile.profile_effect)
       : targetIsSelf
         ? loadLocalProfileEffectBundle()
-        : { effectPref: "auto" as const, customGifUrl: null };
+        : { effectPref: "auto" as const, customGifUrl: null, profileQuote: null };
     setEffectPref(resolvedBundle.effectPref);
     setCustomGifUrl(resolvedBundle.customGifUrl);
+
+    const resolvedQuote =
+      resolveProfileQuote(resolvedProfile) ??
+      (targetIsSelf ? loadLocalProfileQuote() : null);
+    setProfileQuote(resolvedQuote);
+    if (targetIsSelf) {
+      saveLocalProfileQuote(resolvedQuote);
+    }
 
     let dbUnlocked: ProfileEffectId[] = [];
     if ("unlocked_effects" in resolvedProfile) {
@@ -398,13 +421,25 @@ function ProfilePageContent() {
       }
     };
 
+    const handleQuoteUpdated = (event: Event) => {
+      const custom = event as CustomEvent<{ profileQuote?: string | null }>;
+      if (custom.detail && "profileQuote" in custom.detail) {
+        setProfileQuote(custom.detail.profileQuote ?? null);
+      }
+    };
+
     window.addEventListener("profile-effect-updated", handleEffectUpdated);
     window.addEventListener("challenge-effects-updated", handleChallengeUpdate);
+    window.addEventListener(PROFILE_QUOTE_UPDATED_EVENT, handleQuoteUpdated);
     return () => {
       window.removeEventListener("profile-effect-updated", handleEffectUpdated);
       window.removeEventListener(
         "challenge-effects-updated",
         handleChallengeUpdate
+      );
+      window.removeEventListener(
+        PROFILE_QUOTE_UPDATED_EVENT,
+        handleQuoteUpdated
       );
     };
   }, [isSelf]);
@@ -474,6 +509,53 @@ function ProfilePageContent() {
 
     toast.success("Friend added");
     await loadProfileData();
+  };
+
+  const handleSaveProfileQuote = async (rawText: string) => {
+    if (!viewerId || !isSelf || isSavingQuote) return;
+    const cleaned = sanitizeProfileQuote(rawText);
+    const encodedBundle = encodeProfileEffectBundle(
+      effectPref,
+      customGifUrl,
+      cleaned
+    );
+
+    setIsSavingQuote(true);
+    let { error } = await supabase
+      .from("profiles")
+      .update({
+        profile_quote: cleaned,
+        profile_effect: encodedBundle,
+      })
+      .eq("user_id", viewerId);
+
+    if (
+      error &&
+      (error.code === "42703" || error.message.includes("profile_quote"))
+    ) {
+      const fallback = await supabase
+        .from("profiles")
+        .update({ profile_effect: encodedBundle })
+        .eq("user_id", viewerId);
+      error = fallback.error;
+    }
+
+    setIsSavingQuote(false);
+
+    if (
+      error &&
+      !error.message.includes("profile_effect") &&
+      error.code !== "42703"
+    ) {
+      toast.error("Could not save profile quote", error.message);
+      return;
+    }
+
+    setProfileQuote(cleaned);
+    setQuoteDraft(cleaned ?? "");
+    setIsEditingQuote(false);
+    notifyProfileQuoteUpdated(cleaned);
+    toast.success(cleaned ? "Profile quote updated!" : "Profile quote cleared");
   };
 
   const dailyGoalMinutes =
@@ -858,6 +940,92 @@ function ProfilePageContent() {
                     </span>
                   </div>
                 )}
+
+                {isEditingQuote && isSelf ? (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void handleSaveProfileQuote(quoteDraft);
+                    }}
+                    className="mt-3 rounded-xl border border-white/15 bg-[#09090b]/90 p-2.5"
+                  >
+                    <textarea
+                      rows={2}
+                      maxLength={MAX_PROFILE_QUOTE_CHARS}
+                      value={quoteDraft}
+                      onChange={(e) => setQuoteDraft(e.target.value)}
+                      placeholder="Write a personal quote or study motto..."
+                      aria-label="Profile quote"
+                      className="w-full resize-none rounded-lg border border-white/10 bg-[#111113] px-2.5 py-1.5 text-xs text-white outline-none placeholder:text-white/35 focus:border-white/30"
+                    />
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[10px] text-white/40 tabular-nums">
+                        {quoteDraft.trim().length}/{MAX_PROFILE_QUOTE_CHARS}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {profileQuote && (
+                          <button
+                            type="button"
+                            disabled={isSavingQuote}
+                            onClick={() => void handleSaveProfileQuote("")}
+                            className="h-7 rounded-lg border border-white/12 px-2 text-[11px] text-white/60 transition hover:text-rose-300 disabled:opacity-50"
+                          >
+                            Clear
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={isSavingQuote}
+                          onClick={() => {
+                            setIsEditingQuote(false);
+                            setQuoteDraft(profileQuote ?? "");
+                          }}
+                          className="h-7 rounded-lg border border-white/12 px-2 text-[11px] text-white/70 transition hover:text-white"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={isSavingQuote}
+                          className="h-7 rounded-lg bg-white px-2.5 text-[11px] font-semibold text-black transition hover:bg-white/90 disabled:opacity-50"
+                        >
+                          {isSavingQuote ? "Saving..." : "Save"}
+                        </button>
+                      </div>
+                    </div>
+                  </form>
+                ) : profileQuote ? (
+                  <div className="mt-3 rounded-xl border border-white/[0.08] bg-[#09090b]/75 px-3 py-2.5">
+                    <p className="break-words text-xs italic leading-relaxed text-white/85">
+                      &ldquo;{profileQuote}&rdquo;
+                    </p>
+                    {isSelf && (
+                      <div className="mt-1.5 flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQuoteDraft(profileQuote);
+                            setIsEditingQuote(true);
+                          }}
+                          className="text-[10px] font-medium text-white/45 transition hover:text-white"
+                        >
+                          Edit quote
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : isSelf ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuoteDraft("");
+                      setIsEditingQuote(true);
+                    }}
+                    className="mt-3 w-full rounded-xl border border-dashed border-white/15 bg-[#09090b]/45 px-3 py-2 text-left text-xs text-white/45 transition hover:border-white/30 hover:text-white/75"
+                  >
+                    + Add a profile quote...
+                  </button>
+                ) : null}
               </div>
             </div>
 

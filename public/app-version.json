@@ -1,8 +1,8 @@
 {
-  "version": "1.6.4",
-  "buildCode": 18,
+  "version": "1.6.5",
+  "buildCode": 19,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Locked study sessions to the calendar day they were started in, and added Distracting & Study Sites rules (including allowing YouTube for study) across Web, Chrome Extension, and Android Focus Blocker.",
-  "releasedAt": "2026-12-07T12:45:00Z"
+  "notes": "Added personal Profile Quotes — write, edit, and display a quote on your profile and in Settings.",
+  "releasedAt": "2026-12-08T13:36:00Z"
 }

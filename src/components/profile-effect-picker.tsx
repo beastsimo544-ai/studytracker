@@ -11,6 +11,7 @@ import type { Achievement } from "@/lib/achievements";
 import {
   encodeProfileEffectBundle,
   getProfileEffectById,
+  loadLocalProfileQuote,
   loadUnlockedChallengeEffects,
   mergeUnlockKeys,
   notifyEffectsDisabledUpdated,
@@ -188,7 +189,11 @@ export default function ProfileEffectPicker({
     if (!userId) return;
 
     setIsSaving(true);
-    const encoded = encodeProfileEffectBundle(nextEffectPref, nextCustomGifUrl);
+    const encoded = encodeProfileEffectBundle(
+      nextEffectPref,
+      nextCustomGifUrl,
+      loadLocalProfileQuote()
+    );
     const { error } = await supabase
       .from("profiles")
       .update({ profile_effect: encoded })

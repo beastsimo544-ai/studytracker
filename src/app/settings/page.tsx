@@ -36,12 +36,20 @@ import {
 import { notifyAvatarUpdated, resizeAvatarFile } from "@/lib/avatar";
 import { fetchUnlockedChallengeEffectsForUsers } from "@/lib/challenges";
 import {
+  encodeProfileEffectBundle,
   loadLocalProfileEffectBundle,
+  loadLocalProfileQuote,
   loadUnlockedChallengeEffects,
+  MAX_PROFILE_QUOTE_CHARS,
   mergeUnlockKeys,
   notifyEffectsDisabledUpdated,
+  notifyProfileQuoteUpdated,
   parseProfileEffectBundle,
+  PROFILE_QUOTE_UPDATED_EVENT,
   resolveActiveProfileEffect,
+  resolveProfileQuote,
+  sanitizeProfileQuote,
+  saveLocalProfileQuote,
   saveResolvedActiveEffectId,
   saveUnlockedChallengeEffects,
   type ProfileEffectId,
@@ -80,6 +88,10 @@ export default function SettingsPage() {
   );
   const [effectPref, setEffectPref] = useState<ProfileEffectPreference>("auto");
   const [customGifUrl, setCustomGifUrl] = useState<string | null>(null);
+  const [profileQuote, setProfileQuote] = useState<string | null>(null);
+  const [isEditingQuote, setIsEditingQuote] = useState(false);
+  const [quoteDraft, setQuoteDraft] = useState("");
+  const [isSavingQuote, setIsSavingQuote] = useState(false);
   const [unlockedChallengeEffects, setUnlockedChallengeEffects] = useState<
     ProfileEffectId[]
   >([]);
@@ -294,10 +306,10 @@ export default function SettingsPage() {
         setIsAdmin(billing.isAdmin);
       });
 
-      const [fullRes, sessionsRes] = await Promise.all([
+      const [initialProfileRes, sessionsRes] = await Promise.all([
         supabase
           .from("profiles")
-          .select("username, avatar_url, profile_effect")
+          .select("username, avatar_url, profile_effect, profile_quote")
           .eq("user_id", user.id)
           .maybeSingle(),
         supabase
@@ -305,6 +317,35 @@ export default function SettingsPage() {
           .select("duration, created_at")
           .eq("user_id", user.id),
       ]);
+
+      let fullRes: {
+        data: {
+          username?: string | null;
+          avatar_url?: string | null;
+          profile_effect?: string | null;
+          profile_quote?: string | null;
+        } | null;
+        error: { message: string } | null;
+      } = initialProfileRes as {
+        data: {
+          username?: string | null;
+          avatar_url?: string | null;
+          profile_effect?: string | null;
+          profile_quote?: string | null;
+        } | null;
+        error: { message: string } | null;
+      };
+
+      if (
+        fullRes.error &&
+        fullRes.error.message.includes("profile_quote")
+      ) {
+        fullRes = (await supabase
+          .from("profiles")
+          .select("username, avatar_url, profile_effect")
+          .eq("user_id", user.id)
+          .maybeSingle()) as typeof fullRes;
+      }
 
       const evaluated = evaluateAchievements(
         (sessionsRes.data || []) as SessionForAchievements[]
@@ -314,6 +355,7 @@ export default function SettingsPage() {
       let profileUsername: string | null = null;
       let profileAvatar: string | null = null;
       let profileEffectRaw: string | null = null;
+      let profileQuoteRaw: string | null = null;
       let foundProfile = false;
 
       if (fullRes.error) {
@@ -360,6 +402,7 @@ export default function SettingsPage() {
         profileUsername = fullRes.data.username ?? null;
         profileAvatar = fullRes.data.avatar_url ?? null;
         profileEffectRaw = fullRes.data.profile_effect ?? null;
+        profileQuoteRaw = fullRes.data.profile_quote ?? null;
       }
 
       if (foundProfile) {
@@ -373,6 +416,14 @@ export default function SettingsPage() {
         : loadLocalProfileEffectBundle();
       setEffectPref(resolvedBundle.effectPref);
       setCustomGifUrl(resolvedBundle.customGifUrl);
+
+      const resolvedQuote =
+        resolveProfileQuote({
+          profile_quote: profileQuoteRaw,
+          profile_effect: profileEffectRaw,
+        }) ?? loadLocalProfileQuote();
+      setProfileQuote(resolvedQuote);
+      saveLocalProfileQuote(resolvedQuote);
 
       const dbUnlockedMap = await fetchUnlockedChallengeEffectsForUsers([
         user.id,
@@ -428,6 +479,14 @@ export default function SettingsPage() {
       handleChallengeEffectsUpdate
     );
 
+    const handleQuoteUpdated = (event: Event) => {
+      const custom = event as CustomEvent<{ profileQuote?: string | null }>;
+      if (custom.detail && "profileQuote" in custom.detail) {
+        setProfileQuote(custom.detail.profileQuote ?? null);
+      }
+    };
+    window.addEventListener(PROFILE_QUOTE_UPDATED_EVENT, handleQuoteUpdated);
+
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
@@ -444,6 +503,10 @@ export default function SettingsPage() {
       window.removeEventListener(
         "challenge-effects-updated",
         handleChallengeEffectsUpdate
+      );
+      window.removeEventListener(
+        PROFILE_QUOTE_UPDATED_EVENT,
+        handleQuoteUpdated
       );
       window.removeEventListener(BILLING_UPDATED_EVENT, handleBillingUpdated);
     };
@@ -633,6 +696,80 @@ export default function SettingsPage() {
       `Confirmation link sent to ${nextPending}. Click the link in your inbox (check Spam too) to finish.`
     );
     toast.success("Confirmation link sent!", nextPending);
+  };
+
+  const handleSaveProfileQuote = async (rawText: string) => {
+    if (!userId || isSavingQuote) return;
+    const cleaned = sanitizeProfileQuote(rawText);
+    const encodedBundle = encodeProfileEffectBundle(
+      effectPref,
+      customGifUrl,
+      cleaned
+    );
+
+    setIsSavingQuote(true);
+    let error: { code?: string; message: string } | null = null;
+
+    if (hasProfileRow) {
+      const res = await supabase
+        .from("profiles")
+        .update({
+          profile_quote: cleaned,
+          profile_effect: encodedBundle,
+        })
+        .eq("user_id", userId);
+      error = res.error;
+
+      if (
+        error &&
+        (error.code === "42703" || error.message.includes("profile_quote"))
+      ) {
+        const fallback = await supabase
+          .from("profiles")
+          .update({ profile_effect: encodedBundle })
+          .eq("user_id", userId);
+        error = fallback.error;
+      }
+    } else {
+      const res = await supabase.from("profiles").insert({
+        user_id: userId,
+        profile_quote: cleaned,
+        profile_effect: encodedBundle,
+      });
+      error = res.error;
+
+      if (
+        error &&
+        (error.code === "42703" || error.message.includes("profile_quote"))
+      ) {
+        const fallback = await supabase.from("profiles").insert({
+          user_id: userId,
+          profile_effect: encodedBundle,
+        });
+        error = fallback.error;
+      }
+
+      if (!error) {
+        setHasProfileRow(true);
+      }
+    }
+
+    setIsSavingQuote(false);
+
+    if (
+      error &&
+      !error.message.includes("profile_effect") &&
+      error.code !== "42703"
+    ) {
+      toast.error("Could not save profile quote", error.message);
+      return;
+    }
+
+    setProfileQuote(cleaned);
+    setQuoteDraft(cleaned ?? "");
+    setIsEditingQuote(false);
+    notifyProfileQuoteUpdated(cleaned);
+    toast.success(cleaned ? "Profile quote updated!" : "Profile quote cleared");
   };
 
   const handleResendEmailConfirmation = async () => {
@@ -1143,7 +1280,7 @@ export default function SettingsPage() {
             )}
           </div>
 
-          <div className="flex items-center justify-between gap-3 pt-0.5">
+          <div className="flex items-center justify-between gap-3 border-b border-white/[0.08] pb-2.5 pt-0.5">
             <span className="shrink-0 text-xs text-white/50">Username</span>
             <div className="flex items-center gap-2.5">
               <span className="font-mono text-xs font-medium sm:text-sm">
@@ -1156,6 +1293,89 @@ export default function SettingsPage() {
                 {username ? "Edit" : "Set"}
               </Link>
             </div>
+          </div>
+
+          <div className="pt-0.5">
+            <div className="flex items-start justify-between gap-3">
+              <span className="shrink-0 pt-0.5 text-xs text-white/50">
+                Profile Quote
+              </span>
+              <div className="flex min-w-0 flex-1 items-start justify-end gap-2.5">
+                <span className="min-w-0 break-words text-right text-xs text-white/85 sm:text-sm">
+                  {profileQuote ? (
+                    <span className="italic">&ldquo;{profileQuote}&rdquo;</span>
+                  ) : (
+                    <span className="text-white/40">Not set</span>
+                  )}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuoteDraft(profileQuote ?? "");
+                    setIsEditingQuote((prev) => !prev);
+                  }}
+                  className="shrink-0 text-xs text-emerald-400 hover:underline"
+                >
+                  {isEditingQuote ? "Cancel" : profileQuote ? "Edit" : "Add"}
+                </button>
+              </div>
+            </div>
+
+            {isEditingQuote && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleSaveProfileQuote(quoteDraft);
+                }}
+                className="mt-3 space-y-2.5 rounded-xl border border-white/[0.08] bg-[#09090b] p-3.5"
+              >
+                <textarea
+                  rows={2}
+                  maxLength={MAX_PROFILE_QUOTE_CHARS}
+                  value={quoteDraft}
+                  onChange={(e) => setQuoteDraft(e.target.value)}
+                  placeholder="Write a personal quote or motto shown on your profile..."
+                  aria-label="Profile quote"
+                  className="w-full resize-none rounded-lg border border-white/10 bg-[#111113] px-3 py-2 text-xs text-white outline-none placeholder:text-white/35 focus:border-white/25 sm:text-sm"
+                />
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] text-white/45 tabular-nums">
+                    {quoteDraft.trim().length}/{MAX_PROFILE_QUOTE_CHARS} characters
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {profileQuote && (
+                      <button
+                        type="button"
+                        disabled={isSavingQuote}
+                        onClick={() => void handleSaveProfileQuote("")}
+                        className="h-8 rounded-lg border border-white/15 px-3 text-xs font-medium text-white/65 transition hover:text-rose-300 disabled:opacity-50"
+                      >
+                        Clear
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={isSavingQuote}
+                      onClick={() => {
+                        setIsEditingQuote(false);
+                        setQuoteDraft(profileQuote ?? "");
+                      }}
+                      className="h-8 rounded-lg border border-white/15 px-3 text-xs font-medium text-white/70 transition hover:text-white"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isSavingQuote}
+                      className="h-8 rounded-lg bg-white px-4 text-xs font-semibold text-black transition hover:bg-white/90 disabled:opacity-50"
+                    >
+                      {isSavingQuote ? "Saving..." : "Save Quote"}
+                    </button>
+                  </div>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       </section>
