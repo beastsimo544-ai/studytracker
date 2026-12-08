@@ -22,6 +22,12 @@ import {
 } from "@/lib/billing";
 import { fetchUnlockedChallengeEffectsForUsers } from "@/lib/challenges";
 import {
+  computeExamDailyPlan,
+  DEFAULT_EXAM_PLANNER_PREFS,
+  loadExamPlannerPrefs,
+  type ExamPlanInput,
+} from "@/lib/exam-planner";
+import {
   encodeProfileEffectBundle,
   loadLocalProfileEffectBundle,
   loadLocalProfileQuote,
@@ -40,6 +46,15 @@ import {
   type ProfileEffectId,
   type ProfileEffectPreference,
 } from "@/lib/profile-effects";
+import {
+  evaluateScreenTimeRisk,
+  formatScreenDuration,
+  getTodayLocalDateKey,
+  loadCategoryOverrides,
+  recomputeTotalsWithOverrides,
+  type ScreenTimeLogRow,
+} from "@/lib/screen-time";
+import { toLocalIsoDateKey } from "@/lib/streak-freezes";
 import { resolveSubjectColor } from "@/lib/subject-colors";
 import { getFastSessionUser, supabase } from "@/lib/supabase";
 
@@ -109,6 +124,54 @@ function formatLiveElapsed(startedAtIso: string, nowMs: number): string {
   return `${minutes}m ${String(secs).padStart(2, "0")}s`;
 }
 
+type ScreenTimeTodaySummary = {
+  totalSeconds: number;
+  distractingSeconds: number;
+  studySeconds: number;
+  hasData: boolean;
+};
+
+const EMPTY_SCREEN_TIME: ScreenTimeTodaySummary = {
+  totalSeconds: 0,
+  distractingSeconds: 0,
+  studySeconds: 0,
+  hasData: false,
+};
+
+function getExamDaysRemaining(examDateStr: string, baseNowMs: number): number {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(examDateStr);
+  if (!match) return 999;
+  const year = Number(match[1]);
+  const month = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const today = new Date(baseNowMs);
+  today.setHours(0, 0, 0, 0);
+  const examDate = new Date(year, month, day);
+  examDate.setHours(0, 0, 0, 0);
+  return Math.round(
+    (examDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24)
+  );
+}
+
+function readLocalExamTargets(userId: string): Record<string, number> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(`studyExamTargets_${userId}`);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object") return {};
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === "number" && Number.isFinite(v) && v > 0) {
+        out[k] = v;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
 function ProfilePageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -121,6 +184,9 @@ function ProfilePageContent() {
   const [viewerId, setViewerId] = useState<string | null>(null);
   const [profile, setProfile] = useState<TargetProfileRow | null>(null);
   const [sessions, setSessions] = useState<StudySession[]>([]);
+  const [exams, setExams] = useState<ExamPlanInput[]>([]);
+  const [screenTimeToday, setScreenTimeToday] =
+    useState<ScreenTimeTodaySummary>(EMPTY_SCREEN_TIME);
   const [colorBySubject, setColorBySubject] = useState<
     Record<string, string | null>
   >({});
@@ -370,8 +436,202 @@ function ProfilePageContent() {
         }
         setColorBySubject(colors);
       }
+
+      const localTargets = targetIsSelf ? readLocalExamTargets(user.id) : {};
+      let resolvedExams: ExamPlanInput[] = [];
+      let resolvedScreenTime: ScreenTimeTodaySummary = EMPTY_SCREEN_TIME;
+      let loadedExtrasViaRpc = false;
+
+      const rpcRes = await supabase.rpc("get_friend_profile_extras", {
+        target_user_id: resolvedProfile.user_id,
+      });
+
+      if (!rpcRes.error && rpcRes.data && typeof rpcRes.data === "object") {
+        const payload = rpcRes.data as {
+          allowed?: boolean;
+          exams?: unknown;
+          screen_time_today?: {
+            has_data?: boolean;
+            total_seconds?: number;
+            distracting_seconds?: number;
+            study_seconds?: number;
+          } | null;
+        };
+
+        if (payload.allowed) {
+          loadedExtrasViaRpc = true;
+          if (Array.isArray(payload.exams)) {
+            resolvedExams = payload.exams.map((row) => {
+              const item = row as Partial<ExamPlanInput>;
+              const id = Number(item.id);
+              return {
+                id,
+                title: String(item.title || ""),
+                subject: String(item.subject || ""),
+                exam_date: String(item.exam_date || ""),
+                target_hours:
+                  typeof item.target_hours === "number"
+                    ? item.target_hours
+                    : localTargets[String(id)] ?? null,
+              };
+            });
+          }
+
+          if (
+            payload.screen_time_today &&
+            payload.screen_time_today.has_data
+          ) {
+            resolvedScreenTime = {
+              hasData: true,
+              totalSeconds: Math.max(
+                0,
+                Number(payload.screen_time_today.total_seconds) || 0
+              ),
+              distractingSeconds: Math.max(
+                0,
+                Number(payload.screen_time_today.distracting_seconds) || 0
+              ),
+              studySeconds: Math.max(
+                0,
+                Number(payload.screen_time_today.study_seconds) || 0
+              ),
+            };
+          }
+        }
+      }
+
+      if (!loadedExtrasViaRpc && targetIsSelf) {
+        const [examsRes, screenRes] = await Promise.all([
+          supabase
+            .from("exams")
+            .select("id, title, subject, exam_date, target_hours")
+            .eq("user_id", user.id)
+            .order("exam_date", { ascending: true }),
+          supabase
+            .from("screen_time_logs")
+            .select(
+              "source, log_date, total_seconds, distracting_seconds, study_seconds, apps, updated_at"
+            )
+            .eq("user_id", user.id)
+            .order("updated_at", { ascending: false })
+            .limit(8),
+        ]);
+
+        if (!examsRes.error && Array.isArray(examsRes.data)) {
+          resolvedExams = examsRes.data.map((row) => ({
+            id: Number(row.id),
+            title: String(row.title || ""),
+            subject: String(row.subject || ""),
+            exam_date: String(row.exam_date || ""),
+            target_hours:
+              typeof row.target_hours === "number"
+                ? row.target_hours
+                : localTargets[String(row.id)] ?? null,
+          }));
+        } else if (
+          examsRes.error &&
+          examsRes.error.message.includes("target_hours")
+        ) {
+          const fallbackExams = await supabase
+            .from("exams")
+            .select("id, title, subject, exam_date")
+            .eq("user_id", user.id)
+            .order("exam_date", { ascending: true });
+          if (!fallbackExams.error && Array.isArray(fallbackExams.data)) {
+            resolvedExams = fallbackExams.data.map((row) => ({
+              id: Number(row.id),
+              title: String(row.title || ""),
+              subject: String(row.subject || ""),
+              exam_date: String(row.exam_date || ""),
+              target_hours: localTargets[String(row.id)] ?? null,
+            }));
+          }
+        }
+
+        if (!screenRes.error && Array.isArray(screenRes.data)) {
+          const todayKey = getTodayLocalDateKey();
+          const todayRows = (screenRes.data as ScreenTimeLogRow[]).filter(
+            (row) => {
+              if (row.log_date === todayKey) return true;
+              if (row.updated_at) {
+                const parsed = new Date(row.updated_at);
+                if (!Number.isNaN(parsed.getTime())) {
+                  return getTodayLocalDateKey(parsed) === todayKey;
+                }
+              }
+              return false;
+            }
+          );
+
+          if (todayRows.length > 0) {
+            const overrides = loadCategoryOverrides();
+            let totalSeconds = 0;
+            let distractingSeconds = 0;
+            let studySeconds = 0;
+            const seenSources = new Set<string>();
+
+            for (const row of todayRows) {
+              if (seenSources.has(row.source)) continue;
+              seenSources.add(row.source);
+              if (Array.isArray(row.apps) && row.apps.length > 0) {
+                const computed = recomputeTotalsWithOverrides(
+                  row.apps,
+                  overrides
+                );
+                totalSeconds += computed.totalSeconds;
+                distractingSeconds += computed.distractingSeconds;
+                studySeconds += computed.studySeconds;
+              } else {
+                totalSeconds += Math.max(0, Number(row.total_seconds) || 0);
+                distractingSeconds += Math.max(
+                  0,
+                  Number(row.distracting_seconds) || 0
+                );
+                studySeconds += Math.max(0, Number(row.study_seconds) || 0);
+              }
+            }
+
+            resolvedScreenTime = {
+              hasData: true,
+              totalSeconds,
+              distractingSeconds,
+              studySeconds,
+            };
+          }
+        }
+      }
+
+      if (targetIsSelf && resolvedExams.length === 0 && typeof window !== "undefined") {
+        try {
+          const rawLocalExams = window.localStorage.getItem(
+            `studyExams_${user.id}`
+          );
+          if (rawLocalExams) {
+            const parsed = JSON.parse(rawLocalExams);
+            if (Array.isArray(parsed)) {
+              resolvedExams = parsed.map((row) => ({
+                id: Number(row.id),
+                title: String(row.title || ""),
+                subject: String(row.subject || ""),
+                exam_date: String(row.exam_date || ""),
+                target_hours:
+                  typeof row.target_hours === "number"
+                    ? row.target_hours
+                    : localTargets[String(row.id)] ?? null,
+              }));
+            }
+          }
+        } catch {
+          // Ignore malformed local exam cache
+        }
+      }
+
+      setExams(resolvedExams);
+      setScreenTimeToday(resolvedScreenTime);
     } else {
       setSessions([]);
+      setExams([]);
+      setScreenTimeToday(EMPTY_SCREEN_TIME);
       setColorBySubject({});
     }
 
@@ -563,6 +823,7 @@ function ProfilePageContent() {
     profile.daily_goal_minutes > 0
       ? profile.daily_goal_minutes
       : 120;
+  const dailyGoalSeconds = dailyGoalMinutes * 60;
 
   const achievements = useMemo(() => evaluateAchievements(sessions), [sessions]);
   const unlockedIds = useMemo(
@@ -718,17 +979,161 @@ function ProfilePageContent() {
 
     const maxDaySeconds = Math.max(...weekData.map((d) => d.seconds), 1);
 
+    const dailyTotals: Record<string, number> = {};
+    const hourTotals = new Array<number>(24).fill(0);
+    const subjectTotals: Record<string, number> = {};
+    const todaySubjectTotals: Record<string, number> = {};
+    const currentTodayKey = toLocalIsoDateKey(today);
+
+    for (const s of sessions) {
+      if (s.duration <= 0) continue;
+      const d = new Date(s.created_at);
+      const key = toLocalIsoDateKey(d);
+      dailyTotals[key] = (dailyTotals[key] || 0) + s.duration;
+      const hour = d.getHours();
+      hourTotals[hour] = (hourTotals[hour] || 0) + s.duration;
+      if (s.subject) {
+        subjectTotals[s.subject] = (subjectTotals[s.subject] || 0) + s.duration;
+        if (key === currentTodayKey) {
+          todaySubjectTotals[s.subject] =
+            (todaySubjectTotals[s.subject] || 0) + s.duration;
+        }
+      }
+    }
+
+    const totalDaysStudied = Object.keys(dailyTotals).length;
+
+    let bestKey: string | null = null;
+    let bestSeconds = 0;
+    for (const [key, secs] of Object.entries(dailyTotals)) {
+      if (secs > bestSeconds) {
+        bestSeconds = secs;
+        bestKey = key;
+      }
+    }
+
+    let bestDay: { seconds: number; dateLabel: string } | null = null;
+    if (bestKey && bestSeconds > 0) {
+      let dateLabel = bestKey;
+      if (bestKey === currentTodayKey) {
+        dateLabel = "Today";
+      } else {
+        const [y, m, d] = bestKey.split("-").map(Number);
+        const parsed = new Date(y, (m || 1) - 1, d || 1);
+        dateLabel = parsed.toLocaleDateString("en-US", {
+          month: "short",
+          day: "numeric",
+          year: y === today.getFullYear() ? undefined : "numeric",
+        });
+      }
+      bestDay = { seconds: bestSeconds, dateLabel };
+    }
+
+    let goalHitsLast7 = 0;
+    if (dailyGoalSeconds > 0) {
+      for (let i = 0; i < 7; i += 1) {
+        const check = new Date(today);
+        check.setDate(today.getDate() - i);
+        const key = toLocalIsoDateKey(check);
+        if ((dailyTotals[key] || 0) >= dailyGoalSeconds) {
+          goalHitsLast7 += 1;
+        }
+      }
+    }
+    const goalHitRatePct = Math.round((goalHitsLast7 / 7) * 100);
+
+    let peakHourIdx = -1;
+    let peakHourSecs = 0;
+    for (let h = 0; h < 24; h += 1) {
+      if (hourTotals[h] > peakHourSecs) {
+        peakHourSecs = hourTotals[h];
+        peakHourIdx = h;
+      }
+    }
+
+    let peakFocusHour: { hourLabel: string; chronotype: string } | null = null;
+    if (peakHourIdx >= 0 && peakHourSecs > 0) {
+      const hourLabel =
+        peakHourIdx === 0
+          ? "12 AM"
+          : peakHourIdx < 12
+            ? `${peakHourIdx} AM`
+            : peakHourIdx === 12
+              ? "12 PM"
+              : `${peakHourIdx - 12} PM`;
+
+      const chronotype =
+        peakHourIdx >= 5 && peakHourIdx <= 11
+          ? "Early Bird 🌅"
+          : peakHourIdx >= 12 && peakHourIdx <= 16
+            ? "Afternoon Flow ☀️"
+            : peakHourIdx >= 17 && peakHourIdx <= 20
+              ? "Evening Focus 🌇"
+              : "Night Owl 🦉";
+
+      peakFocusHour = { hourLabel, chronotype };
+    }
+
+    const validSessionsCount = sessions.filter((s) => s.duration > 0).length;
+    const totalSecs = sessions.reduce((sum, s) => sum + s.duration, 0);
+    const avgSessionSeconds =
+      validSessionsCount > 0 ? Math.round(totalSecs / validSessionsCount) : 0;
+
     return {
       todaySeconds,
       weekSeconds,
       monthSeconds,
       dailyAverageSeconds,
+      studiedDaysThisWeekCount: studiedDaysThisWeek,
       currentStreak,
       longestStreak,
+      bestDay,
+      totalDaysStudied,
+      avgSessionSeconds,
+      goalHitsLast7,
+      goalHitRatePct,
+      peakFocusHour,
+      subjectTotals,
+      todaySubjectTotals,
       weekData,
       maxDaySeconds,
     };
-  }, [sessions, colorBySubject, nowMs]);
+  }, [sessions, colorBySubject, nowMs, dailyGoalSeconds]);
+
+  const examDailyPlan = useMemo(
+    () =>
+      computeExamDailyPlan({
+        exams,
+        subjectTotals: statsSnapshot.subjectTotals,
+        todaySubjectTotals: statsSnapshot.todaySubjectTotals,
+        isPro: isProfileRowPro(profile),
+        prefs:
+          isSelf && viewerId
+            ? loadExamPlannerPrefs(viewerId)
+            : DEFAULT_EXAM_PLANNER_PREFS,
+        getDaysRemaining: (dateStr) => getExamDaysRemaining(dateStr, nowMs),
+      }),
+    [
+      exams,
+      statsSnapshot.subjectTotals,
+      statsSnapshot.todaySubjectTotals,
+      profile,
+      isSelf,
+      viewerId,
+      nowMs,
+    ]
+  );
+
+  const screenTimeRisk = useMemo(
+    () =>
+      evaluateScreenTimeRisk({
+        distractingSeconds: screenTimeToday.distractingSeconds,
+        totalScreenSeconds: screenTimeToday.totalSeconds,
+        studySecondsToday: statsSnapshot.todaySeconds,
+        dailyGoalSeconds,
+      }),
+    [screenTimeToday, statsSnapshot.todaySeconds, dailyGoalSeconds]
+  );
 
   const calendarYear = calendarDate.getFullYear();
   const calendarMonth = calendarDate.getMonth();
@@ -809,26 +1214,18 @@ function ProfilePageContent() {
   }
 
   const displayName = profile.username || "student";
-  const dailyGoalSeconds = dailyGoalMinutes * 60;
   const dailyGoalProgress =
     dailyGoalSeconds > 0
       ? Math.min((statsSnapshot.todaySeconds / dailyGoalSeconds) * 100, 100)
       : 0;
 
-  const summaryCards = [
+  const overviewStats = [
     { label: "Today", value: formatDuration(statsSnapshot.todaySeconds) },
     { label: "This week", value: formatDuration(statsSnapshot.weekSeconds) },
     { label: "This month", value: formatDuration(statsSnapshot.monthSeconds) },
     {
       label: "Daily avg",
       value: formatDuration(statsSnapshot.dailyAverageSeconds),
-    },
-    { label: "Current streak", value: `${statsSnapshot.currentStreak}d` },
-    {
-      label: "Longest streak",
-      value: `${statsSnapshot.longestStreak} ${
-        statsSnapshot.longestStreak === 1 ? "day" : "days"
-      }`,
     },
   ];
 
@@ -1088,16 +1485,16 @@ function ProfilePageContent() {
           </div>
         </div>
 
-        {/* RIGHT COLUMN: STUDY OVERVIEW & DAILY GOAL OR PRIVATE LOCKED STATE */}
+        {/* RIGHT COLUMN: OVERVIEW & CONSISTENCY BENTO OR PRIVATE LOCKED STATE */}
         {canViewStats ? (
-          <div className="flex flex-col gap-3 sm:gap-4">
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-3.5">
-              {summaryCards.map((stat) => (
+          <div className="flex min-w-0 flex-col gap-3 sm:gap-3.5">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-3.5">
+              {overviewStats.map((stat) => (
                 <article
                   key={stat.label}
-                  className="rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-5"
+                  className="min-w-0 rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-5"
                 >
-                  <p className="text-xs font-medium text-white/50">
+                  <p className="truncate text-xs font-medium text-white/50">
                     {stat.label}
                   </p>
                   <p className="mt-2 text-xl font-bold tracking-tight tabular-nums sm:text-2xl">
@@ -1107,35 +1504,122 @@ function ProfilePageContent() {
               ))}
             </div>
 
-            <div className="flex flex-1 flex-col justify-center rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <p className="text-xs font-medium text-white/50">
-                    Daily study goal
+            <div className="grid flex-1 grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-3.5">
+              <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 sm:p-4">
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-medium text-white/50">
+                    Current streak
                   </p>
-                  <p className="mt-1 text-lg font-bold tracking-tight tabular-nums sm:text-xl">
-                    {formatDuration(statsSnapshot.todaySeconds)}{" "}
-                    <span className="font-normal text-white/40">
-                      / {formatDuration(dailyGoalSeconds)}
-                    </span>
+                  <p className="mt-1.5 text-xl font-bold tracking-tight tabular-nums sm:text-2xl">
+                    {statsSnapshot.currentStreak}d 🔥
                   </p>
                 </div>
-
-                <span className="rounded-lg border border-white/10 bg-[#09090b] px-2.5 py-1 text-xs font-medium text-white/75 tabular-nums">
-                  {Math.round(dailyGoalProgress)}% today
-                </span>
+                <p className="mt-1.5 truncate text-[11px] text-white/40 tabular-nums">
+                  {statsSnapshot.studiedDaysThisWeekCount}/7 days this week
+                </p>
               </div>
 
-              <div className="mt-3.5 h-2 overflow-hidden rounded-full bg-white/10">
-                <div
-                  className="h-full rounded-full bg-emerald-400 transition-all"
-                  style={{ width: `${dailyGoalProgress}%` }}
-                />
+              <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 sm:p-4">
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-medium text-white/50">
+                    Longest streak
+                  </p>
+                  <p className="mt-1.5 text-xl font-bold tracking-tight tabular-nums sm:text-2xl">
+                    {statsSnapshot.longestStreak}{" "}
+                    {statsSnapshot.longestStreak === 1 ? "day" : "days"}
+                  </p>
+                </div>
+                <p
+                  className={`mt-1.5 truncate text-[11px] font-medium ${
+                    statsSnapshot.currentStreak > 0 &&
+                    statsSnapshot.currentStreak >= statsSnapshot.longestStreak
+                      ? "text-emerald-300"
+                      : "text-white/40"
+                  }`}
+                >
+                  {statsSnapshot.currentStreak > 0 &&
+                  statsSnapshot.currentStreak >= statsSnapshot.longestStreak
+                    ? "New record! 🏆"
+                    : "Personal best"}
+                </p>
               </div>
 
-              <p className="mt-1.5 text-xs text-white/45">
-                {Math.round(dailyGoalProgress)}% complete today
-              </p>
+              <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 sm:p-4">
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-medium text-white/50">
+                    Best day
+                  </p>
+                  <p className="mt-1.5 text-xl font-bold tracking-tight tabular-nums sm:text-2xl">
+                    {statsSnapshot.bestDay
+                      ? formatDuration(statsSnapshot.bestDay.seconds)
+                      : "—"}
+                  </p>
+                </div>
+                <p className="mt-1.5 truncate text-[11px] text-white/40">
+                  {statsSnapshot.bestDay
+                    ? statsSnapshot.bestDay.dateLabel
+                    : "No sessions yet"}
+                </p>
+              </div>
+
+              <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 sm:p-4">
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-medium text-white/50">
+                    Days studied
+                  </p>
+                  <p className="mt-1.5 text-xl font-bold tracking-tight tabular-nums sm:text-2xl">
+                    {statsSnapshot.totalDaysStudied}{" "}
+                    {statsSnapshot.totalDaysStudied === 1 ? "day" : "days"}
+                  </p>
+                </div>
+                <p className="mt-1.5 truncate text-[11px] text-white/40 tabular-nums">
+                  {sessions.length > 0
+                    ? `${sessions.length} ${sessions.length === 1 ? "session" : "sessions"} · ${formatDuration(statsSnapshot.avgSessionSeconds)} avg`
+                    : "Start building consistency"}
+                </p>
+              </div>
+
+              <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 sm:p-4">
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-medium text-white/50">
+                    Goal hit rate
+                  </p>
+                  <p className="mt-1.5 text-xl font-bold tracking-tight tabular-nums sm:text-2xl">
+                    {statsSnapshot.goalHitsLast7}/7 days
+                  </p>
+                </div>
+                <p
+                  className={`mt-1.5 truncate text-[11px] font-medium tabular-nums ${
+                    statsSnapshot.goalHitsLast7 >= 5
+                      ? "text-emerald-300"
+                      : statsSnapshot.goalHitsLast7 >= 3
+                        ? "text-amber-300"
+                        : "text-white/40"
+                  }`}
+                >
+                  {statsSnapshot.goalHitsLast7 === 7
+                    ? "Perfect week! 🎯"
+                    : `${statsSnapshot.goalHitRatePct}% · last 7 days`}
+                </p>
+              </div>
+
+              <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 sm:p-4">
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-medium text-white/50">
+                    Peak focus hour
+                  </p>
+                  <p className="mt-1.5 text-xl font-bold tracking-tight tabular-nums sm:text-2xl">
+                    {statsSnapshot.peakFocusHour
+                      ? statsSnapshot.peakFocusHour.hourLabel
+                      : "—"}
+                  </p>
+                </div>
+                <p className="mt-1.5 truncate text-[11px] text-white/55">
+                  {statsSnapshot.peakFocusHour
+                    ? statsSnapshot.peakFocusHour.chronotype
+                    : "No sessions yet"}
+                </p>
+              </div>
             </div>
           </div>
         ) : (
@@ -1146,7 +1630,8 @@ function ProfilePageContent() {
             <p className="mt-1.5 max-w-md text-xs text-white/55 sm:text-sm">
               Add <span className="font-mono text-white/85">@{displayName}</span>{" "}
               as a friend (or join the same study group) to view their study
-              totals, weekly chart, calendar, and consistency heatmap.
+              totals, distractions, upcoming exams, weekly chart, calendar, and
+              consistency heatmap.
             </p>
           </div>
         )}
@@ -1154,6 +1639,372 @@ function ProfilePageContent() {
 
       {canViewStats && (
         <>
+          {/* DAILY GOAL + EXAM BREAKDOWN & DISTRACTION SUMMARY */}
+          <section className="mt-5 grid grid-cols-1 gap-4 sm:mt-6 lg:grid-cols-2">
+            <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-5">
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-medium text-white/50">
+                      Daily study goal
+                    </p>
+                    <p className="mt-1 text-lg font-bold tracking-tight tabular-nums sm:text-xl">
+                      {formatDuration(statsSnapshot.todaySeconds)}{" "}
+                      <span className="font-normal text-white/40">
+                        / {formatDuration(dailyGoalSeconds)}
+                      </span>
+                    </p>
+                  </div>
+
+                  <span className="rounded-lg border border-white/10 bg-[#09090b] px-2.5 py-1 text-xs font-medium text-white/75 tabular-nums">
+                    {Math.round(dailyGoalProgress)}% today
+                  </span>
+                </div>
+
+                <div className="mt-3.5 h-2 overflow-hidden rounded-full bg-white/10">
+                  <div
+                    className="h-full rounded-full bg-emerald-400 transition-all"
+                    style={{ width: `${dailyGoalProgress}%` }}
+                  />
+                </div>
+
+                <p className="mt-1.5 text-xs text-white/45">
+                  {Math.round(dailyGoalProgress)}% complete today
+                </p>
+              </div>
+
+              {examDailyPlan.includedItems.length > 0 && (
+                <div className="mt-4 border-t border-white/[0.08] pt-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-white/50">
+                      Today&apos;s Exam Breakdown
+                    </span>
+                    <span className="text-[11px] text-white/50 tabular-nums">
+                      {
+                        examDailyPlan.includedItems.filter(
+                          (item) => item.isDoneToday
+                        ).length
+                      }
+                      /{examDailyPlan.includedItems.length} done
+                    </span>
+                  </div>
+
+                  <div className="mt-2 max-h-56 space-y-2 overflow-y-auto pr-0.5">
+                    {examDailyPlan.includedItems.map((item) => {
+                      const dotColor = item.exam.subject
+                        ? resolveSubjectColor(item.exam.subject, colorBySubject)
+                        : "#34d399";
+                      const timerHref = item.exam.subject
+                        ? `/timer?subject=${encodeURIComponent(item.exam.subject)}`
+                        : "/timer";
+
+                      return (
+                        <div
+                          key={item.exam.id}
+                          className="rounded-xl border border-white/[0.07] bg-[#09090b] px-3 py-2"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span
+                                aria-hidden="true"
+                                className="h-2 w-2 shrink-0 rounded-full"
+                                style={{ backgroundColor: dotColor }}
+                              />
+                              <p className="truncate text-xs font-semibold text-white">
+                                {item.exam.title}
+                              </p>
+                              <span className="shrink-0 text-[10px] text-white/40 tabular-nums">
+                                {item.daysLeft === 0
+                                  ? "Today!"
+                                  : `${item.daysLeft}d left`}
+                              </span>
+                            </div>
+
+                            <div className="flex shrink-0 items-center gap-2">
+                              {item.isDoneToday ? (
+                                <span className="text-[11px] font-semibold text-emerald-300">
+                                  ✓ Done today
+                                </span>
+                              ) : (
+                                <span className="font-mono text-[11px] text-white/75 tabular-nums">
+                                  {formatDuration(item.loggedTodaySeconds)} /{" "}
+                                  {formatDuration(
+                                    item.todayTargetMinutes * 60
+                                  )}
+                                </span>
+                              )}
+
+                              {isSelf && (
+                                <Link
+                                  href={timerHref}
+                                  className="inline-flex h-6 items-center rounded-lg border border-white/15 bg-white/[0.05] px-2 text-[10px] font-semibold text-white transition hover:border-emerald-400/45 hover:bg-emerald-500/15 hover:text-emerald-200"
+                                >
+                                  ▶ Study
+                                </Link>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-white/[0.08]">
+                            <div
+                              className={`h-full rounded-full transition-all ${
+                                item.isDoneToday
+                                  ? "bg-emerald-400"
+                                  : "bg-emerald-400/75"
+                              }`}
+                              style={{
+                                width: `${Math.max(item.loggedTodaySeconds > 0 ? 4 : 0, item.todayProgressPercent)}%`,
+                              }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* DISTRACTION & FOCUS TODAY */}
+            <div
+              className={`flex min-w-0 flex-col justify-between rounded-2xl border bg-[#111113] p-4 sm:p-5 ${
+                screenTimeToday.hasData
+                  ? screenTimeRisk.borderClass
+                  : "border-white/[0.08]"
+              }`}
+            >
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-sm font-semibold sm:text-base">
+                      Distraction &amp; Focus Today
+                    </h2>
+                    {screenTimeToday.hasData && (
+                      <span
+                        className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${screenTimeRisk.badgeClass}`}
+                      >
+                        {screenTimeRisk.label}
+                      </span>
+                    )}
+                  </div>
+                  {screenTimeToday.hasData && (
+                    <span
+                      className="font-mono text-xs font-bold tabular-nums"
+                      style={{ color: screenTimeRisk.barColor }}
+                    >
+                      Risk {screenTimeRisk.score}/100
+                    </span>
+                  )}
+                </div>
+
+                <p className="mt-1 text-xs text-white/55">
+                  {screenTimeToday.hasData
+                    ? screenTimeRisk.headline
+                    : "Screen-time distraction tracking across Web, PC Guard, and Android."}
+                </p>
+
+                <div className="mt-4 grid grid-cols-3 gap-2.5">
+                  <div className="min-w-0 rounded-xl border border-white/[0.08] bg-[#09090b] p-3">
+                    <p className="truncate text-[11px] text-white/50">
+                      Distracting Time
+                    </p>
+                    <p
+                      className={`mt-1 font-mono text-base font-bold tabular-nums sm:text-lg ${
+                        screenTimeToday.distractingSeconds > 0
+                          ? "text-amber-200"
+                          : "text-white"
+                      }`}
+                    >
+                      {formatScreenDuration(screenTimeToday.distractingSeconds)}
+                    </p>
+                  </div>
+
+                  <div className="min-w-0 rounded-xl border border-white/[0.08] bg-[#09090b] p-3">
+                    <p className="truncate text-[11px] text-white/50">
+                      Study Screen
+                    </p>
+                    <p className="mt-1 font-mono text-base font-bold tabular-nums sm:text-lg">
+                      {formatScreenDuration(screenTimeToday.totalSeconds)}
+                    </p>
+                  </div>
+
+                  <div className="min-w-0 rounded-xl border border-white/[0.08] bg-[#09090b] p-3">
+                    <p className="truncate text-[11px] text-white/50">
+                      Studied Today
+                    </p>
+                    <p className="mt-1 font-mono text-base font-bold text-emerald-300 tabular-nums sm:text-lg">
+                      {formatScreenDuration(statsSnapshot.todaySeconds)}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-3.5 rounded-xl border border-white/[0.06] bg-[#09090b]/80 px-3 py-2 text-[11px] text-white/50">
+                {screenTimeToday.hasData
+                  ? screenTimeRisk.advice
+                  : "No screen-time distraction data synced today yet."}
+              </div>
+            </div>
+          </section>
+
+          {/* UPCOMING EXAMS */}
+          <section className="mt-5 rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:mt-6 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-semibold sm:text-lg">
+                  Upcoming Exams
+                </h2>
+                <span className="rounded-full border border-white/12 bg-[#09090b] px-2.5 py-0.5 text-[11px] text-white/60 tabular-nums">
+                  {exams.filter((e) => getExamDaysRemaining(e.exam_date, nowMs) >= 0).length}{" "}
+                  upcoming
+                </span>
+              </div>
+
+              {isSelf && (
+                <Link
+                  href="/dashboard"
+                  className="text-xs font-medium text-emerald-400 hover:underline"
+                >
+                  Manage in Dashboard &rarr;
+                </Link>
+              )}
+            </div>
+
+            {exams.length === 0 ? (
+              <p className="mt-3 text-xs text-white/45">
+                No upcoming exams pinned yet.
+              </p>
+            ) : (
+              <div className="mt-3.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                {exams.map((exam) => {
+                  const daysLeft = getExamDaysRemaining(exam.exam_date, nowMs);
+                  const planItem = examDailyPlan.byExamId[exam.id] ?? null;
+                  const subjectDot = exam.subject
+                    ? resolveSubjectColor(exam.subject, colorBySubject)
+                    : null;
+                  const loggedSubjectSeconds = exam.subject
+                    ? statsSnapshot.subjectTotals[exam.subject] || 0
+                    : 0;
+                  const loggedHours = loggedSubjectSeconds / 3600;
+                  const targetHours =
+                    typeof exam.target_hours === "number" &&
+                    exam.target_hours > 0
+                      ? exam.target_hours
+                      : null;
+                  const hoursRemaining = targetHours
+                    ? Math.max(0, targetHours - loggedHours)
+                    : 0;
+                  const dailyPaceNeeded =
+                    planItem && planItem.todayTargetMinutes > 0
+                      ? planItem.todayTargetMinutes / 60
+                      : targetHours && daysLeft > 0
+                        ? hoursRemaining / daysLeft
+                        : hoursRemaining;
+                  const examPct = targetHours
+                    ? Math.min(100, Math.round((loggedHours / targetHours) * 100))
+                    : 0;
+                  const dailyGoalHours = Math.max(0.25, dailyGoalMinutes / 60);
+                  const paceStatus = !targetHours
+                    ? null
+                    : hoursRemaining <= 0.05
+                      ? { label: "Goal Met 🎉", cls: "text-emerald-300" }
+                      : planItem && planItem.todayTargetMinutes > 0
+                        ? {
+                            label: `Today: ${formatDuration(planItem.todayTargetMinutes * 60)}`,
+                            cls:
+                              dailyPaceNeeded <= dailyGoalHours
+                                ? "text-emerald-300"
+                                : "text-amber-300",
+                          }
+                        : dailyPaceNeeded <= dailyGoalHours
+                          ? {
+                              label: `On Track · ${dailyPaceNeeded.toFixed(1)}h/day`,
+                              cls: "text-emerald-300",
+                            }
+                          : {
+                              label: `Need ${dailyPaceNeeded.toFixed(1)}h/day`,
+                              cls: "text-amber-300",
+                            };
+
+                  let badgeText = `${daysLeft}d left`;
+                  let badgeClass = "border-white/15 bg-white/10 text-white/90";
+                  if (daysLeft < 0) {
+                    badgeText = "Passed";
+                    badgeClass = "border-white/10 bg-black/40 text-white/45";
+                  } else if (daysLeft === 0) {
+                    badgeText = "Today!";
+                    badgeClass =
+                      "border-rose-500/40 bg-rose-500/15 text-rose-300";
+                  } else if (daysLeft === 1) {
+                    badgeText = "Tomorrow";
+                    badgeClass =
+                      "border-amber-500/40 bg-amber-500/15 text-amber-300";
+                  } else if (daysLeft <= 7) {
+                    badgeClass =
+                      "border-amber-500/35 bg-amber-500/10 text-amber-200";
+                  }
+
+                  return (
+                    <div
+                      key={exam.id}
+                      className="flex min-w-0 flex-col justify-between gap-2.5 rounded-xl border border-white/[0.08] bg-[#09090b] p-3.5"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold">
+                            {exam.title}
+                          </p>
+                          {exam.subject && (
+                            <p className="mt-1 flex items-center gap-1.5 text-xs text-white/60">
+                              {subjectDot && (
+                                <span
+                                  className="h-2 w-2 shrink-0 rounded-full"
+                                  style={{ backgroundColor: subjectDot }}
+                                />
+                              )}
+                              <span className="truncate">{exam.subject}</span>
+                            </p>
+                          )}
+                          <p className="mt-1 text-[11px] text-white/40 tabular-nums">
+                            {exam.exam_date}
+                          </p>
+                        </div>
+
+                        <span
+                          className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${badgeClass}`}
+                        >
+                          {badgeText}
+                        </span>
+                      </div>
+
+                      {targetHours && (
+                        <div className="border-t border-white/[0.07] pt-2">
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <span className="text-white/65 tabular-nums">
+                              {loggedHours.toFixed(1)}h / {targetHours}h
+                            </span>
+                            {paceStatus && (
+                              <span
+                                className={`font-semibold ${paceStatus.cls}`}
+                              >
+                                {paceStatus.label}
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/10">
+                            <div
+                              className="h-full rounded-full bg-emerald-400 transition-all"
+                              style={{ width: `${Math.max(4, examPct)}%` }}
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
 
           {/* WEEKLY CHART & STUDY CALENDAR */}
           <section className="mt-5 grid grid-cols-1 gap-5 sm:mt-6 lg:grid-cols-2">

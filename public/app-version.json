@@ -1,8 +1,8 @@
 {
-  "version": "1.6.5",
-  "buildCode": 19,
+  "version": "1.6.6",
+  "buildCode": 20,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Added personal Profile Quotes — write, edit, and display a quote on your profile and in Settings.",
-  "releasedAt": "2026-12-08T13:36:00Z"
+  "notes": "Upgraded Profiles with full Overview & Consistency stats, Today's Exam Breakdown, Today's Distraction & Focus summary, and Upcoming Exams.",
+  "releasedAt": "2026-12-08T14:14:00Z"
 }
