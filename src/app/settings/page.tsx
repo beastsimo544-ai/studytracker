@@ -58,13 +58,20 @@ import {
 import { exportSessionsToCsv, type CsvSessionRow } from "@/lib/csv-export";
 import {
   DEFAULT_NOTIFICATION_PREFS,
+  getExactAlarmPermissionState,
+  getLocalDateKey,
   getNotificationPermissionState,
   loadNotificationPrefs,
+  openExactAlarmSettings,
   requestNotificationPermissions,
   saveNotificationPrefs,
   sendInstantSystemNotification,
   type NotificationPrefs,
 } from "@/lib/notifications";
+import {
+  formatPhilosopherQuote,
+  getPhilosopherQuoteForSlot,
+} from "@/lib/philosopher-quotes";
 import { CURRENT_APP_VERSION } from "@/lib/app-version";
 import { SITE_URL } from "@/lib/site-config";
 import { supabase } from "@/lib/supabase";
@@ -104,6 +111,9 @@ export default function SettingsPage() {
   const [notifPrefs, setNotifPrefs] = useState<NotificationPrefs>(
     DEFAULT_NOTIFICATION_PREFS
   );
+  const [exactAlarmPerm, setExactAlarmPerm] = useState<
+    "granted" | "denied" | "prompt" | "unsupported"
+  >("unsupported");
 
   const [isEditingEmail, setIsEditingEmail] = useState(false);
   const [newEmail, setNewEmail] = useState("");
@@ -301,6 +311,7 @@ export default function SettingsPage() {
       }
       setNotifPrefs(loadNotificationPrefs());
       setNotifPermission(await getNotificationPermissionState());
+      setExactAlarmPerm(await getExactAlarmPermissionState());
       void loadUserBillingProfile(user.id).then((billing) => {
         setIsPro(billing.isPro);
         setIsAdmin(billing.isAdmin);
@@ -519,6 +530,7 @@ export default function SettingsPage() {
 
     if (
       (patch.hourlyStartReminderEnabled ||
+        patch.motivationQuotesEnabled ||
         patch.dailyReminderEnabled ||
         patch.streakSaverEnabled ||
         patch.examRemindersEnabled) &&
@@ -557,19 +569,34 @@ export default function SettingsPage() {
     }
   };
 
+  const handleOpenExactAlarmSettings = async () => {
+    const updated = await openExactAlarmSettings();
+    setExactAlarmPerm(updated);
+    if (updated === "granted") {
+      toast.success(
+        "Exact timing allowed!",
+        "Background reminders and exam countdowns will fire right on schedule."
+      );
+    }
+  };
+
   const handleTestNotification = async () => {
     if (notifPermission !== "granted") {
       await handleEnableNotifications();
       return;
     }
 
-    toast.success(
-      "Test notification sent!",
-      "Check your system notification bar."
+    const now = new Date();
+    const quote = getPhilosopherQuoteForSlot(
+      getLocalDateKey(now),
+      now.getHours()
     );
+    const quoteBody = formatPhilosopherQuote(quote);
+
+    toast.success("Test notification sent!", quoteBody);
     await sendInstantSystemNotification({
-      title: "StudyTracker Test Alert ⚡",
-      body: "Notifications are working on this device!",
+      title: "Time to Start Studying 📚",
+      body: quoteBody,
     });
   };
 
@@ -1555,6 +1582,25 @@ export default function SettingsPage() {
           </div>
         </div>
 
+        {(exactAlarmPerm === "prompt" || exactAlarmPerm === "denied") && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3.5 py-2.5 text-xs">
+            <p className="min-w-0 flex-1 text-amber-200/90">
+              Android may delay background reminders unless{" "}
+              <span className="font-semibold text-amber-100">
+                Alarms &amp; reminders
+              </span>{" "}
+              is enabled for StudyTracker.
+            </p>
+            <button
+              type="button"
+              onClick={handleOpenExactAlarmSettings}
+              className="h-8 shrink-0 rounded-lg bg-amber-300 px-3 text-xs font-semibold text-black transition hover:bg-amber-200"
+            >
+              Allow Exact Timing
+            </button>
+          </div>
+        )}
+
         <div className="mt-4 space-y-3.5 text-sm">
           {/* Hourly Start-Studying Reminder */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-3.5">
@@ -1564,7 +1610,7 @@ export default function SettingsPage() {
               </p>
               <p className="text-xs text-white/50">
                 Starts in the morning (your local time) and repeats every 1h
-                until you start studying.
+                with a philosopher quote until you start studying.
               </p>
             </div>
 
@@ -1596,6 +1642,33 @@ export default function SettingsPage() {
                 {notifPrefs.hourlyStartReminderEnabled ? "On" : "Off"}
               </button>
             </div>
+          </div>
+
+          {/* Daily Philosopher Quotes */}
+          <div className="flex items-center justify-between gap-3 border-b border-white/[0.08] pb-3.5">
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium">Daily Philosopher Quotes</p>
+              <p className="text-xs text-white/50">
+                Daily motivating quotes from Marcus Aurelius, Seneca, Epictetus,
+                Aristotle &amp; more.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() =>
+                updatePref({
+                  motivationQuotesEnabled: !notifPrefs.motivationQuotesEnabled,
+                })
+              }
+              className={`h-8 min-w-[52px] shrink-0 rounded-full px-3 text-xs font-semibold transition ${
+                notifPrefs.motivationQuotesEnabled
+                  ? "bg-emerald-400 text-black"
+                  : "border border-white/15 bg-[#09090b] text-white/60"
+              }`}
+            >
+              {notifPrefs.motivationQuotesEnabled ? "On" : "Off"}
+            </button>
           </div>
 
           {/* Daily Reminder */}

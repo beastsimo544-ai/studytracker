@@ -41,10 +41,13 @@ import {
   STUDY_STARTED_TODAY_EVENT,
   buildDailyExamCountdownMessage,
   cancelBreakAlarmNotification,
+  ensureStudyRemindersChannel,
   formatBreakDurationLabel,
+  getLocalDateKey,
   hasStartedStudyingTodayLocally,
   loadNotificationPrefs,
   markStudyStartedToday,
+  requestNotificationPermissions,
   scheduleBreakAlarmNotification,
   sendAppUpdateSystemNotification,
   sendInstantSystemNotification,
@@ -52,6 +55,10 @@ import {
   syncExamReminderSchedules,
   type NotificationPrefs,
 } from "@/lib/notifications";
+import {
+  formatPhilosopherQuote,
+  getPhilosopherQuoteForSlot,
+} from "@/lib/philosopher-quotes";
 import {
   REFERRAL_UPDATED_EVENT,
   clearPendingReferralCode,
@@ -348,6 +355,10 @@ export default function NotificationProvider({
   const breakAlarmRef = useRef<BreakAlarmState | null>(null);
   const triggeredAlarmIdRef = useRef<string | null>(null);
   const lastUpdateCheckAtRef = useRef<number>(0);
+  const lastNativeScheduleSyncRef = useRef<{ ts: number; dateKey: string }>({
+    ts: 0,
+    dateKey: "",
+  });
   const studiedTodayRef = useRef<boolean>(false);
   const upcomingExamsRef = useRef<
     Array<{ id?: number; title: string; subject: string | null; exam_date: string }>
@@ -752,7 +763,7 @@ export default function NotificationProvider({
       (event) => {
         if (cancelled) return;
         const extra = event.notification.extra as
-          | { type?: string }
+          | { type?: string; route?: string }
           | undefined;
         if (extra?.type === "break_alarm") {
           const current = breakAlarmRef.current ?? readStoredBreakAlarm();
@@ -763,6 +774,11 @@ export default function NotificationProvider({
           }
         } else if (extra?.type === "app_update") {
           router.push("/download");
+        } else if (
+          typeof extra?.route === "string" &&
+          extra.route.startsWith("/")
+        ) {
+          router.push(extra.route);
         }
       }
     );
@@ -1050,6 +1066,36 @@ export default function NotificationProvider({
     [pushToast, upsertNotification]
   );
 
+  const maybeTriggerWebDailyQuote = useCallback(
+    (uid: string, prefs: NotificationPrefs, now: Date) => {
+      if (Capacitor.isNativePlatform()) return;
+      if (!prefs.motivationQuotesEnabled || now.getHours() < 13) return;
+
+      const todayKey = toLocalDateKey(now);
+      const storageKey = `studyDailyQuoteNotif_${uid}_${todayKey}`;
+      try {
+        if (localStorage.getItem(storageKey)) return;
+        localStorage.setItem(storageKey, "1");
+      } catch {
+        return;
+      }
+
+      const quote = getPhilosopherQuoteForSlot(`daily-quote-${todayKey}`, 0);
+      const title = `Daily Philosophy · ${quote.author} ✨`;
+      const body = `"${quote.text}"`;
+      upsertNotification(uid, {
+        id: `daily_quote_${todayKey}`,
+        icon: "✨",
+        title,
+        body,
+        href: "/timer",
+      });
+      pushToast("info", title, body, "/timer");
+      void sendInstantSystemNotification({ title, body });
+    },
+    [pushToast, upsertNotification]
+  );
+
   const refreshSchedules = useCallback(async () => {
     const prefs = loadNotificationPrefs();
     prefsRef.current = prefs;
@@ -1103,6 +1149,34 @@ export default function NotificationProvider({
         STUDY_STARTED_TODAY_EVENT,
         handleStudyStarted
       );
+  }, [refreshSchedules]);
+
+  // Resync mobile local notification schedules on foreground resume or date rollover
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+
+    const handleResumeSync = () => {
+      const todayKey = getLocalDateKey();
+      const last = lastNativeScheduleSyncRef.current;
+      const nowEpoch = Date.now();
+      if (last.dateKey !== todayKey || nowEpoch - last.ts >= 15 * 60 * 1000) {
+        lastNativeScheduleSyncRef.current = { ts: nowEpoch, dateKey: todayKey };
+        void refreshSchedules();
+      }
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        handleResumeSync();
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("focus", handleResumeSync);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("focus", handleResumeSync);
+    };
   }, [refreshSchedules]);
 
   // Listen to preference updates from /settings
@@ -1174,6 +1248,7 @@ export default function NotificationProvider({
           prefs,
           now
         );
+        maybeTriggerWebDailyQuote(uid, prefs, now);
 
         if (
           prefs.hourlyStartReminderEnabled &&
@@ -1196,9 +1271,12 @@ export default function NotificationProvider({
 
             if (!lastTs || nowEpoch - lastTs >= 60 * 60 * 1000) {
               localStorage.setItem(lastTsKey, String(nowEpoch));
+              const quote = getPhilosopherQuoteForSlot(
+                todayKey,
+                now.getHours()
+              );
               const title = "Time to Start Studying 📚";
-              const body =
-                "You haven't started studying yet today — open the timer and start your first session!";
+              const body = `${formatPhilosopherQuote(quote)} — Open the timer to start studying!`;
               upsertNotification(uid, {
                 id: `start_study_${todayKey}_${now.getHours()}`,
                 icon: "📚",
@@ -1215,7 +1293,12 @@ export default function NotificationProvider({
     }, 30000);
 
     return () => clearInterval(interval);
-  }, [maybeTriggerWebDailyExamCountdown, pushToast, upsertNotification]);
+  }, [
+    maybeTriggerWebDailyExamCountdown,
+    maybeTriggerWebDailyQuote,
+    pushToast,
+    upsertNotification,
+  ]);
 
   // Apply saved Pro accent theme cleanly after mount
   useEffect(() => {
@@ -1429,6 +1512,28 @@ export default function NotificationProvider({
         }
       }
 
+      if (Capacitor.isNativePlatform()) {
+        await ensureStudyRemindersChannel();
+        const promptedKey = "studytracker_native_notif_prompted_v2";
+        try {
+          if (!localStorage.getItem(promptedKey)) {
+            const perm = await LocalNotifications.checkPermissions().catch(
+              () => null
+            );
+            if (perm?.display === "prompt") {
+              await requestNotificationPermissions();
+            }
+            localStorage.setItem(promptedKey, "1");
+          }
+        } catch {
+          // Ignore storage or permission check errors
+        }
+        lastNativeScheduleSyncRef.current = {
+          ts: Date.now(),
+          dateKey: getLocalDateKey(),
+        };
+      }
+
       if (mySessions) {
         const badges = evaluateAchievements(mySessions);
         const unlockedIds = badges.filter((b) => b.unlocked).map((b) => b.id);
@@ -1453,6 +1558,8 @@ export default function NotificationProvider({
           studiedToday: effectiveStudiedToday,
         });
       }
+
+      maybeTriggerWebDailyQuote(uid, prefsRef.current, new Date());
 
       if (!examsRes.error && examsRes.data) {
         upcomingExamsRef.current = examsRes.data;
@@ -1855,6 +1962,7 @@ export default function NotificationProvider({
   }, [
     announceCompletedReferralRewards,
     maybeTriggerWebDailyExamCountdown,
+    maybeTriggerWebDailyQuote,
     pushToast,
     upsertNotification,
   ]);

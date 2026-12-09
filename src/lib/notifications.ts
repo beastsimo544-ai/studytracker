@@ -3,10 +3,15 @@ import {
   LocalNotifications,
   type LocalNotificationSchema,
 } from "@capacitor/local-notifications";
+import {
+  formatPhilosopherQuote,
+  getPhilosopherQuoteForSlot,
+} from "@/lib/philosopher-quotes";
 
 export type NotificationPrefs = {
   hourlyStartReminderEnabled: boolean;
   hourlyStartMorningTime: string; // "HH:MM", e.g. "08:00"
+  motivationQuotesEnabled: boolean;
   dailyReminderEnabled: boolean;
   dailyReminderTime: string; // "HH:MM", e.g. "19:00"
   streakSaverEnabled: boolean;
@@ -18,6 +23,7 @@ export type NotificationPrefs = {
 export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
   hourlyStartReminderEnabled: true,
   hourlyStartMorningTime: "08:00",
+  motivationQuotesEnabled: true,
   dailyReminderEnabled: false,
   dailyReminderTime: "19:00",
   streakSaverEnabled: true,
@@ -37,11 +43,14 @@ const ID_DAILY_REMINDER = 2001;
 const ID_STREAK_SAVER = 2002;
 const ID_APP_UPDATE = 2003;
 const ID_HOURLY_START_BASE = 2100;
-const ID_HOURLY_START_MAX = 2145;
+const ID_HOURLY_START_MAX = 2199;
+const ID_QUOTE_BASE = 2200;
+const ID_QUOTE_MAX = 2230;
 const ID_EXAM_BASE = 3000;
 const ID_EXAM_MAX = 3099;
 
 export const BREAK_ALARM_CHANNEL_ID = "studytracker_break_alarm_v1";
+export const STUDY_REMINDERS_CHANNEL_ID = "studytracker_reminders_v1";
 
 export function formatBreakDurationLabel(totalMinutes: number): string {
   const safe = Math.max(1, Math.round(totalMinutes) || 1);
@@ -69,6 +78,10 @@ export function loadNotificationPrefs(): NotificationPrefs {
         /^\d{2}:\d{2}$/.test(parsed.hourlyStartMorningTime)
           ? parsed.hourlyStartMorningTime
           : DEFAULT_NOTIFICATION_PREFS.hourlyStartMorningTime,
+      motivationQuotesEnabled:
+        typeof parsed.motivationQuotesEnabled === "boolean"
+          ? parsed.motivationQuotesEnabled
+          : DEFAULT_NOTIFICATION_PREFS.motivationQuotesEnabled,
       dailyReminderEnabled:
         typeof parsed.dailyReminderEnabled === "boolean"
           ? parsed.dailyReminderEnabled
@@ -150,6 +163,68 @@ export async function requestNotificationPermissions(): Promise<boolean> {
   return res === "granted";
 }
 
+export async function getExactAlarmPermissionState(): Promise<
+  "granted" | "prompt" | "denied" | "unsupported"
+> {
+  if (
+    typeof window === "undefined" ||
+    !Capacitor.isNativePlatform() ||
+    Capacitor.getPlatform() !== "android"
+  ) {
+    return "unsupported";
+  }
+
+  try {
+    const status = await LocalNotifications.checkExactNotificationSetting();
+    if (status.exact_alarm === "granted") return "granted";
+    if (status.exact_alarm === "denied") return "denied";
+    return "prompt";
+  } catch {
+    return "unsupported";
+  }
+}
+
+export async function openExactAlarmSettings(): Promise<
+  "granted" | "prompt" | "denied" | "unsupported"
+> {
+  if (
+    typeof window === "undefined" ||
+    !Capacitor.isNativePlatform() ||
+    Capacitor.getPlatform() !== "android"
+  ) {
+    return "unsupported";
+  }
+
+  try {
+    const status = await LocalNotifications.changeExactNotificationSetting();
+    if (status.exact_alarm === "granted") return "granted";
+    if (status.exact_alarm === "denied") return "denied";
+    return "prompt";
+  } catch {
+    return "unsupported";
+  }
+}
+
+export async function ensureStudyRemindersChannel(): Promise<void> {
+  if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== "android") {
+    return;
+  }
+
+  try {
+    await LocalNotifications.createChannel({
+      id: STUDY_REMINDERS_CHANNEL_ID,
+      name: "Study Reminders & Quotes",
+      description:
+        "Hourly start-studying nudges, motivating philosopher quotes, and daily exam countdowns",
+      importance: 4,
+      visibility: 1,
+      vibration: true,
+    });
+  } catch {
+    // Ignore channel creation errors on older Android versions
+  }
+}
+
 export async function sendInstantSystemNotification(options: {
   title: string;
   body: string;
@@ -165,12 +240,16 @@ export async function sendInstantSystemNotification(options: {
       const perm = await LocalNotifications.checkPermissions();
       if (perm.display !== "granted") return;
 
+      await ensureStudyRemindersChannel();
+
       await LocalNotifications.schedule({
         notifications: [
           {
             id: notifId,
+            channelId: STUDY_REMINDERS_CHANNEL_ID,
             title: options.title,
             body: options.body,
+            largeBody: options.body,
             schedule: { at: new Date(Date.now() + 250) },
             ...(options.extra ? { extra: options.extra } : {}),
           },
@@ -536,9 +615,14 @@ export async function syncDailyAndStreakSchedules(options: {
     const perm = await LocalNotifications.checkPermissions();
     if (perm.display !== "granted") return;
 
-    // Cancel existing daily + streak + hourly start-studying schedules first
+    await ensureStudyRemindersChannel();
+
+    // Cancel existing daily + streak + hourly start-studying + quote schedules first
     const cancelIds = [{ id: ID_DAILY_REMINDER }, { id: ID_STREAK_SAVER }];
     for (let id = ID_HOURLY_START_BASE; id <= ID_HOURLY_START_MAX; id += 1) {
+      cancelIds.push({ id });
+    }
+    for (let id = ID_QUOTE_BASE; id <= ID_QUOTE_MAX; id += 1) {
       cancelIds.push({ id });
     }
     await LocalNotifications.cancel({ notifications: cancelIds });
@@ -568,10 +652,18 @@ export async function syncDailyAndStreakSchedules(options: {
             0
           );
           if (slotDate.getTime() <= nowMs) continue;
+          const quote = getPhilosopherQuoteForSlot(
+            getLocalDateKey(slotDate),
+            hour
+          );
+          const quoteFormatted = formatPhilosopherQuote(quote);
           toSchedule.push({
             id: nextId,
+            channelId: STUDY_REMINDERS_CHANNEL_ID,
             title: "Time to Start Studying 📚",
-            body: "You haven't started studying yet today — open the timer and start your first session!",
+            body: quoteFormatted,
+            largeBody: `${quoteFormatted}\n\nYou haven't started studying yet today — open the timer and start your first session!`,
+            summaryText: quote.author,
             schedule: { at: slotDate, allowWhileIdle: true },
             extra: { route: "/timer" },
           });
@@ -583,14 +675,53 @@ export async function syncDailyAndStreakSchedules(options: {
         scheduleDaySlots(0);
       }
       scheduleDaySlots(1);
+      scheduleDaySlots(2);
+    }
+
+    if (options.prefs.motivationQuotesEnabled) {
+      const now = new Date();
+      const nowMs = now.getTime();
+      let nextQuoteId = ID_QUOTE_BASE;
+
+      for (let dayOffset = 0; dayOffset < 14; dayOffset += 1) {
+        if (nextQuoteId > ID_QUOTE_MAX) break;
+        const slotDate = new Date(
+          now.getFullYear(),
+          now.getMonth(),
+          now.getDate() + dayOffset,
+          13,
+          0,
+          0,
+          0
+        );
+        if (slotDate.getTime() <= nowMs) continue;
+        const quote = getPhilosopherQuoteForSlot(
+          `daily-quote-${getLocalDateKey(slotDate)}`,
+          dayOffset
+        );
+        toSchedule.push({
+          id: nextQuoteId,
+          channelId: STUDY_REMINDERS_CHANNEL_ID,
+          title: `Daily Philosophy · ${quote.author} ✨`,
+          body: `"${quote.text}"`,
+          largeBody: `"${quote.text}"\n— ${quote.author}`,
+          summaryText: "Daily Motivation",
+          schedule: { at: slotDate, allowWhileIdle: true },
+          extra: { route: "/timer" },
+        });
+        nextQuoteId += 1;
+      }
     }
 
     if (options.prefs.dailyReminderEnabled) {
       const [hh, mm] = options.prefs.dailyReminderTime.split(":").map(Number);
       toSchedule.push({
         id: ID_DAILY_REMINDER,
+        channelId: STUDY_REMINDERS_CHANNEL_ID,
         title: "Time to Study! 📚",
         body: "Start a study session on StudyTracker to stay on track with your daily goal.",
+        largeBody:
+          "Start a study session on StudyTracker to stay on track with your daily goal.",
         schedule: {
           on: {
             hour: Number.isFinite(hh) ? hh : 19,
@@ -617,8 +748,11 @@ export async function syncDailyAndStreakSchedules(options: {
 
       toSchedule.push({
         id: ID_STREAK_SAVER,
+        channelId: STUDY_REMINDERS_CHANNEL_ID,
         title: `Protect Your ${nextStreakCount}-Day Streak! 🔥`,
         body: "Log a quick study session before midnight to keep your streak alive.",
+        largeBody:
+          "Log a quick study session before midnight to keep your streak alive.",
         schedule: {
           at: target,
           allowWhileIdle: true,
@@ -644,6 +778,8 @@ export async function syncExamReminderSchedules(
   try {
     const perm = await LocalNotifications.checkPermissions();
     if (perm.display !== "granted") return;
+
+    await ensureStudyRemindersChannel();
 
     const cancelIds = [];
     for (let id = ID_EXAM_BASE; id <= ID_EXAM_MAX; id += 1) {
@@ -677,8 +813,10 @@ export async function syncExamReminderSchedules(
 
       notifications.push({
         id: nextId,
+        channelId: STUDY_REMINDERS_CHANNEL_ID,
         title: msg.title,
         body: msg.body,
+        largeBody: msg.body,
         schedule: { at: slotDate, allowWhileIdle: true },
         extra: { route: "/dashboard" },
       });

@@ -13,7 +13,8 @@
       "overlaysWebView": false
     },
     "LocalNotifications": {
-      "iconColor": "#10B981"
+      "iconColor": "#10B981",
+      "presentationOptions": ["badge", "sound", "banner", "list"]
     }
   }
 }
