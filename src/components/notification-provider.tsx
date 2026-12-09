@@ -59,6 +59,7 @@ import {
   formatPhilosopherQuote,
   getPhilosopherQuoteForSlot,
 } from "@/lib/philosopher-quotes";
+import { parseDailyChampionQuote } from "@/lib/champion-quote";
 import {
   REFERRAL_UPDATED_EVENT,
   clearPendingReferralCode,
@@ -300,6 +301,115 @@ function writeFriendLiveSeenMap(uid: string, map: Record<string, string>) {
   }
 }
 
+function readStringMap(key: string): Record<string, string> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    const clean: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === "string") clean[k] = v;
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+function writeStringMap(key: string, map: Record<string, string>) {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(key, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function readFriendChampionSeenMap(uid: string): Record<string, string> {
+  return readStringMap(`studyFriendChampionSeen_${uid}`);
+}
+
+function writeFriendChampionSeenMap(uid: string, map: Record<string, string>) {
+  writeStringMap(`studyFriendChampionSeen_${uid}`, map);
+}
+
+function readFriendAheadMap(
+  uid: string,
+  scope: "today" | "week",
+  periodKey: string
+): Record<string, boolean> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = localStorage.getItem(
+      `studyFriendAhead_${scope}_${uid}_${periodKey}`
+    );
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    const clean: Record<string, boolean> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === "boolean") clean[k] = v;
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+function writeFriendAheadMap(
+  uid: string,
+  scope: "today" | "week",
+  periodKey: string,
+  map: Record<string, boolean>
+) {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(
+      `studyFriendAhead_${scope}_${uid}_${periodKey}`,
+      JSON.stringify(map)
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function computeChampionQuoteFingerprint(
+  todayKey: string,
+  text: string,
+  imageUrl: string | null
+): string {
+  return `${todayKey}:${text}:${imageUrl ? imageUrl.length : 0}`;
+}
+
+function computeTotalsFromSessions(
+  sessions: Array<{ duration?: number | null; created_at: string }>
+): { todaySeconds: number; weekSeconds: number } {
+  const { todayStart, weekStart } = getWeekAndTodayBoundaries();
+  const todayStartMs = todayStart.getTime();
+  const weekStartMs = weekStart.getTime();
+  let todaySeconds = 0;
+  let weekSeconds = 0;
+
+  for (const row of sessions) {
+    const t = new Date(row.created_at).getTime();
+    if (Number.isNaN(t)) continue;
+    const dur = Math.max(0, Number(row.duration) || 0);
+    if (t >= weekStartMs) {
+      weekSeconds += dur;
+    }
+    if (t >= todayStartMs) {
+      todaySeconds += dur;
+    }
+  }
+  return { todaySeconds, weekSeconds };
+}
+
 function computeStreakAndStudiedToday(sessionIsos: string[]) {
   const studiedKeys = new Set(
     sessionIsos.map((iso) => toLocalDateKey(new Date(iso)))
@@ -352,6 +462,16 @@ export default function NotificationProvider({
   const prefsRef = useRef<NotificationPrefs>(loadNotificationPrefs());
   const acceptedFriendIdsRef = useRef<Set<string>>(new Set());
   const friendLiveSeenRef = useRef<Record<string, string>>({});
+  const friendUsernamesRef = useRef<Record<string, string>>({});
+  const friendChampionSeenRef = useRef<Record<string, string>>({});
+  const friendSeenSessionIdsRef = useRef<Set<number>>(new Set());
+  const myTotalsRef = useRef<{ todaySeconds: number; weekSeconds: number }>({
+    todaySeconds: 0,
+    weekSeconds: 0,
+  });
+  const friendTotalsRef = useRef<
+    Record<string, { todaySeconds: number; weekSeconds: number }>
+  >({});
   const breakAlarmRef = useRef<BreakAlarmState | null>(null);
   const triggeredAlarmIdRef = useRef<string | null>(null);
   const lastUpdateCheckAtRef = useRef<number>(0);
@@ -978,6 +1098,32 @@ export default function NotificationProvider({
     }
 
     // Also refresh streak-saver & hourly start schedules after logging a session
+    const nextMyTotals = computeTotalsFromSessions(sessions);
+    myTotalsRef.current = nextMyTotals;
+    const { todayStart, weekStart } = getWeekAndTodayBoundaries();
+    const todayKey = toLocalDateKey(todayStart);
+    const weekKey = toLocalDateKey(weekStart);
+    const aheadToday = readFriendAheadMap(user.id, "today", todayKey);
+    const aheadWeek = readFriendAheadMap(user.id, "week", weekKey);
+    let aheadTodayChanged = false;
+    let aheadWeekChanged = false;
+    for (const [fid, ft] of Object.entries(friendTotalsRef.current)) {
+      if (aheadToday[fid] && nextMyTotals.todaySeconds >= ft.todaySeconds) {
+        aheadToday[fid] = false;
+        aheadTodayChanged = true;
+      }
+      if (aheadWeek[fid] && nextMyTotals.weekSeconds >= ft.weekSeconds) {
+        aheadWeek[fid] = false;
+        aheadWeekChanged = true;
+      }
+    }
+    if (aheadTodayChanged) {
+      writeFriendAheadMap(user.id, "today", todayKey, aheadToday);
+    }
+    if (aheadWeekChanged) {
+      writeFriendAheadMap(user.id, "week", weekKey, aheadWeek);
+    }
+
     const { currentStreak, studiedToday } = computeStreakAndStudiedToday(
       sessions.map((s) => s.created_at)
     );
@@ -1336,6 +1482,10 @@ export default function NotificationProvider({
       setUserId(uid);
       prefsRef.current = loadNotificationPrefs();
       friendLiveSeenRef.current = readFriendLiveSeenMap(uid);
+      friendChampionSeenRef.current = readFriendChampionSeenMap(uid);
+      friendSeenSessionIdsRef.current = new Set();
+      friendTotalsRef.current = {};
+      friendUsernamesRef.current = {};
 
       if (friendLivePollInterval !== null) {
         window.clearInterval(friendLivePollInterval);
@@ -1416,6 +1566,298 @@ export default function NotificationProvider({
         );
       }
 
+      if (mySessions) {
+        myTotalsRef.current = computeTotalsFromSessions(mySessions);
+      }
+
+      const deliverFriendNotification = (options: {
+        id: string;
+        icon: string;
+        toastVariant: ToastVariant;
+        title: string;
+        body: string;
+      }) => {
+        pushToast(
+          options.toastVariant,
+          options.title,
+          options.body,
+          "/friends"
+        );
+        upsertNotification(uid, {
+          id: options.id,
+          icon: options.icon,
+          title: options.title,
+          body: options.body,
+          href: "/friends",
+        });
+        if (
+          Capacitor.isNativePlatform() ||
+          (typeof document !== "undefined" && document.hidden)
+        ) {
+          void sendInstantSystemNotification({
+            title: options.title,
+            body: options.body,
+            extra: { route: "/friends" },
+          });
+        }
+      };
+
+      const resolveFriendName = async (
+        friendId: string,
+        hintUsername?: string | null
+      ): Promise<string> => {
+        const cleanHint = hintUsername?.trim();
+        if (cleanHint) {
+          friendUsernamesRef.current[friendId] = cleanHint;
+          return cleanHint;
+        }
+        if (friendUsernamesRef.current[friendId]) {
+          return friendUsernamesRef.current[friendId];
+        }
+        const { data } = await supabase
+          .from("profiles")
+          .select("username")
+          .eq("user_id", friendId)
+          .maybeSingle();
+        const fetched = data?.username?.trim();
+        if (fetched) {
+          friendUsernamesRef.current[friendId] = fetched;
+          return fetched;
+        }
+        return "A friend";
+      };
+
+      const notifyFriendChampionQuote = async (row: {
+        user_id: string;
+        username?: string | null;
+        champion_quote?: string | null;
+      }) => {
+        if (isUnmounted || gen !== setupGeneration) return;
+        if (!row.user_id || row.user_id === uid) return;
+        if (!acceptedFriendIdsRef.current.has(row.user_id)) return;
+        if (!prefsRef.current.friendLiveAlertsEnabled) return;
+
+        const parsed = parseDailyChampionQuote(row.champion_quote, true);
+        if (!parsed.text) return;
+
+        const todayKey = toLocalDateKey(new Date());
+        const fp = computeChampionQuoteFingerprint(
+          todayKey,
+          parsed.text,
+          parsed.imageUrl
+        );
+        if (friendChampionSeenRef.current[row.user_id] === fp) {
+          return;
+        }
+
+        friendChampionSeenRef.current[row.user_id] = fp;
+        writeFriendChampionSeenMap(uid, friendChampionSeenRef.current);
+
+        const uname = await resolveFriendName(row.user_id, row.username);
+        if (isUnmounted || gen !== setupGeneration) return;
+
+        const title = parsed.imageUrl
+          ? `👑 @${uname} claimed #1 & posted a quote + pic!`
+          : `👑 @${uname} claimed #1 & posted a quote!`;
+        const body = `"${parsed.text}"`;
+
+        deliverFriendNotification({
+          id: `fchamp_${row.user_id}_${todayKey}_${fp.length}`,
+          icon: "👑",
+          toastVariant: "achievement",
+          title,
+          body,
+        });
+      };
+
+      const checkSurpassedByFriend = (
+        friendId: string,
+        uname: string,
+        nextTodaySec: number,
+        nextWeekSec: number
+      ) => {
+        if (isUnmounted || gen !== setupGeneration) return;
+        if (!prefsRef.current.friendLiveAlertsEnabled) return;
+        if (!acceptedFriendIdsRef.current.has(friendId)) return;
+
+        const { todayStart, weekStart } = getWeekAndTodayBoundaries();
+        const todayKey = toLocalDateKey(todayStart);
+        const weekKey = toLocalDateKey(weekStart);
+
+        const aheadToday = readFriendAheadMap(uid, "today", todayKey);
+        const aheadWeek = readFriendAheadMap(uid, "week", weekKey);
+
+        const myToday = myTotalsRef.current.todaySeconds;
+        const myWeek = myTotalsRef.current.weekSeconds;
+
+        const passedToday =
+          myToday > 0 && !aheadToday[friendId] && nextTodaySec > myToday;
+        const passedWeek =
+          myWeek > 0 && !aheadWeek[friendId] && nextWeekSec > myWeek;
+
+        const nextAheadToday = nextTodaySec > myToday;
+        const nextAheadWeek = nextWeekSec > myWeek;
+        if (Boolean(aheadToday[friendId]) !== nextAheadToday) {
+          aheadToday[friendId] = nextAheadToday;
+          writeFriendAheadMap(uid, "today", todayKey, aheadToday);
+        }
+        if (Boolean(aheadWeek[friendId]) !== nextAheadWeek) {
+          aheadWeek[friendId] = nextAheadWeek;
+          writeFriendAheadMap(uid, "week", weekKey, aheadWeek);
+        }
+
+        if (passedToday) {
+          const title = `🔥 @${uname} just surpassed you today!`;
+          const body = `${formatStudySummaryDuration(nextTodaySec)} today (${formatStudySummaryDuration(nextTodaySec - myToday)} ahead) — time to reclaim your spot!`;
+          deliverFriendNotification({
+            id: `fsurp_day_${friendId}_${todayKey}_${nextTodaySec}`,
+            icon: "🔥",
+            toastVariant: "achievement",
+            title,
+            body,
+          });
+        } else if (passedWeek) {
+          const title = `🔥 @${uname} just surpassed you this week!`;
+          const body = `${formatStudySummaryDuration(nextWeekSec)} this week (${formatStudySummaryDuration(nextWeekSec - myWeek)} ahead) — jump back in!`;
+          deliverFriendNotification({
+            id: `fsurp_wk_${friendId}_${weekKey}_${nextWeekSec}`,
+            icon: "🔥",
+            toastVariant: "achievement",
+            title,
+            body,
+          });
+        }
+      };
+
+      const processFriendSessionsSnapshot = (
+        rows: Array<{
+          id: number;
+          user_id: string;
+          subject?: string | null;
+          duration?: number | null;
+          created_at: string;
+        }>,
+        targetFriendIds: string[]
+      ) => {
+        if (isUnmounted || gen !== setupGeneration) return;
+
+        const { todayStart, weekStart } = getWeekAndTodayBoundaries();
+        const todayStartMs = todayStart.getTime();
+        const weekStartMs = weekStart.getTime();
+
+        const totalsByFriend: Record<
+          string,
+          { todaySeconds: number; weekSeconds: number }
+        > = {};
+        for (const fid of targetFriendIds) {
+          totalsByFriend[fid] = { todaySeconds: 0, weekSeconds: 0 };
+        }
+
+        const newlyFinishedRows: typeof rows = [];
+        for (const row of rows) {
+          if (!row.user_id || !acceptedFriendIdsRef.current.has(row.user_id)) {
+            continue;
+          }
+          if (!totalsByFriend[row.user_id]) {
+            totalsByFriend[row.user_id] = { todaySeconds: 0, weekSeconds: 0 };
+          }
+          const createdMs = new Date(row.created_at).getTime();
+          const dur = Math.max(0, Number(row.duration) || 0);
+          if (!Number.isNaN(createdMs)) {
+            if (createdMs >= weekStartMs) {
+              totalsByFriend[row.user_id].weekSeconds += dur;
+            }
+            if (createdMs >= todayStartMs) {
+              totalsByFriend[row.user_id].todaySeconds += dur;
+            }
+          }
+
+          if (!friendSeenSessionIdsRef.current.has(row.id)) {
+            friendSeenSessionIdsRef.current.add(row.id);
+            newlyFinishedRows.push(row);
+          }
+        }
+
+        for (const [fid, totals] of Object.entries(totalsByFriend)) {
+          friendTotalsRef.current[fid] = totals;
+        }
+
+        for (const row of newlyFinishedRows) {
+          if (!prefsRef.current.friendLiveAlertsEnabled) continue;
+          const createdMs = new Date(row.created_at).getTime();
+          if (
+            Number.isNaN(createdMs) ||
+            Date.now() - createdMs > MAX_LIVE_ALERT_AGE_MS
+          ) {
+            continue;
+          }
+          const uname = friendUsernamesRef.current[row.user_id] || "A friend";
+          const durLabel = formatStudySummaryDuration(row.duration || 0);
+          const friendTodaySec =
+            friendTotalsRef.current[row.user_id]?.todaySeconds ?? 0;
+          const subjectLabel = row.subject?.trim() || "study";
+          const title = `✅ @${uname} finished a ${durLabel} ${subjectLabel} session`;
+          const body = `Today: ${formatStudySummaryDuration(friendTodaySec)} · Tap to view Friends`;
+          deliverFriendNotification({
+            id: `fsess_${row.id}`,
+            icon: "✅",
+            toastVariant: "friend_live",
+            title,
+            body,
+          });
+        }
+
+        for (const fid of targetFriendIds) {
+          const totals = friendTotalsRef.current[fid] ?? {
+            todaySeconds: 0,
+            weekSeconds: 0,
+          };
+          const uname = friendUsernamesRef.current[fid] || "A friend";
+          checkSurpassedByFriend(
+            fid,
+            uname,
+            totals.todaySeconds,
+            totals.weekSeconds
+          );
+        }
+      };
+
+      const pollFriendsSessionsAndRank = async (friendIds: string[]) => {
+        if (
+          friendIds.length === 0 ||
+          isUnmounted ||
+          gen !== setupGeneration
+        ) {
+          return;
+        }
+        const { weekStart } = getWeekAndTodayBoundaries();
+        const { data, error } = await supabase
+          .from("study_sessions")
+          .select("id, user_id, subject, duration, created_at")
+          .in("user_id", friendIds)
+          .gte("created_at", weekStart.toISOString());
+
+        if (
+          error ||
+          !Array.isArray(data) ||
+          isUnmounted ||
+          gen !== setupGeneration
+        ) {
+          return;
+        }
+
+        processFriendSessionsSnapshot(
+          data as Array<{
+            id: number;
+            user_id: string;
+            subject?: string | null;
+            duration?: number | null;
+            created_at: string;
+          }>,
+          friendIds
+        );
+      };
+
       if (
         !trialStatusRes.error &&
         trialStatusRes.data &&
@@ -1463,20 +1905,48 @@ export default function NotificationProvider({
 
         acceptedFriendIdsRef.current = acceptedSet;
 
-        const [reqProfilesRes, friendProfilesRes] = await Promise.all([
-          pendingRequesterIds.length > 0
-            ? supabase
-                .from("profiles")
-                .select("user_id, username")
-                .in("user_id", pendingRequesterIds)
-            : Promise.resolve({ data: null }),
-          acceptedSet.size > 0
-            ? supabase
-                .from("profiles")
-                .select("user_id, studying_started_at")
-                .in("user_id", Array.from(acceptedSet))
-            : Promise.resolve({ data: null }),
-        ]);
+        const acceptedFriendList = Array.from(acceptedSet);
+        const { todayStart, weekStart } = getWeekAndTodayBoundaries();
+
+        const fetchFriendProfilesWithQuote = async () => {
+          if (acceptedFriendList.length === 0) {
+            return { data: null };
+          }
+          const fullRes = await supabase
+            .from("profiles")
+            .select(
+              "user_id, username, studying_started_at, champion_quote"
+            )
+            .in("user_id", acceptedFriendList);
+          if (
+            fullRes.error &&
+            fullRes.error.message.includes("champion_quote")
+          ) {
+            return await supabase
+              .from("profiles")
+              .select("user_id, username, studying_started_at")
+              .in("user_id", acceptedFriendList);
+          }
+          return fullRes;
+        };
+
+        const [reqProfilesRes, friendProfilesRes, friendWeekSessionsRes] =
+          await Promise.all([
+            pendingRequesterIds.length > 0
+              ? supabase
+                  .from("profiles")
+                  .select("user_id, username")
+                  .in("user_id", pendingRequesterIds)
+              : Promise.resolve({ data: null }),
+            fetchFriendProfilesWithQuote(),
+            acceptedFriendList.length > 0
+              ? supabase
+                  .from("study_sessions")
+                  .select("id, user_id, duration, created_at")
+                  .in("user_id", acceptedFriendList)
+                  .gte("created_at", weekStart.toISOString())
+              : Promise.resolve({ data: null, error: null }),
+          ]);
 
         if (reqProfilesRes.data) {
           const nameMap: Record<string, string> = {};
@@ -1499,16 +1969,90 @@ export default function NotificationProvider({
             });
         }
 
-        // Seed currently active friend sessions so we don't fire duplicate "just started" alerts on reload
+        // Seed currently active friend sessions, usernames & champion quotes
         if (friendProfilesRes.data) {
-          friendProfilesRes.data.forEach(
-            (fp: { user_id: string; studying_started_at?: string | null }) => {
-              if (fp.studying_started_at) {
-                friendLiveSeenRef.current[fp.user_id] = fp.studying_started_at;
+          const typedProfiles = friendProfilesRes.data as Array<{
+            user_id: string;
+            username?: string | null;
+            studying_started_at?: string | null;
+            champion_quote?: string | null;
+          }>;
+          typedProfiles.forEach((fp) => {
+            if (fp.username) {
+              friendUsernamesRef.current[fp.user_id] = fp.username;
+            }
+            if (fp.studying_started_at) {
+              friendLiveSeenRef.current[fp.user_id] = fp.studying_started_at;
+            }
+          });
+          writeFriendLiveSeenMap(uid, friendLiveSeenRef.current);
+          typedProfiles.forEach((fp) => {
+            void notifyFriendChampionQuote(fp);
+          });
+        }
+
+        // Seed friend session IDs and initial leaderboard baseline so reload doesn't spam
+        if (!friendWeekSessionsRes.error && Array.isArray(friendWeekSessionsRes.data)) {
+          const todayStartMs = todayStart.getTime();
+          const weekStartMs = weekStart.getTime();
+          const seedTotals: Record<
+            string,
+            { todaySeconds: number; weekSeconds: number }
+          > = {};
+          for (const fid of acceptedFriendList) {
+            seedTotals[fid] = { todaySeconds: 0, weekSeconds: 0 };
+          }
+          for (const row of friendWeekSessionsRes.data as Array<{
+            id: number;
+            user_id: string;
+            duration?: number | null;
+            created_at: string;
+          }>) {
+            friendSeenSessionIdsRef.current.add(row.id);
+            if (!seedTotals[row.user_id]) {
+              seedTotals[row.user_id] = { todaySeconds: 0, weekSeconds: 0 };
+            }
+            const t = new Date(row.created_at).getTime();
+            const dur = Math.max(0, Number(row.duration) || 0);
+            if (!Number.isNaN(t)) {
+              if (t >= weekStartMs) {
+                seedTotals[row.user_id].weekSeconds += dur;
+              }
+              if (t >= todayStartMs) {
+                seedTotals[row.user_id].todaySeconds += dur;
               }
             }
-          );
-          writeFriendLiveSeenMap(uid, friendLiveSeenRef.current);
+          }
+          friendTotalsRef.current = seedTotals;
+
+          const todayKey = toLocalDateKey(todayStart);
+          const weekKey = toLocalDateKey(weekStart);
+          const aheadToday = readFriendAheadMap(uid, "today", todayKey);
+          const aheadWeek = readFriendAheadMap(uid, "week", weekKey);
+          let changedToday = false;
+          let changedWeek = false;
+          for (const [fid, ft] of Object.entries(seedTotals)) {
+            if (
+              ft.todaySeconds > myTotalsRef.current.todaySeconds &&
+              !aheadToday[fid]
+            ) {
+              aheadToday[fid] = true;
+              changedToday = true;
+            }
+            if (
+              ft.weekSeconds > myTotalsRef.current.weekSeconds &&
+              !aheadWeek[fid]
+            ) {
+              aheadWeek[fid] = true;
+              changedWeek = true;
+            }
+          }
+          if (changedToday) {
+            writeFriendAheadMap(uid, "today", todayKey, aheadToday);
+          }
+          if (changedWeek) {
+            writeFriendAheadMap(uid, "week", weekKey, aheadWeek);
+          }
         }
       }
 
@@ -1636,12 +2180,20 @@ export default function NotificationProvider({
         if (isUnmounted || gen !== setupGeneration) return;
         if (!row.user_id || row.user_id === uid) return;
         if (!acceptedFriendIdsRef.current.has(row.user_id)) return;
+        if (row.username) {
+          friendUsernamesRef.current[row.user_id] = row.username;
+        }
         if (!prefsRef.current.friendLiveAlertsEnabled) return;
 
         if (!row.studying_subject || !row.studying_started_at) {
           if (friendLiveSeenRef.current[row.user_id]) {
             delete friendLiveSeenRef.current[row.user_id];
             writeFriendLiveSeenMap(uid, friendLiveSeenRef.current);
+            window.setTimeout(() => {
+              if (!isUnmounted && gen === setupGeneration) {
+                void pollFriendsSessionsAndRank([row.user_id]);
+              }
+            }, 1500);
           }
           return;
         }
@@ -1817,7 +2369,7 @@ export default function NotificationProvider({
             }
           );
 
-        // Only stream profile updates if the user actually has friends, filtered when <= 50
+        // Only stream profile & session updates if the user actually has friends, filtered when <= 50
         if (acceptedFriendIds.length > 0) {
           const profileSubConfig: {
             event: "UPDATE";
@@ -1839,8 +2391,34 @@ export default function NotificationProvider({
               username?: string | null;
               studying_subject?: string | null;
               studying_started_at?: string | null;
+              champion_quote?: string | null;
             };
             void notifyFriendStartedStudying(row);
+            void notifyFriendChampionQuote(row);
+          });
+
+          const sessionSubConfig: {
+            event: "INSERT";
+            schema: "public";
+            table: "study_sessions";
+            filter?: string;
+          } = {
+            event: "INSERT",
+            schema: "public",
+            table: "study_sessions",
+          };
+          if (acceptedFriendIds.length <= 50) {
+            sessionSubConfig.filter = `user_id=in.(${acceptedFriendIds.join(",")})`;
+          }
+
+          baseChannel.on("postgres_changes", sessionSubConfig, (payload) => {
+            const row = payload.new as { user_id?: string };
+            if (
+              row.user_id &&
+              acceptedFriendIdsRef.current.has(row.user_id)
+            ) {
+              void pollFriendsSessionsAndRank([row.user_id]);
+            }
           });
         }
 
@@ -1897,24 +2475,44 @@ export default function NotificationProvider({
           return;
         }
 
-        void supabase
-          .from("profiles")
-          .select("user_id, username, studying_subject, studying_started_at")
-          .in("user_id", Array.from(acceptedFriendIdsRef.current))
-          .not("studying_started_at", "is", null)
-          .then(({ data }) => {
-            if (!data || isUnmounted || gen !== setupGeneration) return;
-            for (const row of data) {
-              void notifyFriendStartedStudying(
-                row as {
-                  user_id: string;
-                  username?: string | null;
-                  studying_subject?: string | null;
-                  studying_started_at?: string | null;
-                }
-              );
-            }
-          });
+        const friendIds = Array.from(acceptedFriendIdsRef.current);
+
+        const pollProfiles = async () => {
+          const fullRes = await supabase
+            .from("profiles")
+            .select(
+              "user_id, username, studying_subject, studying_started_at, champion_quote"
+            )
+            .in("user_id", friendIds);
+
+          const resolvedRes =
+            fullRes.error && fullRes.error.message.includes("champion_quote")
+              ? await supabase
+                  .from("profiles")
+                  .select(
+                    "user_id, username, studying_subject, studying_started_at"
+                  )
+                  .in("user_id", friendIds)
+              : fullRes;
+
+          if (!resolvedRes.data || isUnmounted || gen !== setupGeneration) {
+            return;
+          }
+
+          for (const row of resolvedRes.data as Array<{
+            user_id: string;
+            username?: string | null;
+            studying_subject?: string | null;
+            studying_started_at?: string | null;
+            champion_quote?: string | null;
+          }>) {
+            void notifyFriendStartedStudying(row);
+            void notifyFriendChampionQuote(row);
+          }
+        };
+
+        void pollProfiles();
+        void pollFriendsSessionsAndRank(friendIds);
       }, 45000);
     };
 

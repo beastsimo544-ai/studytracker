@@ -1764,9 +1764,12 @@ export default function SettingsPage() {
           {/* Live Friend Activity */}
           <div className="flex items-center justify-between gap-3 border-b border-white/[0.08] pb-3.5">
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-medium">Live Friend Study Alerts</p>
+              <p className="text-sm font-medium">
+                Friend Activity &amp; Leaderboard Alerts
+              </p>
               <p className="text-xs text-white/50">
-                Notify when an accepted friend starts studying with their subject &amp; study time.
+                Notify when a friend starts or finishes a session, surpasses
+                your study time, or posts the #1 champion quote &amp; pic.
               </p>
             </div>
 
