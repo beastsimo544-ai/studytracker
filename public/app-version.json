@@ -1,8 +1,8 @@
 {
-  "version": "1.6.8",
-  "buildCode": 22,
+  "version": "1.6.9",
+  "buildCode": 23,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Added the Exam Countdown Wall Calendar with red X markers on passed days, exam date pins, and countdown runway in Dashboard and Profile.",
-  "releasedAt": "2026-12-09T10:57:00Z"
+  "notes": "Fixed Android 12-16 notification scheduling (removed exact-alarm block so reminders, philosopher quotes, and instant alerts fire reliably) and added friend session-finish, leaderboard surpass, and #1 champion quote notifications.",
+  "releasedAt": "2026-12-09T13:50:00Z"
 }

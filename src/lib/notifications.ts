@@ -250,7 +250,8 @@ export async function sendInstantSystemNotification(options: {
             title: options.title,
             body: options.body,
             largeBody: options.body,
-            schedule: { at: new Date(Date.now() + 250) },
+            foreground: true,
+            isExactNotification: false,
             ...(options.extra ? { extra: options.extra } : {}),
           },
         ],
@@ -313,6 +314,7 @@ export async function showOngoingTimerNotification(
           body: `${modeLabel} timer is running · Tap to return to StudyTracker`,
           ongoing: true,
           autoCancel: false,
+          isExactNotification: false,
         },
       ],
     });
@@ -351,16 +353,22 @@ export async function schedulePomodoroFinishNotification(options: {
 
     if (options.endTimestampMs <= Date.now() + 1000) return;
 
+    await ensureStudyRemindersChannel();
+    const canExact = (await getExactAlarmPermissionState()) === "granted";
+
     await LocalNotifications.schedule({
       notifications: [
         {
           id: ID_POMODORO_END,
+          channelId: STUDY_REMINDERS_CHANNEL_ID,
           title: options.isBreak
             ? "Break Finished! ⏰"
             : `Focus Complete (${options.durationMinutes}m)! 🍅`,
           body: options.isBreak
             ? "Ready to jump into your next study block?"
             : `Great job studying ${options.subject}! Open StudyTracker to start your break.`,
+          foreground: true,
+          isExactNotification: canExact,
           schedule: {
             at: new Date(options.endTimestampMs),
             allowWhileIdle: true,
@@ -425,6 +433,7 @@ export async function scheduleBreakAlarmNotification(options: {
     if (!granted) return false;
 
     await ensureBreakAlarmChannel();
+    const canExact = (await getExactAlarmPermissionState()) === "granted";
 
     await LocalNotifications.cancel({
       notifications: [{ id: ID_BREAK_ALARM }],
@@ -444,6 +453,8 @@ export async function scheduleBreakAlarmNotification(options: {
           title: "Break Complete — Time to Study",
           body,
           sound: "calm_break_alarm.wav",
+          foreground: true,
+          isExactNotification: canExact,
           schedule: {
             at: new Date(targetMs),
             allowWhileIdle: true,
@@ -616,6 +627,7 @@ export async function syncDailyAndStreakSchedules(options: {
     if (perm.display !== "granted") return;
 
     await ensureStudyRemindersChannel();
+    const canExact = (await getExactAlarmPermissionState()) === "granted";
 
     // Cancel existing daily + streak + hourly start-studying + quote schedules first
     const cancelIds = [{ id: ID_DAILY_REMINDER }, { id: ID_STREAK_SAVER }];
@@ -664,6 +676,8 @@ export async function syncDailyAndStreakSchedules(options: {
             body: quoteFormatted,
             largeBody: `${quoteFormatted}\n\nYou haven't started studying yet today — open the timer and start your first session!`,
             summaryText: quote.author,
+            foreground: true,
+            isExactNotification: canExact,
             schedule: { at: slotDate, allowWhileIdle: true },
             extra: { route: "/timer" },
           });
@@ -706,6 +720,8 @@ export async function syncDailyAndStreakSchedules(options: {
           body: `"${quote.text}"`,
           largeBody: `"${quote.text}"\n— ${quote.author}`,
           summaryText: "Daily Motivation",
+          foreground: true,
+          isExactNotification: canExact,
           schedule: { at: slotDate, allowWhileIdle: true },
           extra: { route: "/timer" },
         });
@@ -722,6 +738,8 @@ export async function syncDailyAndStreakSchedules(options: {
         body: "Start a study session on StudyTracker to stay on track with your daily goal.",
         largeBody:
           "Start a study session on StudyTracker to stay on track with your daily goal.",
+        foreground: true,
+        isExactNotification: canExact,
         schedule: {
           on: {
             hour: Number.isFinite(hh) ? hh : 19,
@@ -753,6 +771,8 @@ export async function syncDailyAndStreakSchedules(options: {
         body: "Log a quick study session before midnight to keep your streak alive.",
         largeBody:
           "Log a quick study session before midnight to keep your streak alive.",
+        foreground: true,
+        isExactNotification: canExact,
         schedule: {
           at: target,
           allowWhileIdle: true,
@@ -780,6 +800,7 @@ export async function syncExamReminderSchedules(
     if (perm.display !== "granted") return;
 
     await ensureStudyRemindersChannel();
+    const canExact = (await getExactAlarmPermissionState()) === "granted";
 
     const cancelIds = [];
     for (let id = ID_EXAM_BASE; id <= ID_EXAM_MAX; id += 1) {
@@ -817,6 +838,8 @@ export async function syncExamReminderSchedules(
         title: msg.title,
         body: msg.body,
         largeBody: msg.body,
+        foreground: true,
+        isExactNotification: canExact,
         schedule: { at: slotDate, allowWhileIdle: true },
         extra: { route: "/dashboard" },
       });

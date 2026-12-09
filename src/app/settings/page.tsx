@@ -78,7 +78,8 @@ import { supabase } from "@/lib/supabase";
 
 export default function SettingsPage() {
   const router = useRouter();
-  const { toast, availableUpdate, checkForAppUpdate } = useNotifications();
+  const { toast, availableUpdate, checkForAppUpdate, refreshSchedules } =
+    useNotifications();
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
   const effectsDisabled = useEffectsDisabled();
   const avatarInputId = useId();
@@ -553,6 +554,7 @@ export default function SettingsPage() {
     setNotifPermission(updatedState);
 
     if (granted) {
+      void refreshSchedules();
       toast.success(
         "Notifications enabled!",
         "You'll receive timer alerts and study reminders."
@@ -573,6 +575,7 @@ export default function SettingsPage() {
     const updated = await openExactAlarmSettings();
     setExactAlarmPerm(updated);
     if (updated === "granted") {
+      void refreshSchedules();
       toast.success(
         "Exact timing allowed!",
         "Background reminders and exam countdowns will fire right on schedule."

@@ -2058,7 +2058,7 @@ export default function NotificationProvider({
 
       if (Capacitor.isNativePlatform()) {
         await ensureStudyRemindersChannel();
-        const promptedKey = "studytracker_native_notif_prompted_v2";
+        const promptedKey = "studytracker_native_notif_prompted_v3";
         try {
           if (!localStorage.getItem(promptedKey)) {
             const perm = await LocalNotifications.checkPermissions().catch(
