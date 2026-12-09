@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import MonthlyStudyTrendChart from "@/components/monthly-study-trend-chart";
+import ExamCountdownCalendar from "@/components/exam-countdown-calendar";
 import { useNotifications } from "@/components/notification-provider";
 import ProfileEffectOverlay, {
   ProfileEffectPill,
@@ -1875,8 +1876,15 @@ function ProfilePageContent() {
                 No upcoming exams pinned yet.
               </p>
             ) : (
-              <div className="mt-3.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-                {exams.map((exam) => {
+              <div className="mt-3.5 grid grid-cols-1 items-start gap-4 lg:grid-cols-[288px_minmax(0,1fr)]">
+                <ExamCountdownCalendar
+                  exams={exams}
+                  colorBySubject={colorBySubject}
+                  sessions={sessions}
+                />
+
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  {exams.map((exam) => {
                   const daysLeft = getExamDaysRemaining(exam.exam_date, nowMs);
                   const planItem = examDailyPlan.byExamId[exam.id] ?? null;
                   const subjectDot = exam.subject
@@ -2002,6 +2010,7 @@ function ProfilePageContent() {
                     </div>
                   );
                 })}
+                </div>
               </div>
             )}
           </section>

@@ -1,8 +1,8 @@
 {
-  "version": "1.6.7",
-  "buildCode": 21,
+  "version": "1.6.8",
+  "buildCode": 22,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Fixed Android mobile notifications (auto permission prompt + high-priority channel), added hourly start-studying reminders with motivating philosopher quotes, and daily exam countdown alerts.",
-  "releasedAt": "2026-12-09T10:30:00Z"
+  "notes": "Added the Exam Countdown Wall Calendar with red X markers on passed days, exam date pins, and countdown runway in Dashboard and Profile.",
+  "releasedAt": "2026-12-09T10:57:00Z"
 }
