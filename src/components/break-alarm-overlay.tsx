@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { formatBreakDurationLabel } from "@/lib/notifications";
 
 export type BreakAlarmState = {
@@ -30,9 +31,31 @@ export function BreakCountdownPill({
   onCancel,
 }: {
   alarm: BreakAlarmState;
-  remainingSeconds: number;
+  remainingSeconds?: number;
   onCancel: () => void;
 }) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const sync = () => setNowMs(Date.now());
+    const interval = window.setInterval(sync, 1000);
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        sync();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, [alarm.endTimestampMs]);
+
+  const effectiveRemainingSeconds =
+    typeof remainingSeconds === "number"
+      ? remainingSeconds
+      : Math.max(0, Math.ceil((alarm.endTimestampMs - nowMs) / 1000));
+
   return (
     <div className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] left-4 z-[55] flex max-w-[calc(100vw-2rem)] items-center gap-2.5 rounded-full border border-teal-400/25 bg-[#111114]/95 py-1.5 pr-2 pl-3 shadow-[0_14px_40px_-10px_rgba(0,0,0,0.85)] backdrop-blur-md md:bottom-6 md:left-6">
       <span className="relative flex h-2 w-2 shrink-0">
@@ -46,7 +69,7 @@ export function BreakCountdownPill({
           &middot;
         </span>
         <span className="font-mono font-semibold text-white tabular-nums">
-          {formatCountdown(remainingSeconds)}
+          {formatCountdown(effectiveRemainingSeconds)}
         </span>
         {alarm.subject && (
           <>

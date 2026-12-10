@@ -1,8 +1,8 @@
 {
-  "version": "1.6.11",
-  "buildCode": 25,
+  "version": "1.6.12",
+  "buildCode": 26,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Added #1 days finished badge and Average Daily Rank (Avg Rank) leaderboard mode alongside Daily and Weekly on Friends and Group leaderboards.",
-  "releasedAt": "2026-12-10T08:18:00Z"
+  "notes": "Performance optimization release: eliminated 1-second full-page re-renders, lazy-loaded heavy modals and secondary tabs, memoized Dashboard and Profile analytics, and optimized effects and image decoding with zero features removed.",
+  "releasedAt": "2026-12-10T08:37:00Z"
 }

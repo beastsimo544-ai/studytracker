@@ -3,34 +3,61 @@
 import { useSyncExternalStore } from "react";
 import { loadEffectsDisabled } from "@/lib/profile-effects";
 
+let cachedValue: boolean | null = null;
+const listeners = new Set<() => void>();
+let attached = false;
+
+function readCached(): boolean {
+  if (typeof window === "undefined") {
+    return false;
+  }
+  if (cachedValue === null) {
+    cachedValue = loadEffectsDisabled();
+  }
+  return cachedValue;
+}
+
+function handleUpdate() {
+  const next = loadEffectsDisabled();
+  if (cachedValue !== next) {
+    cachedValue = next;
+    listeners.forEach((listener) => listener());
+  }
+}
+
+function handleStorage(event: StorageEvent) {
+  if (!event.key || event.key === "studytracker_effects_disabled") {
+    handleUpdate();
+  }
+}
+
 function subscribe(onStoreChange: () => void) {
   if (typeof window === "undefined") {
     return () => {};
   }
 
-  const handleCustomEvent = () => onStoreChange();
-  const handleStorageEvent = (event: StorageEvent) => {
-    if (!event.key || event.key === "studytracker_effects_disabled") {
-      onStoreChange();
-    }
-  };
+  listeners.add(onStoreChange);
 
-  window.addEventListener("profile-effects-disabled-updated", handleCustomEvent);
-  window.addEventListener("storage", handleStorageEvent);
+  if (!attached) {
+    attached = true;
+    cachedValue = loadEffectsDisabled();
+    window.addEventListener("profile-effects-disabled-updated", handleUpdate);
+    window.addEventListener("storage", handleStorage);
+  }
 
   return () => {
-    window.removeEventListener(
-      "profile-effects-disabled-updated",
-      handleCustomEvent
-    );
-    window.removeEventListener("storage", handleStorageEvent);
+    listeners.delete(onStoreChange);
+    if (listeners.size === 0 && attached) {
+      attached = false;
+      window.removeEventListener(
+        "profile-effects-disabled-updated",
+        handleUpdate
+      );
+      window.removeEventListener("storage", handleStorage);
+    }
   };
 }
 
 export function useEffectsDisabled(): boolean {
-  return useSyncExternalStore(
-    subscribe,
-    loadEffectsDisabled,
-    () => false
-  );
+  return useSyncExternalStore(subscribe, readCached, () => false);
 }

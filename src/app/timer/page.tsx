@@ -1,12 +1,20 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
-import FocusSoundscapeMixer from "@/components/focus-soundscape-mixer";
 import LiveStudyingFriendsCard from "@/components/live-studying-friends-card";
-import SessionReportModal from "@/components/session-report-modal";
+
+const FocusSoundscapeMixer = dynamic(
+  () => import("@/components/focus-soundscape-mixer"),
+  { ssr: false }
+);
+const SessionReportModal = dynamic(
+  () => import("@/components/session-report-modal"),
+  { ssr: false }
+);
 import {
   BILLING_UPDATED_EVENT,
   loadUserBillingProfile,
@@ -2380,11 +2388,13 @@ export default function TimerPage() {
         </div>
         <LiveStudyingFriendsCard userId={currentUserId} variant="minimal" />
         {resetConfirmModal}
-      <SessionReportModal
-        report={sessionReport}
-        isPro={isPro}
-        onClose={() => setSessionReport(null)}
-      />
+      {sessionReport && (
+        <SessionReportModal
+          report={sessionReport}
+          isPro={isPro}
+          onClose={() => setSessionReport(null)}
+        />
+      )}
       </main>
     );
   }
@@ -3179,11 +3189,13 @@ export default function TimerPage() {
       <LiveStudyingFriendsCard userId={currentUserId} />
       <FocusSoundscapeMixer isPro={isPro} />
       {resetConfirmModal}
-      <SessionReportModal
-        report={sessionReport}
-        isPro={isPro}
-        onClose={() => setSessionReport(null)}
-      />
+      {sessionReport && (
+        <SessionReportModal
+          report={sessionReport}
+          isPro={isPro}
+          onClose={() => setSessionReport(null)}
+        />
+      )}
     </main>
   );
 }

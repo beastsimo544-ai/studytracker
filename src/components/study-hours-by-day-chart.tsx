@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 
 type SessionInput = {
   duration: number;
@@ -66,7 +66,7 @@ function computeNiceAxisMaxSeconds(rawMaxSeconds: number): number {
   return Math.ceil(rawHours / 10) * 10 * 3600;
 }
 
-export default function StudyHoursByDayChart({
+const StudyHoursByDayChart = memo(function StudyHoursByDayChart({
   sessions,
 }: {
   sessions: SessionInput[];
@@ -410,4 +410,6 @@ export default function StudyHoursByDayChart({
       </div>
     </section>
   );
-}
+});
+
+export default StudyHoursByDayChart;

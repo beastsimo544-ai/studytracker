@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { toLocalIsoDateKey } from "@/lib/streak-freezes";
 import { resolveSubjectColor } from "@/lib/subject-colors";
 
@@ -55,7 +55,7 @@ function formatShortDateLabel(dateKey: string): string {
   });
 }
 
-export default function ExamCountdownCalendar({
+const ExamCountdownCalendar = memo(function ExamCountdownCalendar({
   exams,
   colorBySubject,
   sessions = [],
@@ -487,4 +487,6 @@ export default function ExamCountdownCalendar({
       </div>
     </div>
   );
-}
+});
+
+export default ExamCountdownCalendar;

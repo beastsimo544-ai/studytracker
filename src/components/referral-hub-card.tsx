@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
 import { claimFreeTrial } from "@/lib/billing";
 import {
@@ -111,7 +111,7 @@ function sortPendingReferrals(rows: ReferralRecord[]): ReferralRecord[] {
   });
 }
 
-export default function ReferralHubCard({
+const ReferralHubCard = memo(function ReferralHubCard({
   userId,
   id,
   compact = false,
@@ -598,4 +598,6 @@ export default function ReferralHubCard({
       )}
     </section>
   );
-}
+});
+
+export default ReferralHubCard;

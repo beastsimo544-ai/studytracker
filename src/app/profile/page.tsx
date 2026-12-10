@@ -1,10 +1,12 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import MonthlyStudyTrendChart from "@/components/monthly-study-trend-chart";
 import ExamCountdownCalendar from "@/components/exam-countdown-calendar";
+import { LiveElapsedText } from "@/components/live-elapsed-text";
 import {
   computeWeeklyChartScale,
   getGoalProgressColor,
@@ -14,8 +16,12 @@ import { useNotifications } from "@/components/notification-provider";
 import ProfileEffectOverlay, {
   ProfileEffectPill,
 } from "@/components/profile-effect-overlay";
-import ProfileEffectPicker from "@/components/profile-effect-picker";
 import { ProBadge, ProChartGate } from "@/components/pro-gate-badge";
+
+const ProfileEffectPicker = dynamic(
+  () => import("@/components/profile-effect-picker"),
+  { ssr: false }
+);
 import StudyHeatmap from "@/components/study-heatmap";
 import StudyHoursByDayChart from "@/components/study-hours-by-day-chart";
 import { useEffectsDisabled } from "@/components/use-effects-disabled";
@@ -114,20 +120,6 @@ function formatCompact(totalSeconds: number): string {
   if (hours > 0) return `${hours}h`;
   if (minutes > 0) return `${minutes}m`;
   return `${safe}s`;
-}
-
-function formatLiveElapsed(startedAtIso: string, nowMs: number): string {
-  const startMs = new Date(startedAtIso).getTime();
-  if (Number.isNaN(startMs)) return "";
-  const elapsedSec = Math.max(0, Math.floor((nowMs - startMs) / 1000));
-  const hours = Math.floor(elapsedSec / 3600);
-  const minutes = Math.floor((elapsedSec % 3600) / 60);
-  const secs = elapsedSec % 60;
-
-  if (hours > 0) {
-    return `${hours}h ${String(minutes).padStart(2, "0")}m`;
-  }
-  return `${minutes}m ${String(secs).padStart(2, "0")}s`;
 }
 
 type ScreenTimeTodaySummary = {
@@ -732,14 +724,6 @@ function ProfilePageContent() {
     );
   }, [profile, nowMs]);
 
-  useEffect(() => {
-    if (!isStudyingNow) return;
-    const interval = setInterval(() => {
-      setNowMs(Date.now());
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [isStudyingNow]);
-
   const handleSendFriendRequest = async () => {
     if (!viewerId || !profile || isMutatingRelation) return;
     setIsMutatingRelation(true);
@@ -1149,40 +1133,49 @@ function ProfilePageContent() {
     [screenTimeToday, statsSnapshot.todaySeconds, dailyGoalSeconds]
   );
 
+  const sessionsByDay = useMemo(() => {
+    const map = new Map<string, StudySession[]>();
+    for (const session of sessions) {
+      const key = toLocalIsoDateKey(new Date(session.created_at));
+      const existing = map.get(key);
+      if (existing) {
+        existing.push(session);
+      } else {
+        map.set(key, [session]);
+      }
+    }
+    return map;
+  }, [sessions]);
+
   const calendarYear = calendarDate.getFullYear();
   const calendarMonth = calendarDate.getMonth();
-  const firstDayOfMonth = new Date(calendarYear, calendarMonth, 1);
-  const firstDayIndex =
-    firstDayOfMonth.getDay() === 0 ? 6 : firstDayOfMonth.getDay() - 1;
-  const calendarStart = new Date(firstDayOfMonth);
-  calendarStart.setDate(firstDayOfMonth.getDate() - firstDayIndex);
 
-  const calendarDays = Array.from({ length: 42 }, (_, index) => {
-    const date = new Date(calendarStart);
-    date.setDate(calendarStart.getDate() + index);
+  const calendarDays = useMemo(() => {
+    const firstDayOfMonth = new Date(calendarYear, calendarMonth, 1);
+    const firstDayIndex =
+      firstDayOfMonth.getDay() === 0 ? 6 : firstDayOfMonth.getDay() - 1;
+    const calendarStart = new Date(firstDayOfMonth);
+    calendarStart.setDate(firstDayOfMonth.getDate() - firstDayIndex);
 
-    const daySessions = sessions.filter((session) => {
-      const d = new Date(session.created_at);
-      return (
-        d.getFullYear() === date.getFullYear() &&
-        d.getMonth() === date.getMonth() &&
-        d.getDate() === date.getDate()
-      );
+    return Array.from({ length: 42 }, (_, index) => {
+      const date = new Date(calendarStart);
+      date.setDate(calendarStart.getDate() + index);
+
+      const daySessions = sessionsByDay.get(toLocalIsoDateKey(date)) ?? [];
+      const seconds = daySessions.reduce((sum, s) => sum + s.duration, 0);
+      const topColor =
+        daySessions.length > 0
+          ? resolveSubjectColor(daySessions[0].subject, colorBySubject)
+          : null;
+
+      return {
+        date,
+        seconds,
+        topColor,
+        isCurrentMonth: date.getMonth() === calendarMonth,
+      };
     });
-
-    const seconds = daySessions.reduce((sum, s) => sum + s.duration, 0);
-    const topColor =
-      daySessions.length > 0
-        ? resolveSubjectColor(daySessions[0].subject, colorBySubject)
-        : null;
-
-    return {
-      date,
-      seconds,
-      topColor,
-      isCurrentMonth: date.getMonth() === calendarMonth,
-    };
-  });
+  }, [sessionsByDay, calendarYear, calendarMonth, colorBySubject]);
 
   const calendarTitle = calendarDate.toLocaleString("en-US", {
     month: "short",
@@ -1348,7 +1341,9 @@ function ProfilePageContent() {
                     <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-emerald-400" />
                     <span className="truncate">
                       Studying {profile.studying_subject} ·{" "}
-                      {formatLiveElapsed(profile.studying_started_at, nowMs)}
+                      <LiveElapsedText
+                        startedAtIso={profile.studying_started_at}
+                      />
                     </span>
                   </div>
                 )}
@@ -2443,7 +2438,7 @@ function ProfilePageContent() {
         </div>
       )}
 
-      {isSelf && (
+      {isSelf && isEffectPickerOpen && (
         <ProfileEffectPicker
           mode="modal"
           open={isEffectPickerOpen}

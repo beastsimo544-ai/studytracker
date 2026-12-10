@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 
 export type HeatmapSession = {
   duration: number;
@@ -95,7 +95,7 @@ function formatCellDate(date: Date): string {
   });
 }
 
-export default function StudyHeatmap({
+const StudyHeatmap = memo(function StudyHeatmap({
   sessions,
   dailyGoalMinutes,
 }: StudyHeatmapProps) {
@@ -370,4 +370,6 @@ export default function StudyHeatmap({
       </div>
     </section>
   );
-}
+});
+
+export default StudyHeatmap;

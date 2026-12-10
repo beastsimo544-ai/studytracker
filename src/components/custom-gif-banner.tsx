@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { useEffectsDisabled } from "@/components/use-effects-disabled";
 import { sanitizeMediaUrl } from "@/lib/sanitize";
 
@@ -11,7 +11,7 @@ type CustomGifBannerProps = {
   ignoreGlobalDisable?: boolean;
 };
 
-export default function CustomGifBanner({
+const CustomGifBanner = memo(function CustomGifBanner({
   gifUrl,
   username,
   sizeClass = "h-32 w-full sm:h-auto sm:w-28 md:w-32",
@@ -52,6 +52,8 @@ export default function CustomGifBanner({
           src={safeGifUrl}
           alt=""
           aria-hidden="true"
+          loading="lazy"
+          decoding="async"
           className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-40 blur-lg"
         />
 
@@ -60,6 +62,8 @@ export default function CustomGifBanner({
         <img
           src={safeGifUrl}
           alt={`@${cleanName} animated GIF`}
+          loading="lazy"
+          decoding="async"
           className="relative z-10 h-full w-full object-contain"
         />
 
@@ -111,4 +115,6 @@ export default function CustomGifBanner({
       )}
     </>
   );
-}
+});
+
+export default CustomGifBanner;

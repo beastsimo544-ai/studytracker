@@ -1,5 +1,6 @@
 "use client";
 
+import { memo } from "react";
 import { useEffectsDisabled } from "@/components/use-effects-disabled";
 import {
   getProfileEffectById,
@@ -42,7 +43,7 @@ function getPalette(seed: string) {
   return FALLBACK_PALETTES[Math.abs(hash) % FALLBACK_PALETTES.length];
 }
 
-export default function UserAvatar({
+const UserAvatar = memo(function UserAvatar({
   avatarUrl,
   name,
   size = "md",
@@ -69,6 +70,8 @@ export default function UserAvatar({
     <img
       src={safeAvatarUrl}
       alt={cleanName ? `${cleanName} avatar` : "User avatar"}
+      loading="lazy"
+      decoding="async"
       className={`${sizeClass} relative z-10 shrink-0 rounded-full object-cover ${innerBorderClass} ${className}`}
     />
   ) : (
@@ -99,4 +102,6 @@ export default function UserAvatar({
       {avatarNode}
     </span>
   );
-}
+});
+
+export default UserAvatar;

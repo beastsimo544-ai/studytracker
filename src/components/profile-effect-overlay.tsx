@@ -1,6 +1,6 @@
 "use client";
 
-import type { CSSProperties } from "react";
+import { memo, type CSSProperties } from "react";
 import { useEffectsDisabled } from "@/components/use-effects-disabled";
 import {
   getProfileEffectById,
@@ -75,7 +75,7 @@ function FourPointStar({
   );
 }
 
-export function ProfileEffectPill({
+export const ProfileEffectPill = memo(function ProfileEffectPill({
   effectId,
   ignoreGlobalDisable = false,
 }: {
@@ -96,9 +96,9 @@ export function ProfileEffectPill({
       {effect.name}
     </span>
   );
-}
+});
 
-export default function ProfileEffectOverlay({
+const ProfileEffectOverlay = memo(function ProfileEffectOverlay({
   effectId,
   intensity = "normal",
   ignoreGlobalDisable = false,
@@ -111,6 +111,7 @@ export default function ProfileEffectOverlay({
   return (
     <div
       aria-hidden="true"
+      style={{ contain: "layout paint style" }}
       className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit]"
     >
       {effectId === "spark_emerald" && (
@@ -1145,4 +1146,6 @@ export default function ProfileEffectOverlay({
       )}
     </div>
   );
-}
+});
+
+export default ProfileEffectOverlay;

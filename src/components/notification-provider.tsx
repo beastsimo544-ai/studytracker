@@ -2,6 +2,7 @@
 
 import { Capacitor } from "@capacitor/core";
 import { LocalNotifications } from "@capacitor/local-notifications";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -13,11 +14,22 @@ import {
   useRef,
   useState,
 } from "react";
-import {
-  BreakAlarmOverlay,
-  BreakCountdownPill,
-  type BreakAlarmState,
-} from "@/components/break-alarm-overlay";
+import type { BreakAlarmState } from "@/components/break-alarm-overlay";
+
+const BreakAlarmOverlay = dynamic(
+  () =>
+    import("@/components/break-alarm-overlay").then(
+      (m) => m.BreakAlarmOverlay
+    ),
+  { ssr: false }
+);
+const BreakCountdownPill = dynamic(
+  () =>
+    import("@/components/break-alarm-overlay").then(
+      (m) => m.BreakCountdownPill
+    ),
+  { ssr: false }
+);
 import { evaluateAchievements } from "@/lib/achievements";
 import {
   analyzeExamFocusCheck,
@@ -454,7 +466,6 @@ export default function NotificationProvider({
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [breakAlarm, setBreakAlarm] = useState<BreakAlarmState | null>(null);
   const [audioBlocked, setAudioBlocked] = useState(false);
-  const [nowMs, setNowMs] = useState(() => Date.now());
   const [availableUpdate, setAvailableUpdate] =
     useState<AppVersionManifest | null>(null);
 
@@ -764,7 +775,6 @@ export default function NotificationProvider({
       stopCalmAlarmMusic();
       triggeredAlarmIdRef.current = null;
       setAudioBlocked(false);
-      setNowMs(now);
       commitBreakAlarm(nextAlarm);
 
       void scheduleBreakAlarmNotification({
@@ -832,7 +842,6 @@ export default function NotificationProvider({
       if (stored.status === "ringing" || now >= stored.endTimestampMs) {
         triggerBreakAlarm(stored);
       } else {
-        setNowMs(now);
         commitBreakAlarm(stored);
       }
     };
@@ -850,14 +859,16 @@ export default function NotificationProvider({
     const checkAlarm = () => {
       const current = breakAlarmRef.current;
       if (!current || current.status !== "counting") return;
-      const now = Date.now();
-      setNowMs(now);
-      if (now >= current.endTimestampMs) {
+      if (Date.now() >= current.endTimestampMs) {
         triggerBreakAlarm(current);
       }
     };
 
-    const interval = window.setInterval(checkAlarm, 1000);
+    const delayMs = Math.min(
+      2_147_483_647,
+      Math.max(0, breakAlarm.endTimestampMs - Date.now())
+    );
+    const timeoutId = window.setTimeout(checkAlarm, delayMs);
     const handleVisibility = () => {
       if (document.visibilityState === "visible") {
         checkAlarm();
@@ -868,7 +879,7 @@ export default function NotificationProvider({
     window.addEventListener("focus", checkAlarm);
 
     return () => {
-      window.clearInterval(interval);
+      window.clearTimeout(timeoutId);
       document.removeEventListener("visibilitychange", handleVisibility);
       window.removeEventListener("focus", checkAlarm);
     };
@@ -2583,11 +2594,6 @@ export default function NotificationProvider({
     [pushToast]
   );
 
-  const remainingBreakSeconds =
-    breakAlarm && breakAlarm.status === "counting"
-      ? Math.max(0, Math.ceil((breakAlarm.endTimestampMs - nowMs) / 1000))
-      : 0;
-
   const contextValue = useMemo<NotificationContextValue>(
     () => ({
       notifications,
@@ -2630,7 +2636,6 @@ export default function NotificationProvider({
       {breakAlarm?.status === "counting" && (
         <BreakCountdownPill
           alarm={breakAlarm}
-          remainingSeconds={remainingBreakSeconds}
           onCancel={cancelBreakAlarm}
         />
       )}

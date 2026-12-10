@@ -1,20 +1,33 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import ChampionQuoteBanner from "@/components/champion-quote-banner";
-import ChallengesPanel from "@/components/challenges-panel";
-import GlobalDailyLeaderboard from "@/components/global-daily-leaderboard";
+import { LiveElapsedText } from "@/components/live-elapsed-text";
 import { useNotifications } from "@/components/notification-provider";
 import ProfileEffectOverlay, {
   ProfileEffectPill,
 } from "@/components/profile-effect-overlay";
-import ProfileEffectPicker from "@/components/profile-effect-picker";
 import { ProBadge } from "@/components/pro-gate-badge";
-import StudyRoomsPanel from "@/components/study-rooms-panel";
 import { useEffectsDisabled } from "@/components/use-effects-disabled";
 import UserAvatar from "@/components/user-avatar";
+
+const ChallengesPanel = dynamic(() => import("@/components/challenges-panel"), {
+  ssr: false,
+});
+const GlobalDailyLeaderboard = dynamic(
+  () => import("@/components/global-daily-leaderboard"),
+  { ssr: false }
+);
+const ProfileEffectPicker = dynamic(
+  () => import("@/components/profile-effect-picker"),
+  { ssr: false }
+);
+const StudyRoomsPanel = dynamic(() => import("@/components/study-rooms-panel"), {
+  ssr: false,
+});
 import { isProfileRowPro } from "@/lib/billing";
 import { evaluateAchievements, type Achievement } from "@/lib/achievements";
 import { notifyAvatarUpdated, resizeAvatarFile } from "@/lib/avatar";
@@ -196,20 +209,6 @@ function formatDuration(totalSeconds: number) {
     return `${minutes}m`;
   }
   return `${safeSeconds}s`;
-}
-
-function formatLiveElapsed(startedAtIso: string, nowMs: number) {
-  const startMs = new Date(startedAtIso).getTime();
-  if (Number.isNaN(startMs)) return "";
-  const elapsedSec = Math.max(0, Math.floor((nowMs - startMs) / 1000));
-  const hours = Math.floor(elapsedSec / 3600);
-  const minutes = Math.floor((elapsedSec % 3600) / 60);
-  const secs = elapsedSec % 60;
-
-  if (hours > 0) {
-    return `${hours}h ${String(minutes).padStart(2, "0")}m`;
-  }
-  return `${minutes}m ${String(secs).padStart(2, "0")}s`;
 }
 
 function computeDailyRankStats(
@@ -499,7 +498,6 @@ export default function FriendsPage() {
   const [leaderboardPeriod, setLeaderboardPeriod] = useState<
     "today" | "week" | "avg_rank"
   >("today");
-  const [nowMs, setNowMs] = useState(() => Date.now());
   const [snapshotTimestamp, setSnapshotTimestamp] = useState(() => Date.now());
 
   // Groups & Champion Quote state
@@ -975,7 +973,6 @@ export default function FriendsPage() {
       setCachedSessions(allSessions);
       setSnapshotTimestamp(currentTimestamp);
       setLeaderboard(nextLeaderboard);
-      setNowMs(currentTimestamp);
       setSetupRequired(false);
       setIsLoading(false);
     } finally {
@@ -1288,27 +1285,6 @@ export default function FriendsPage() {
     cachedProfileLookup,
     snapshotTimestamp,
   ]);
-
-  const hasAnyoneStudyingLive = useMemo(() => {
-    return (
-      leaderboard.some((e) =>
-        Boolean(e.studying_subject && e.studying_started_at)
-      ) ||
-      groupLeaderboard.some((e) =>
-        Boolean(e.studying_subject && e.studying_started_at)
-      )
-    );
-  }, [leaderboard, groupLeaderboard]);
-
-  useEffect(() => {
-    if (!hasAnyoneStudyingLive) return;
-
-    const tickInterval = setInterval(() => {
-      setNowMs(Date.now());
-    }, 1000);
-
-    return () => clearInterval(tickInterval);
-  }, [hasAnyoneStudyingLive]);
 
   const handleSaveUsername = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -2064,7 +2040,9 @@ export default function FriendsPage() {
                         </span>
                         <span className="truncate">
                           Studying <strong>{entry.studying_subject}</strong> ·{" "}
-                          {formatLiveElapsed(entry.studying_started_at, nowMs)}
+                          <LiveElapsedText
+                            startedAtIso={entry.studying_started_at}
+                          />
                         </span>
                       </div>
                     )}
@@ -3028,48 +3006,50 @@ export default function FriendsPage() {
         </section>
       )}
 
-      <ProfileEffectPicker
-        mode="modal"
-        open={isEffectPickerOpen}
-        onClose={() => setIsEffectPickerOpen(false)}
-        userId={currentUserId}
-        username={myUsername}
-        avatarUrl={myAvatarUrl}
-        achievements={myAchievements}
-        unlockedChallengeEffects={myUnlockedChallengeEffects}
-        preference={myEffectPref}
-        customGifUrl={myCustomGifUrl}
-        isPro={Boolean(currentUserId && cachedProfileLookup[currentUserId]?.isPro)}
-        onBundleChange={(nextBundle, resolvedEffectId) => {
-          setMyEffectPref(nextBundle.effectPref);
-          setMyCustomGifUrl(nextBundle.customGifUrl);
-          if (currentUserId) {
-            const encoded = encodeProfileEffectBundle(
-              nextBundle.effectPref,
-              nextBundle.customGifUrl
-            );
-            setCachedProfileLookup((prev) => {
-              const existing = prev[currentUserId];
-              if (!existing) return prev;
-              return {
-                ...prev,
-                [currentUserId]: { ...existing, profileEffect: encoded },
-              };
-            });
-            setLeaderboard((prev) =>
-              prev.map((entry) =>
-                entry.is_self
-                  ? {
-                      ...entry,
-                      active_effect: resolvedEffectId,
-                      custom_gif_url: nextBundle.customGifUrl,
-                    }
-                  : entry
-              )
-            );
-          }
-        }}
-      />
+      {isEffectPickerOpen && (
+        <ProfileEffectPicker
+          mode="modal"
+          open={isEffectPickerOpen}
+          onClose={() => setIsEffectPickerOpen(false)}
+          userId={currentUserId}
+          username={myUsername}
+          avatarUrl={myAvatarUrl}
+          achievements={myAchievements}
+          unlockedChallengeEffects={myUnlockedChallengeEffects}
+          preference={myEffectPref}
+          customGifUrl={myCustomGifUrl}
+          isPro={Boolean(currentUserId && cachedProfileLookup[currentUserId]?.isPro)}
+          onBundleChange={(nextBundle, resolvedEffectId) => {
+            setMyEffectPref(nextBundle.effectPref);
+            setMyCustomGifUrl(nextBundle.customGifUrl);
+            if (currentUserId) {
+              const encoded = encodeProfileEffectBundle(
+                nextBundle.effectPref,
+                nextBundle.customGifUrl
+              );
+              setCachedProfileLookup((prev) => {
+                const existing = prev[currentUserId];
+                if (!existing) return prev;
+                return {
+                  ...prev,
+                  [currentUserId]: { ...existing, profileEffect: encoded },
+                };
+              });
+              setLeaderboard((prev) =>
+                prev.map((entry) =>
+                  entry.is_self
+                    ? {
+                        ...entry,
+                        active_effect: resolvedEffectId,
+                        custom_gif_url: nextBundle.customGifUrl,
+                      }
+                    : entry
+                )
+              );
+            }
+          }}
+        />
+      )}
     </main>
   );
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -12,7 +13,6 @@ import {
   GOAL_COLOR_SCALE_SWATCHES,
 } from "@/lib/goal-color";
 import { useNotifications } from "@/components/notification-provider";
-import ProfileEffectPicker from "@/components/profile-effect-picker";
 import {
   ProBadge,
   ProChartGate,
@@ -20,10 +20,20 @@ import {
 } from "@/components/pro-gate-badge";
 import ReferralHubCard from "@/components/referral-hub-card";
 import ScreenTimeCard from "@/components/screen-time-card";
-import StudyCardModal from "@/components/study-card-modal";
 import StudyHeatmap from "@/components/study-heatmap";
 import StudyHoursByDayChart from "@/components/study-hours-by-day-chart";
-import WeeklyReportModal from "@/components/weekly-report-modal";
+
+const ProfileEffectPicker = dynamic(
+  () => import("@/components/profile-effect-picker"),
+  { ssr: false }
+);
+const StudyCardModal = dynamic(() => import("@/components/study-card-modal"), {
+  ssr: false,
+});
+const WeeklyReportModal = dynamic(
+  () => import("@/components/weekly-report-modal"),
+  { ssr: false }
+);
 import { evaluateAchievements } from "@/lib/achievements";
 import {
   BILLING_UPDATED_EVENT,
@@ -784,109 +794,127 @@ export default function Dashboard() {
 
   const today = new Date();
 
-  const todaySeconds = sessions
-    .filter((session) => {
-      const sessionDate = new Date(session.created_at);
-      return (
-        sessionDate.getFullYear() === today.getFullYear() &&
-        sessionDate.getMonth() === today.getMonth() &&
-        sessionDate.getDate() === today.getDate()
-      );
-    })
-    .reduce((total, session) => total + session.duration, 0);
-
-  const startOfWeek = new Date(today);
-  const day = today.getDay();
-  const daysSinceMonday = day === 0 ? 6 : day - 1;
-  startOfWeek.setDate(today.getDate() - daysSinceMonday);
-  startOfWeek.setHours(0, 0, 0, 0);
-
-  const endOfToday = new Date(today);
-  endOfToday.setHours(23, 59, 59, 999);
-
-  const weekSeconds = sessions
-    .filter((session) => {
-      const sessionDate = new Date(session.created_at);
-      return sessionDate >= startOfWeek && sessionDate <= endOfToday;
-    })
-    .reduce((total, session) => total + session.duration, 0);
-
-  const monthSeconds = sessions
-    .filter((session) => {
-      const sessionDate = new Date(session.created_at);
-      return (
-        sessionDate.getFullYear() === today.getFullYear() &&
-        sessionDate.getMonth() === today.getMonth()
-      );
-    })
-    .reduce((total, session) => total + session.duration, 0);
-
-  const studiedDaysThisWeek = new Set(
-    sessions
-      .filter((session) => {
-        const sessionDate = new Date(session.created_at);
-        return sessionDate >= startOfWeek && sessionDate <= endOfToday;
-      })
-      .map((session) => {
-        const sessionDate = new Date(session.created_at);
-        return `${sessionDate.getFullYear()}-${sessionDate.getMonth()}-${sessionDate.getDate()}`;
-      })
-  ).size;
-
-  const startOfLast7Days = new Date(today);
-  startOfLast7Days.setDate(today.getDate() - 6);
-  startOfLast7Days.setHours(0, 0, 0, 0);
-
-  const last7DaysSeconds = sessions
-    .filter((session) => {
-      const sessionDate = new Date(session.created_at);
-      return sessionDate >= startOfLast7Days && sessionDate <= endOfToday;
-    })
-    .reduce((total, session) => total + session.duration, 0);
-
-  const dailyAverageSeconds = Math.floor(last7DaysSeconds / 7);
-
-  const weekData = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(
-    (dayLabel, index) => {
-      const date = new Date(startOfWeek);
-      date.setDate(startOfWeek.getDate() + index);
-
-      const daySessions = sessions.filter((session) => {
-        const sessionDate = new Date(session.created_at);
-        return (
-          sessionDate.getFullYear() === date.getFullYear() &&
-          sessionDate.getMonth() === date.getMonth() &&
-          sessionDate.getDate() === date.getDate()
-        );
-      });
-
-      const totalSeconds = daySessions.reduce(
-        (total, session) => total + session.duration,
-        0
-      );
-
-      const perSubject: Record<string, number> = {};
-      daySessions.forEach((s) => {
-        perSubject[s.subject] = (perSubject[s.subject] || 0) + s.duration;
-      });
-
-      const segments = Object.entries(perSubject)
-        .map(([subject, secs]) => ({
-          subject,
-          seconds: secs,
-          color: resolveSubjectColor(subject, colorBySubject),
-        }))
-        .sort((a, b) => b.seconds - a.seconds);
-
-      return {
-        day: dayLabel,
-        seconds: totalSeconds,
-        segments,
-      };
+  const sessionsByDay = useMemo(() => {
+    const map = new Map<string, StudySession[]>();
+    for (const session of sessions) {
+      const key = toLocalIsoDateKey(new Date(session.created_at));
+      const existing = map.get(key);
+      if (existing) {
+        existing.push(session);
+      } else {
+        map.set(key, [session]);
+      }
     }
-  );
+    return map;
+  }, [sessions]);
 
-  const maxDaySeconds = Math.max(...weekData.map((d) => d.seconds), 1);
+  const {
+    todaySeconds,
+    weekSeconds,
+    monthSeconds,
+    studiedDaysThisWeek,
+    dailyAverageSeconds,
+    weekData,
+    maxDaySeconds,
+    totalAllTimeSeconds,
+  } = useMemo(() => {
+    const now = new Date();
+    const todayDateKey = toLocalIsoDateKey(now);
+
+    const todaySessionsList = sessionsByDay.get(todayDateKey) ?? [];
+    const nextTodaySeconds = todaySessionsList.reduce(
+      (total, session) => total + session.duration,
+      0
+    );
+
+    const weekStart = new Date(now);
+    const dayOfWeek = now.getDay();
+    const daysSinceMonday = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
+    weekStart.setDate(now.getDate() - daysSinceMonday);
+    weekStart.setHours(0, 0, 0, 0);
+
+    const todayEnd = new Date(now);
+    todayEnd.setHours(23, 59, 59, 999);
+
+    const last7Start = new Date(now);
+    last7Start.setDate(now.getDate() - 6);
+    last7Start.setHours(0, 0, 0, 0);
+
+    const targetYear = now.getFullYear();
+    const targetMonth = now.getMonth();
+
+    let nextWeekSeconds = 0;
+    let nextMonthSeconds = 0;
+    let nextLast7DaysSeconds = 0;
+    let nextTotalAllTimeSeconds = 0;
+    const weekDayKeys = new Set<string>();
+
+    for (const session of sessions) {
+      nextTotalAllTimeSeconds += session.duration;
+      const sessionDate = new Date(session.created_at);
+      if (
+        sessionDate.getFullYear() === targetYear &&
+        sessionDate.getMonth() === targetMonth
+      ) {
+        nextMonthSeconds += session.duration;
+      }
+      if (sessionDate >= weekStart && sessionDate <= todayEnd) {
+        nextWeekSeconds += session.duration;
+        weekDayKeys.add(toLocalIsoDateKey(sessionDate));
+      }
+      if (sessionDate >= last7Start && sessionDate <= todayEnd) {
+        nextLast7DaysSeconds += session.duration;
+      }
+    }
+
+    const nextWeekData = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(
+      (dayLabel, index) => {
+        const date = new Date(weekStart);
+        date.setDate(weekStart.getDate() + index);
+
+        const daySessions = sessionsByDay.get(toLocalIsoDateKey(date)) ?? [];
+        const totalSeconds = daySessions.reduce(
+          (total, session) => total + session.duration,
+          0
+        );
+
+        const perSubject: Record<string, number> = {};
+        daySessions.forEach((s) => {
+          perSubject[s.subject] = (perSubject[s.subject] || 0) + s.duration;
+        });
+
+        const segments = Object.entries(perSubject)
+          .map(([subject, secs]) => ({
+            subject,
+            seconds: secs,
+            color: resolveSubjectColor(subject, colorBySubject),
+          }))
+          .sort((a, b) => b.seconds - a.seconds);
+
+        return {
+          day: dayLabel,
+          seconds: totalSeconds,
+          segments,
+        };
+      }
+    );
+
+    const nextMaxDaySeconds = Math.max(
+      ...nextWeekData.map((d) => d.seconds),
+      1
+    );
+
+    return {
+      todaySeconds: nextTodaySeconds,
+      weekSeconds: nextWeekSeconds,
+      monthSeconds: nextMonthSeconds,
+      studiedDaysThisWeek: weekDayKeys.size,
+      dailyAverageSeconds: Math.floor(nextLast7DaysSeconds / 7),
+      weekData: nextWeekData,
+      maxDaySeconds: nextMaxDaySeconds,
+      totalAllTimeSeconds: nextTotalAllTimeSeconds,
+    };
+  }, [sessions, sessionsByDay, colorBySubject]);
 
   const formatDuration = (totalSeconds: number) => {
     const hours = Math.floor(totalSeconds / 3600);
@@ -916,8 +944,6 @@ export default function Dashboard() {
     dailyGoalSeconds > 0
       ? Math.min((todaySeconds / dailyGoalSeconds) * 100, 100)
       : 0;
-
-  const totalAllTimeSeconds = sessions.reduce((sum, s) => sum + s.duration, 0);
 
   const {
     bestDay,
@@ -1164,52 +1190,51 @@ export default function Dashboard() {
     }
   };
 
-  const subjectData = Object.entries(subjectTotals)
-    .map(([subject, seconds]) => ({
-      subject,
-      seconds,
-      color: resolveSubjectColor(subject, colorBySubject),
-      sharePercent:
-        totalAllTimeSeconds > 0
-          ? Math.round((seconds / totalAllTimeSeconds) * 100)
-          : 0,
-    }))
-    .sort((a, b) => b.seconds - a.seconds);
+  const subjectData = useMemo(
+    () =>
+      Object.entries(subjectTotals)
+        .map(([subject, seconds]) => ({
+          subject,
+          seconds,
+          color: resolveSubjectColor(subject, colorBySubject),
+          sharePercent:
+            totalAllTimeSeconds > 0
+              ? Math.round((seconds / totalAllTimeSeconds) * 100)
+              : 0,
+        }))
+        .sort((a, b) => b.seconds - a.seconds),
+    [subjectTotals, totalAllTimeSeconds, colorBySubject]
+  );
 
   const calendarYear = calendarDate.getFullYear();
   const calendarMonth = calendarDate.getMonth();
-  const firstDayOfMonth = new Date(calendarYear, calendarMonth, 1);
-  const firstDayIndex =
-    firstDayOfMonth.getDay() === 0 ? 6 : firstDayOfMonth.getDay() - 1;
-  const calendarStart = new Date(firstDayOfMonth);
-  calendarStart.setDate(firstDayOfMonth.getDate() - firstDayIndex);
 
-  const calendarDays = Array.from({ length: 42 }, (_, index) => {
-    const date = new Date(calendarStart);
-    date.setDate(calendarStart.getDate() + index);
+  const calendarDays = useMemo(() => {
+    const firstDayOfMonth = new Date(calendarYear, calendarMonth, 1);
+    const firstDayIndex =
+      firstDayOfMonth.getDay() === 0 ? 6 : firstDayOfMonth.getDay() - 1;
+    const calendarStart = new Date(firstDayOfMonth);
+    calendarStart.setDate(firstDayOfMonth.getDate() - firstDayIndex);
 
-    const daySessions = sessions.filter((session) => {
-      const sessionDate = new Date(session.created_at);
-      return (
-        sessionDate.getFullYear() === date.getFullYear() &&
-        sessionDate.getMonth() === date.getMonth() &&
-        sessionDate.getDate() === date.getDate()
-      );
+    return Array.from({ length: 42 }, (_, index) => {
+      const date = new Date(calendarStart);
+      date.setDate(calendarStart.getDate() + index);
+
+      const daySessions = sessionsByDay.get(toLocalIsoDateKey(date)) ?? [];
+      const seconds = daySessions.reduce((t, s) => t + s.duration, 0);
+      const topColor =
+        daySessions.length > 0
+          ? resolveSubjectColor(daySessions[0].subject, colorBySubject)
+          : null;
+
+      return {
+        date,
+        seconds,
+        topColor,
+        isCurrentMonth: date.getMonth() === calendarMonth,
+      };
     });
-
-    const seconds = daySessions.reduce((t, s) => t + s.duration, 0);
-    const topColor =
-      daySessions.length > 0
-        ? resolveSubjectColor(daySessions[0].subject, colorBySubject)
-        : null;
-
-    return {
-      date,
-      seconds,
-      topColor,
-      isCurrentMonth: date.getMonth() === calendarMonth,
-    };
-  });
+  }, [sessionsByDay, calendarYear, calendarMonth, colorBySubject]);
 
   const previousMonth = () => {
     setCalendarDate(new Date(calendarYear, calendarMonth - 1, 1));
@@ -1233,19 +1258,33 @@ export default function Dashboard() {
     yesterdayKey,
     isTodayFrozen,
     frozenSet,
-  } = computeStreaksWithFreezes(
-    sessions.map((s) => s.created_at),
-    streakFreezes.dates
+  } = useMemo(
+    () =>
+      computeStreaksWithFreezes(
+        sessions.map((s) => s.created_at),
+        streakFreezes.dates
+      ),
+    [sessions, streakFreezes.dates]
   );
 
-  const achievements = evaluateAchievements(sessions);
-  const unlockedCount = achievements.filter((a) => a.unlocked).length;
-  const activeProfileEffect = resolveActiveProfileEffect(
-    effectPref,
-    mergeUnlockKeys(
-      achievements.filter((a) => a.unlocked).map((a) => a.id),
-      unlockedChallengeEffects
-    )
+  const achievements = useMemo(
+    () => evaluateAchievements(sessions),
+    [sessions]
+  );
+  const unlockedCount = useMemo(
+    () => achievements.filter((a) => a.unlocked).length,
+    [achievements]
+  );
+  const activeProfileEffect = useMemo(
+    () =>
+      resolveActiveProfileEffect(
+        effectPref,
+        mergeUnlockKeys(
+          achievements.filter((a) => a.unlocked).map((a) => a.id),
+          unlockedChallengeEffects
+        )
+      ),
+    [effectPref, achievements, unlockedChallengeEffects]
   );
 
   useEffect(() => {
@@ -1286,43 +1325,68 @@ export default function Dashboard() {
     };
   }, []);
 
-  const summarizePeriodSubjects = (list: StudySession[]) => {
-    const totals: Record<string, number> = {};
-    list.forEach((s) => {
-      totals[s.subject] = (totals[s.subject] || 0) + s.duration;
-    });
-    return Object.entries(totals)
-      .map(([subject, seconds]) => ({
-        subject,
-        seconds,
-        color: resolveSubjectColor(subject, colorBySubject),
-      }))
-      .sort((a, b) => b.seconds - a.seconds);
-  };
+  const { todaySubjectSummary, weekSubjectSummary, weekCardDays } = useMemo(() => {
+    if (!showShareCard) {
+      return {
+        todaySubjectSummary: [] as Array<{
+          subject: string;
+          seconds: number;
+          color: string;
+        }>,
+        weekSubjectSummary: [] as Array<{
+          subject: string;
+          seconds: number;
+          color: string;
+        }>,
+        weekCardDays: [] as Array<{
+          day: string;
+          seconds: number;
+          color: string;
+        }>,
+      };
+    }
 
-  const todaySubjectSummary = summarizePeriodSubjects(
-    sessions.filter((session) => {
-      const sessionDate = new Date(session.created_at);
-      return (
-        sessionDate.getFullYear() === today.getFullYear() &&
-        sessionDate.getMonth() === today.getMonth() &&
-        sessionDate.getDate() === today.getDate()
-      );
-    })
-  );
+    const summarizePeriodSubjects = (list: StudySession[]) => {
+      const totals: Record<string, number> = {};
+      list.forEach((s) => {
+        totals[s.subject] = (totals[s.subject] || 0) + s.duration;
+      });
+      return Object.entries(totals)
+        .map(([subject, seconds]) => ({
+          subject,
+          seconds,
+          color: resolveSubjectColor(subject, colorBySubject),
+        }))
+        .sort((a, b) => b.seconds - a.seconds);
+    };
 
-  const weekSubjectSummary = summarizePeriodSubjects(
-    sessions.filter((session) => {
-      const sessionDate = new Date(session.created_at);
-      return sessionDate >= startOfWeek && sessionDate <= endOfToday;
-    })
-  );
+    const now = new Date();
+    const todayDateKey = toLocalIsoDateKey(now);
+    const weekStart = new Date(now);
+    const dayOfWeek = now.getDay();
+    const daysSinceMonday = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
+    weekStart.setDate(now.getDate() - daysSinceMonday);
+    weekStart.setHours(0, 0, 0, 0);
+    const todayEnd = new Date(now);
+    todayEnd.setHours(23, 59, 59, 999);
 
-  const weekCardDays = weekData.map((d) => ({
-    day: d.day,
-    seconds: d.seconds,
-    color: d.segments[0]?.color ?? "#10b981",
-  }));
+    return {
+      todaySubjectSummary: summarizePeriodSubjects(
+        sessionsByDay.get(todayDateKey) ?? []
+      ),
+      weekSubjectSummary: summarizePeriodSubjects(
+        sessions.filter((session) => {
+          const sessionDate = new Date(session.created_at);
+          return sessionDate >= weekStart && sessionDate <= todayEnd;
+        })
+      ),
+      weekCardDays: weekData.map((d) => ({
+        day: d.day,
+        seconds: d.seconds,
+        color: d.segments[0]?.color ?? "#10b981",
+      })),
+    };
+  }, [showShareCard, sessions, sessionsByDay, weekData, colorBySubject]);
 
   const stats: Array<{ label: string; value: string; sub?: string }> = [
     { label: "Today", value: formatDuration(todaySeconds) },
@@ -2895,56 +2959,62 @@ export default function Dashboard() {
         </div>
       </section>
 
-      <StudyCardModal
-        open={showShareCard}
-        onClose={() => setShowShareCard(false)}
-        data={{
-          username,
-          avatarUrl,
-          todaySeconds,
-          weekSeconds,
-          dailyAvgSeconds: dailyAverageSeconds,
-          dailyGoalSeconds,
-          currentStreak,
-          longestStreak,
-          unlockedIcons: achievements
-            .filter((a) => a.unlocked)
-            .map((a) => a.icon),
-          unlockedCount,
-          totalBadges: achievements.length,
-          todaySubjects: todaySubjectSummary,
-          weekSubjects: weekSubjectSummary,
-          weekDays: weekCardDays,
-        }}
-      />
+      {showShareCard && (
+        <StudyCardModal
+          open={showShareCard}
+          onClose={() => setShowShareCard(false)}
+          data={{
+            username,
+            avatarUrl,
+            todaySeconds,
+            weekSeconds,
+            dailyAvgSeconds: dailyAverageSeconds,
+            dailyGoalSeconds,
+            currentStreak,
+            longestStreak,
+            unlockedIcons: achievements
+              .filter((a) => a.unlocked)
+              .map((a) => a.icon),
+            unlockedCount,
+            totalBadges: achievements.length,
+            todaySubjects: todaySubjectSummary,
+            weekSubjects: weekSubjectSummary,
+            weekDays: weekCardDays,
+          }}
+        />
+      )}
 
-      <WeeklyReportModal
-        open={showWeeklyReport}
-        onClose={() => setShowWeeklyReport(false)}
-        sessions={sessions}
-        exams={exams}
-        colorBySubject={colorBySubject}
-        username={username}
-        isPro={isPro}
-      />
+      {showWeeklyReport && (
+        <WeeklyReportModal
+          open={showWeeklyReport}
+          onClose={() => setShowWeeklyReport(false)}
+          sessions={sessions}
+          exams={exams}
+          colorBySubject={colorBySubject}
+          username={username}
+          isPro={isPro}
+        />
+      )}
 
-      <ProfileEffectPicker
-        mode="modal"
-        open={isEffectPickerOpen}
-        onClose={() => setIsEffectPickerOpen(false)}
-        userId={currentUserId}
-        username={username}
-        avatarUrl={avatarUrl}
-        achievements={achievements}
-        unlockedChallengeEffects={unlockedChallengeEffects}
-        preference={effectPref}
-        customGifUrl={customGifUrl}
-        isPro={isPro}
-        onBundleChange={(nextBundle) => {
-          setEffectPref(nextBundle.effectPref);
-          setCustomGifUrl(nextBundle.customGifUrl);
-        }}
-      />
+      {isEffectPickerOpen && (
+        <ProfileEffectPicker
+          mode="modal"
+          open={isEffectPickerOpen}
+          onClose={() => setIsEffectPickerOpen(false)}
+          userId={currentUserId}
+          username={username}
+          avatarUrl={avatarUrl}
+          achievements={achievements}
+          unlockedChallengeEffects={unlockedChallengeEffects}
+          preference={effectPref}
+          customGifUrl={customGifUrl}
+          isPro={isPro}
+          onBundleChange={(nextBundle) => {
+            setEffectPref(nextBundle.effectPref);
+            setCustomGifUrl(nextBundle.customGifUrl);
+          }}
+        />
+      )}
     </main>
   );
 }

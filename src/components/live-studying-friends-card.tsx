@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { ProBadge } from "@/components/pro-gate-badge";
 import UserAvatar from "@/components/user-avatar";
 import { isProfileRowPro } from "@/lib/billing";
@@ -70,7 +70,7 @@ function getProfileHref(friend: LiveStudyingFriend): string {
   return `/profile?id=${encodeURIComponent(friend.userId)}`;
 }
 
-export default function LiveStudyingFriendsCard({
+const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
   userId,
   variant = "card",
 }: {
@@ -392,4 +392,6 @@ export default function LiveStudyingFriendsCard({
       )}
     </section>
   );
-}
+});
+
+export default LiveStudyingFriendsCard;

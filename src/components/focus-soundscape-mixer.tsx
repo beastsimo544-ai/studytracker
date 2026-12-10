@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { ProBadge } from "@/components/pro-gate-badge";
 import {
   DEFAULT_SOUNDSCAPE_MIX,
@@ -14,7 +14,7 @@ import {
 
 const FREE_PREVIEW_SECONDS = 15;
 
-export default function FocusSoundscapeMixer({
+const FocusSoundscapeMixer = memo(function FocusSoundscapeMixer({
   isPro,
 }: {
   isPro: boolean;
@@ -266,4 +266,6 @@ export default function FocusSoundscapeMixer({
       )}
     </section>
   );
-}
+});
+
+export default FocusSoundscapeMixer;

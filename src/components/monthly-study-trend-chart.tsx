@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useMemo, useState } from "react";
+import { memo, useId, useMemo, useState } from "react";
 
 type MonthlySession = {
   duration: number;
@@ -54,7 +54,7 @@ function formatDurationShort(totalSeconds: number): string {
   return `${minutes}m`;
 }
 
-export default function MonthlyStudyTrendChart({
+const MonthlyStudyTrendChart = memo(function MonthlyStudyTrendChart({
   sessions,
 }: {
   sessions: MonthlySession[];
@@ -322,4 +322,6 @@ export default function MonthlyStudyTrendChart({
       )}
     </div>
   );
-}
+});
+
+export default MonthlyStudyTrendChart;

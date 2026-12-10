@@ -2,11 +2,15 @@
 
 import { Capacitor } from "@capacitor/core";
 import { StatusBar, Style } from "@capacitor/status-bar";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import FeedbackModal from "@/components/feedback-modal";
 import { useNotifications } from "@/components/notification-provider";
+
+const FeedbackModal = dynamic(() => import("@/components/feedback-modal"), {
+  ssr: false,
+});
 import UserAvatar from "@/components/user-avatar";
 import {
   loadResolvedActiveEffectId,
@@ -715,10 +719,12 @@ export default function Navbar() {
         </div>
       </nav>
 
-      <FeedbackModal
-        open={feedbackOpen}
-        onClose={() => setFeedbackOpen(false)}
-      />
+      {feedbackOpen && (
+        <FeedbackModal
+          open={feedbackOpen}
+          onClose={() => setFeedbackOpen(false)}
+        />
+      )}
     </>
   );
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import DistractionSitesManager from "@/components/distraction-sites-manager";
 import { useNotifications } from "@/components/notification-provider";
 import { ProBadge, ProChartGate } from "@/components/pro-gate-badge";
@@ -120,7 +120,7 @@ function isRowFromToday(row: ScreenTimeLogRow, todayKey: string): boolean {
   return false;
 }
 
-export default function ScreenTimeCard({
+const ScreenTimeCard = memo(function ScreenTimeCard({
   userId,
   todayStudySeconds,
   dailyGoalSeconds,
@@ -1103,4 +1103,6 @@ export default function ScreenTimeCard({
       </ProChartGate>
     </section>
   );
-}
+});
+
+export default ScreenTimeCard;
