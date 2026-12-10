@@ -1,8 +1,8 @@
 {
-  "version": "1.6.9",
-  "buildCode": 23,
+  "version": "1.6.10",
+  "buildCode": 24,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Fixed Android 12-16 notification scheduling (removed exact-alarm block so reminders, philosopher quotes, and instant alerts fire reliably) and added friend session-finish, leaderboard surpass, and #1 champion quote notifications.",
-  "releasedAt": "2026-12-09T13:50:00Z"
+  "notes": "Switched Daily avg to rolling 7-day average, fixed Study this week bar height proportions with Y-axis gridlines, and upgraded Study calendar with Red-to-Green daily goal color tiles.",
+  "releasedAt": "2026-12-10T07:02:00Z"
 }

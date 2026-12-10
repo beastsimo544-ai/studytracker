@@ -5,6 +5,11 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import MonthlyStudyTrendChart from "@/components/monthly-study-trend-chart";
 import ExamCountdownCalendar from "@/components/exam-countdown-calendar";
+import {
+  computeWeeklyChartScale,
+  getGoalProgressColor,
+  GOAL_COLOR_SCALE_SWATCHES,
+} from "@/lib/goal-color";
 import { useNotifications } from "@/components/notification-provider";
 import ProfileEffectOverlay, {
   ProfileEffectPill,
@@ -895,10 +900,18 @@ function ProfilePageContent() {
         })
     ).size;
 
-    const dailyAverageSeconds =
-      studiedDaysThisWeek > 0
-        ? Math.floor(weekSeconds / studiedDaysThisWeek)
-        : 0;
+    const startOfLast7Days = new Date(today);
+    startOfLast7Days.setDate(today.getDate() - 6);
+    startOfLast7Days.setHours(0, 0, 0, 0);
+
+    const last7DaysSeconds = sessions
+      .filter((session) => {
+        const d = new Date(session.created_at);
+        return d >= startOfLast7Days && d <= endOfToday;
+      })
+      .reduce((sum, s) => sum + s.duration, 0);
+
+    const dailyAverageSeconds = Math.floor(last7DaysSeconds / 7);
 
     const studiedDays = Array.from(
       new Set(
@@ -1220,13 +1233,14 @@ function ProfilePageContent() {
       ? Math.min((statsSnapshot.todaySeconds / dailyGoalSeconds) * 100, 100)
       : 0;
 
-  const overviewStats = [
+  const overviewStats: Array<{ label: string; value: string; sub?: string }> = [
     { label: "Today", value: formatDuration(statsSnapshot.todaySeconds) },
     { label: "This week", value: formatDuration(statsSnapshot.weekSeconds) },
     { label: "This month", value: formatDuration(statsSnapshot.monthSeconds) },
     {
       label: "Daily avg",
       value: formatDuration(statsSnapshot.dailyAverageSeconds),
+      sub: "Last 7 days",
     },
   ];
 
@@ -1501,6 +1515,9 @@ function ProfilePageContent() {
                   <p className="mt-2 text-xl font-bold tracking-tight tabular-nums sm:text-2xl">
                     {stat.value}
                   </p>
+                  {stat.sub && (
+                    <p className="mt-1 text-[11px] text-white/40">{stat.sub}</p>
+                  )}
                 </article>
               ))}
             </div>
@@ -2018,58 +2035,149 @@ function ProfilePageContent() {
           {/* WEEKLY CHART & STUDY CALENDAR */}
           <section className="mt-5 grid grid-cols-1 gap-5 sm:mt-6 lg:grid-cols-2">
             <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-6">
-              <div>
-                <h2 className="text-base font-semibold sm:text-lg">
-                  Study this week
-                </h2>
+              {(() => {
+                const { scaleMaxSeconds, goalLinePct, topLabel, midLabel } =
+                  computeWeeklyChartScale(
+                    statsSnapshot.maxDaySeconds,
+                    dailyGoalSeconds
+                  );
+                const todayDate = new Date(nowMs);
+                const todayWeekday = [
+                  "Sun",
+                  "Mon",
+                  "Tue",
+                  "Wed",
+                  "Thu",
+                  "Fri",
+                  "Sat",
+                ][todayDate.getDay()];
 
-                <div className="mt-4 flex h-40 items-end justify-between gap-1.5 sm:h-44 sm:gap-3">
-                  {statsSnapshot.weekData.map(
-                    ({ day: dayLabel, seconds, segments }) => {
-                      const height =
-                        (seconds / statsSnapshot.maxDaySeconds) * 100;
+                return (
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <h2 className="text-base font-semibold sm:text-lg">
+                        Study this week
+                      </h2>
+                      <span className="rounded-full border border-white/10 bg-[#09090b] px-2.5 py-0.5 text-[11px] font-medium text-white/70 tabular-nums">
+                        {formatDuration(statsSnapshot.weekSeconds)}
+                      </span>
+                    </div>
 
-                      return (
-                        <div
-                          key={dayLabel}
-                          className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-2"
-                        >
-                          <p className="truncate text-[10px] text-white/65 tabular-nums sm:text-xs">
-                            {seconds > 0 ? formatCompact(seconds) : "0m"}
-                          </p>
-
-                          {seconds > 0 ? (
-                            <div
-                              className="flex w-full max-w-7 flex-col overflow-hidden rounded-t-md sm:max-w-9"
-                              style={{ height: `${Math.max(height, 6)}%` }}
+                    {/* Top duration labels */}
+                    <div className="mt-4 flex items-center gap-2.5">
+                      <div className="w-7 shrink-0" />
+                      <div className="grid flex-1 grid-cols-7 gap-1.5 text-center sm:gap-2.5">
+                        {statsSnapshot.weekData.map(
+                          ({ day: dayLabel, seconds }) => (
+                            <p
+                              key={dayLabel}
+                              className={`truncate text-[10px] tabular-nums sm:text-xs ${
+                                seconds > 0
+                                  ? "font-medium text-white/75"
+                                  : "text-white/35"
+                              }`}
                             >
-                              {segments.map((seg) => (
-                                <div
-                                  key={seg.subject}
-                                  title={`${seg.subject}: ${formatDuration(seg.seconds)}`}
-                                  style={{
-                                    height: `${(seg.seconds / seconds) * 100}%`,
-                                    backgroundColor: seg.color,
-                                  }}
-                                />
-                              ))}
-                            </div>
-                          ) : (
+                              {seconds > 0 ? formatCompact(seconds) : "0m"}
+                            </p>
+                          )
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Y-axis + Fixed-height bar plot */}
+                    <div className="mt-1.5 flex items-stretch gap-2.5">
+                      <div className="flex h-36 w-7 shrink-0 flex-col justify-between text-right text-[10px] leading-none text-white/35 tabular-nums sm:h-40">
+                        <span>{topLabel}</span>
+                        <span>{midLabel}</span>
+                        <span>0h</span>
+                      </div>
+
+                      <div className="relative grid h-36 flex-1 grid-cols-7 items-end gap-1.5 sm:h-40 sm:gap-2.5">
+                        <div className="pointer-events-none absolute inset-0">
+                          <div className="absolute inset-x-0 top-0 border-t border-dashed border-white/[0.06]" />
+                          <div className="absolute inset-x-0 top-1/2 border-t border-dashed border-white/[0.06]" />
+                          <div className="absolute inset-x-0 bottom-0 border-t border-white/[0.09]" />
+                          {goalLinePct !== null && (
                             <div
-                              className="w-full max-w-7 rounded-t-md bg-white/12 sm:max-w-9"
-                              style={{ height: "2px" }}
+                              className="absolute inset-x-0 border-t border-dashed border-emerald-400/40"
+                              style={{ bottom: `${goalLinePct}%` }}
+                              title={`Daily goal: ${formatDuration(dailyGoalSeconds)}`}
                             />
                           )}
-
-                          <span className="text-[11px] text-white/45 sm:text-xs">
-                            {dayLabel}
-                          </span>
                         </div>
-                      );
-                    }
-                  )}
-                </div>
-              </div>
+
+                        {statsSnapshot.weekData.map(
+                          ({ day: dayLabel, seconds, segments }) => {
+                            const heightPct =
+                              seconds > 0
+                                ? Math.min(
+                                    100,
+                                    Math.max(
+                                      (seconds / scaleMaxSeconds) * 100,
+                                      3
+                                    )
+                                  )
+                                : 0;
+
+                            return (
+                              <div
+                                key={dayLabel}
+                                className="relative flex h-full items-end justify-center"
+                              >
+                                {seconds > 0 ? (
+                                  <div
+                                    className="flex w-full max-w-7 flex-col overflow-hidden rounded-t-lg shadow-[0_0_16px_-4px_rgba(255,255,255,0.12)] sm:max-w-9"
+                                    style={{ height: `${heightPct}%` }}
+                                  >
+                                    {segments.map((seg, idx) => (
+                                      <div
+                                        key={seg.subject}
+                                        title={`${seg.subject}: ${formatDuration(seg.seconds)}`}
+                                        style={{
+                                          height: `${(seg.seconds / seconds) * 100}%`,
+                                          backgroundColor: seg.color,
+                                          borderTop:
+                                            idx > 0
+                                              ? "1px solid rgba(9, 9, 11, 0.35)"
+                                              : undefined,
+                                        }}
+                                      />
+                                    ))}
+                                  </div>
+                                ) : (
+                                  <div className="h-[2px] w-full max-w-7 rounded-full bg-white/12 sm:max-w-9" />
+                                )}
+                              </div>
+                            );
+                          }
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Bottom weekday labels */}
+                    <div className="mt-1.5 flex items-center gap-2.5">
+                      <div className="w-7 shrink-0" />
+                      <div className="grid flex-1 grid-cols-7 gap-1.5 text-center sm:gap-2.5">
+                        {statsSnapshot.weekData.map(({ day: dayLabel }) => {
+                          const isTodayCol = dayLabel === todayWeekday;
+                          return (
+                            <span
+                              key={dayLabel}
+                              className={`text-[11px] sm:text-xs ${
+                                isTodayCol
+                                  ? "font-semibold text-emerald-300"
+                                  : "text-white/45"
+                              }`}
+                            >
+                              {dayLabel}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
 
               <div className="mt-5 border-t border-white/[0.07] pt-4">
                 <ProChartGate
@@ -2082,11 +2190,16 @@ function ProfilePageContent() {
               </div>
             </div>
 
-            <div className="rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-6">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-base font-semibold sm:text-lg">
-                  Study calendar
-                </h2>
+            <div className="min-w-0 rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-semibold sm:text-lg">
+                    Study calendar
+                  </h2>
+                  <p className="mt-0.5 text-[11px] text-white/45 tabular-nums">
+                    Goal: {formatDuration(dailyGoalSeconds)}/day
+                  </p>
+                </div>
 
                 <div className="flex items-center gap-1.5">
                   <button
@@ -2122,43 +2235,148 @@ function ProfilePageContent() {
               </div>
 
               <div className="mt-3">
-                <div className="grid grid-cols-7 text-center text-[10px] font-medium text-white/45 sm:text-xs">
+                <div className="grid grid-cols-7 gap-1.5 text-center text-[10px] font-medium text-white/45 sm:text-xs">
                   {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => (
-                    <div key={d} className="py-1.5">
+                    <div key={d} className="py-1">
                       {d}
                     </div>
                   ))}
                 </div>
 
-                <div className="grid grid-cols-7 overflow-hidden rounded-xl border border-white/[0.08]">
-                  {calendarDays.map(
-                    ({ date, seconds, topColor, isCurrentMonth }) => (
-                      <div
-                        key={date.toISOString()}
-                        className={`flex min-h-12 flex-col justify-between border-b border-r border-white/[0.07] p-1 sm:min-h-15 sm:p-1.5 ${
-                          isCurrentMonth
-                            ? "bg-[#09090b]/60"
-                            : "bg-black/30 text-white/20"
-                        }`}
-                      >
-                        <p className="text-[10px] font-medium tabular-nums sm:text-xs">
-                          {date.getDate()}
-                        </p>
+                {(() => {
+                  const todayIsoKey = toLocalIsoDateKey(new Date(nowMs));
+                  const daysMetInMonth = calendarDays.filter(
+                    (d) =>
+                      d.isCurrentMonth &&
+                      dailyGoalSeconds > 0 &&
+                      d.seconds >= dailyGoalSeconds
+                  ).length;
+                  const monthShort = calendarDate.toLocaleString("en-US", {
+                    month: "short",
+                  });
 
-                        {seconds > 0 && (
-                          <div
-                            className="truncate rounded px-1 py-0.5 text-center text-[9px] font-semibold leading-tight text-white tabular-nums sm:text-[10px]"
-                            style={{
-                              backgroundColor: `${topColor || "#10b981"}33`,
-                            }}
-                          >
-                            {formatCompact(seconds)}
-                          </div>
-                        )}
+                  return (
+                    <>
+                      <div className="mt-1 grid grid-cols-7 gap-1.5">
+                        {calendarDays.map(({ date, seconds, isCurrentMonth }) => {
+                          const cellIsoKey = toLocalIsoDateKey(date);
+                          const isTodayCell = cellIsoKey === todayIsoKey;
+                          const goalTier =
+                            seconds > 0
+                              ? getGoalProgressColor(seconds, dailyGoalSeconds)
+                              : null;
+
+                          const tooltipParts = [
+                            date.toLocaleDateString("en-US", {
+                              month: "short",
+                              day: "numeric",
+                            }),
+                          ];
+                          if (seconds > 0 && goalTier) {
+                            tooltipParts.push(
+                              `${formatDuration(seconds)} / ${formatDuration(dailyGoalSeconds)} (${goalTier.pct}% · ${goalTier.label})`
+                            );
+                          } else {
+                            tooltipParts.push("No study logged");
+                          }
+
+                          return (
+                            <div
+                              key={date.toISOString()}
+                              title={tooltipParts.join(" · ")}
+                              style={
+                                goalTier
+                                  ? {
+                                      backgroundColor: goalTier.cellBg,
+                                      borderColor: goalTier.cellBorder,
+                                    }
+                                  : undefined
+                              }
+                              className={`flex min-h-[54px] min-w-0 flex-col justify-between rounded-xl border p-1.5 transition sm:min-h-[64px] ${
+                                !goalTier
+                                  ? isCurrentMonth
+                                    ? "border-white/[0.06] bg-[#09090b]/75"
+                                    : "border-white/[0.03] bg-black/25 opacity-40"
+                                  : isCurrentMonth
+                                    ? ""
+                                    : "opacity-45"
+                              } ${isTodayCell ? "ring-1 ring-emerald-400/70" : ""}`}
+                            >
+                              <div className="flex items-center justify-between gap-0.5">
+                                <p
+                                  className={`text-[10px] font-medium tabular-nums sm:text-xs ${
+                                    isTodayCell
+                                      ? "font-semibold text-emerald-300"
+                                      : isCurrentMonth
+                                        ? seconds > 0
+                                          ? "text-white/85"
+                                          : "text-white/55"
+                                        : "text-white/30"
+                                  }`}
+                                >
+                                  {date.getDate()}
+                                </p>
+                                {goalTier?.metGoal && (
+                                  <span
+                                    title="Daily goal reached"
+                                    className="text-[10px] font-bold text-emerald-300"
+                                  >
+                                    ✓
+                                  </span>
+                                )}
+                              </div>
+
+                              {seconds > 0 && goalTier && (
+                                <div>
+                                  <div
+                                    className="truncate rounded-md border px-1 py-0.5 text-center text-[9px] font-semibold leading-tight tabular-nums sm:text-[10px]"
+                                    style={{
+                                      backgroundColor: goalTier.pillBg,
+                                      borderColor: goalTier.pillBorder,
+                                      color: goalTier.pillText,
+                                    }}
+                                  >
+                                    {formatCompact(seconds)}
+                                  </div>
+                                  <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-white/[0.06]">
+                                    <div
+                                      className="h-full rounded-full transition-all"
+                                      style={{
+                                        width: `${Math.max(8, Math.min(100, goalTier.pct))}%`,
+                                        backgroundColor: goalTier.barColor,
+                                      }}
+                                    />
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
                       </div>
-                    )
-                  )}
-                </div>
+
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[10px] text-white/45">
+                        <div className="flex items-center gap-1.5">
+                          <span>Far</span>
+                          <div className="flex items-center gap-1">
+                            {GOAL_COLOR_SCALE_SWATCHES.map((hex) => (
+                              <span
+                                key={hex}
+                                className="h-2.5 w-3.5 rounded-sm"
+                                style={{ backgroundColor: hex }}
+                              />
+                            ))}
+                          </div>
+                          <span>Goal met</span>
+                        </div>
+                        <span className="text-white/55 tabular-nums">
+                          {daysMetInMonth} goal{" "}
+                          {daysMetInMonth === 1 ? "day" : "days"} in{" "}
+                          {monthShort}
+                        </span>
+                      </div>
+                    </>
+                  );
+                })()}
               </div>
             </div>
           </section>
