@@ -117,6 +117,9 @@ type LeaderboardEntry = {
   is_pro: boolean;
   today_seconds: number;
   week_seconds: number;
+  first_place_days: number;
+  avg_rank: number | null;
+  ranked_days: number;
   current_streak: number;
   unlocked_badges: Achievement[];
   active_effect: ProfileEffectId | null;
@@ -209,6 +212,94 @@ function formatLiveElapsed(startedAtIso: string, nowMs: number) {
   return `${minutes}m ${String(secs).padStart(2, "0")}s`;
 }
 
+function computeDailyRankStats(
+  memberIds: string[],
+  allSessions: SessionRow[]
+): Record<
+  string,
+  { firstPlaceDays: number; avgRank: number | null; rankedDays: number }
+> {
+  const uniqueIds = Array.from(new Set(memberIds));
+  const memberSet = new Set(uniqueIds);
+
+  const stats: Record<
+    string,
+    { firstPlaceDays: number; rankSum: number; rankedDays: number }
+  > = {};
+  for (const id of uniqueIds) {
+    stats[id] = { firstPlaceDays: 0, rankSum: 0, rankedDays: 0 };
+  }
+
+  const dayTotals = new Map<string, Record<string, number>>();
+  const firstActiveDay: Record<string, string> = {};
+
+  for (const s of allSessions) {
+    if (!memberSet.has(s.user_id)) continue;
+    const dur = Math.max(0, Number(s.duration) || 0);
+    if (dur <= 0) continue;
+    const created = new Date(s.created_at);
+    if (Number.isNaN(created.getTime())) continue;
+    const dateKey = toLocalDateKey(created);
+
+    if (!firstActiveDay[s.user_id] || dateKey < firstActiveDay[s.user_id]) {
+      firstActiveDay[s.user_id] = dateKey;
+    }
+
+    let perDay = dayTotals.get(dateKey);
+    if (!perDay) {
+      perDay = {};
+      dayTotals.set(dateKey, perDay);
+    }
+    perDay[s.user_id] = (perDay[s.user_id] || 0) + dur;
+  }
+
+  for (const [dateKey, totals] of dayTotals.entries()) {
+    const eligibleIds = uniqueIds.filter(
+      (id) => firstActiveDay[id] && firstActiveDay[id] <= dateKey
+    );
+    if (eligibleIds.length === 0) continue;
+
+    const sortedIds = [...eligibleIds].sort(
+      (a, b) => (totals[b] || 0) - (totals[a] || 0)
+    );
+    const topSeconds = totals[sortedIds[0]] || 0;
+    if (topSeconds <= 0) continue;
+
+    let prevSeconds = -1;
+    let prevRank = 1;
+
+    sortedIds.forEach((id, idx) => {
+      const sec = totals[id] || 0;
+      const rank = idx > 0 && sec === prevSeconds ? prevRank : idx + 1;
+      prevSeconds = sec;
+      prevRank = rank;
+
+      stats[id].rankSum += rank;
+      stats[id].rankedDays += 1;
+      if (rank === 1 && sec > 0) {
+        stats[id].firstPlaceDays += 1;
+      }
+    });
+  }
+
+  const out: Record<
+    string,
+    { firstPlaceDays: number; avgRank: number | null; rankedDays: number }
+  > = {};
+  for (const id of uniqueIds) {
+    const entry = stats[id];
+    out[id] = {
+      firstPlaceDays: entry.firstPlaceDays,
+      avgRank:
+        entry.rankedDays > 0
+          ? Number((entry.rankSum / entry.rankedDays).toFixed(1))
+          : null,
+      rankedDays: entry.rankedDays,
+    };
+  }
+  return out;
+}
+
 function buildLeaderboardEntries(
   memberIds: string[],
   allSessions: SessionRow[],
@@ -218,6 +309,7 @@ function buildLeaderboardEntries(
 ): LeaderboardEntry[] {
   const { todayStart, weekStart } = getTimeBoundaries();
   const uniqueIds = Array.from(new Set(memberIds));
+  const dailyRankStatsByUser = computeDailyRankStats(uniqueIds, allSessions);
   const sessionsByUser = new Map<string, SessionRow[]>();
   for (const s of allSessions) {
     const list = sessionsByUser.get(s.user_id);
@@ -295,6 +387,12 @@ function buildLeaderboardEntries(
       }
     }
 
+    const rankStats = dailyRankStatsByUser[memberId] ?? {
+      firstPlaceDays: 0,
+      avgRank: null,
+      rankedDays: 0,
+    };
+
     return {
       user_id: memberId,
       username: meta?.username || (memberId === currentUserId ? "you" : "student"),
@@ -303,6 +401,9 @@ function buildLeaderboardEntries(
       is_pro: Boolean(meta?.isPro),
       today_seconds: todaySeconds,
       week_seconds: weekSeconds,
+      first_place_days: rankStats.firstPlaceDays,
+      avg_rank: rankStats.avgRank,
+      ranked_days: rankStats.rankedDays,
       current_streak: currentStreak,
       unlocked_badges: unlockedBadges,
       active_effect: activeEffect,
@@ -395,9 +496,9 @@ export default function FriendsPage() {
     {}
   );
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
-  const [leaderboardPeriod, setLeaderboardPeriod] = useState<"today" | "week">(
-    "today"
-  );
+  const [leaderboardPeriod, setLeaderboardPeriod] = useState<
+    "today" | "week" | "avg_rank"
+  >("today");
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [snapshotTimestamp, setSnapshotTimestamp] = useState(() => Date.now());
 
@@ -1699,15 +1800,73 @@ export default function FriendsPage() {
     );
 
   const sortLeaderboard = (entries: LeaderboardEntry[]) =>
-    [...entries].sort((a, b) =>
-      leaderboardPeriod === "today"
-        ? b.today_seconds - a.today_seconds ||
+    [...entries].sort((a, b) => {
+      if (leaderboardPeriod === "avg_rank") {
+        if (a.avg_rank !== null && b.avg_rank !== null) {
+          return (
+            a.avg_rank - b.avg_rank ||
+            b.first_place_days - a.first_place_days ||
+            b.week_seconds - a.week_seconds ||
+            a.username.localeCompare(b.username)
+          );
+        }
+        if (a.avg_rank !== null) return -1;
+        if (b.avg_rank !== null) return 1;
+        return a.username.localeCompare(b.username);
+      }
+
+      if (leaderboardPeriod === "today") {
+        return (
+          b.today_seconds - a.today_seconds ||
           b.week_seconds - a.week_seconds ||
           a.username.localeCompare(b.username)
-        : b.week_seconds - a.week_seconds ||
-          b.today_seconds - a.today_seconds ||
-          a.username.localeCompare(b.username)
-    );
+        );
+      }
+
+      return (
+        b.week_seconds - a.week_seconds ||
+        b.today_seconds - a.today_seconds ||
+        a.username.localeCompare(b.username)
+      );
+    });
+
+  const renderLeaderboardPeriodToggle = () => (
+    <div className="inline-flex h-9 shrink-0 items-center rounded-xl border border-white/10 bg-[#111113] p-1">
+      <button
+        type="button"
+        onClick={() => setLeaderboardPeriod("today")}
+        className={`h-7 rounded-lg px-2.5 text-xs font-semibold transition sm:px-3 ${
+          leaderboardPeriod === "today"
+            ? "bg-white text-black"
+            : "text-white/60 hover:text-white"
+        }`}
+      >
+        Daily
+      </button>
+      <button
+        type="button"
+        onClick={() => setLeaderboardPeriod("week")}
+        className={`h-7 rounded-lg px-2.5 text-xs font-semibold transition sm:px-3 ${
+          leaderboardPeriod === "week"
+            ? "bg-white text-black"
+            : "text-white/60 hover:text-white"
+        }`}
+      >
+        Weekly
+      </button>
+      <button
+        type="button"
+        onClick={() => setLeaderboardPeriod("avg_rank")}
+        className={`h-7 rounded-lg px-2.5 text-xs font-semibold transition sm:px-3 ${
+          leaderboardPeriod === "avg_rank"
+            ? "bg-white text-black"
+            : "text-white/60 hover:text-white"
+        }`}
+      >
+        Avg Rank
+      </button>
+    </div>
+  );
 
   const sortedFriendsLeaderboard = sortLeaderboard(leaderboard);
   const maxFriendsPeriodSeconds = Math.max(
@@ -1764,9 +1923,25 @@ export default function FriendsPage() {
           ? entry.today_seconds
           : entry.week_seconds;
       const progressPercent =
-        activeSeconds > 0
-          ? Math.max((activeSeconds / maxPeriodSeconds) * 100, 4)
-          : 0;
+        leaderboardPeriod === "avg_rank"
+          ? entry.avg_rank === null
+            ? 0
+            : entries.length <= 1
+              ? 100
+              : Math.max(
+                  12,
+                  Math.min(
+                    100,
+                    Math.round(
+                      ((entries.length - entry.avg_rank) /
+                        (entries.length - 1)) *
+                        100
+                    )
+                  )
+                )
+          : activeSeconds > 0
+            ? Math.max((activeSeconds / maxPeriodSeconds) * 100, 4)
+            : 0;
       const activeSubjects =
         leaderboardPeriod === "today"
           ? entry.today_subjects
@@ -1857,6 +2032,7 @@ export default function FriendsPage() {
                 </div>
 
                 {(isWeeklyChampion ||
+                  entry.first_place_days > 0 ||
                   entry.current_streak > 0 ||
                   (!effectsDisabled && Boolean(cardEffect)) ||
                   (isStudyingNow && Boolean(entry.studying_started_at))) && (
@@ -1864,6 +2040,14 @@ export default function FriendsPage() {
                     {isWeeklyChampion && (
                       <span className="rounded-full border border-amber-400/35 bg-amber-400/12 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
                         Top Today
+                      </span>
+                    )}
+                    {entry.first_place_days > 0 && (
+                      <span
+                        title={`Finished #1 on ${entry.first_place_days} ${entry.first_place_days === 1 ? "day" : "days"}`}
+                        className="rounded-full border border-amber-400/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-200 tabular-nums"
+                      >
+                        👑 {entry.first_place_days}d #1
                       </span>
                     )}
                     {entry.current_streak > 0 && (
@@ -1888,11 +2072,11 @@ export default function FriendsPage() {
                 )}
               </div>
 
-            {/* Symmetrical 50/50 Grid on Mobile, Compact Pair on Desktop */}
+            {/* Symmetrical 3-up Grid on Mobile, Compact Row on Desktop */}
             <div className="flex items-center gap-2.5">
-              <div className="grid flex-1 grid-cols-2 gap-2 sm:flex sm:flex-none">
+              <div className="grid flex-1 grid-cols-3 gap-1.5 sm:flex sm:flex-none sm:gap-2">
                 <div
-                  className={`rounded-xl border px-3 py-1.5 text-left sm:min-w-24 sm:text-right ${
+                  className={`rounded-xl border px-2.5 py-1.5 text-left sm:min-w-22 sm:px-3 sm:text-right ${
                     leaderboardPeriod === "today"
                       ? "border-white/20 bg-white/[0.08]"
                       : "border-white/[0.07] bg-[#09090b]"
@@ -1901,13 +2085,13 @@ export default function FriendsPage() {
                   <p className="text-[10px] font-medium uppercase tracking-wide text-white/45">
                     Today
                   </p>
-                  <p className="font-mono text-sm font-bold tabular-nums sm:text-base">
+                  <p className="font-mono text-xs font-bold tabular-nums sm:text-base">
                     {formatDuration(entry.today_seconds)}
                   </p>
                 </div>
 
                 <div
-                  className={`rounded-xl border px-3 py-1.5 text-left sm:min-w-24 sm:text-right ${
+                  className={`rounded-xl border px-2.5 py-1.5 text-left sm:min-w-22 sm:px-3 sm:text-right ${
                     leaderboardPeriod === "week"
                       ? "border-white/20 bg-white/[0.08]"
                       : "border-white/[0.07] bg-[#09090b]"
@@ -1916,8 +2100,28 @@ export default function FriendsPage() {
                   <p className="text-[10px] font-medium uppercase tracking-wide text-white/45">
                     This week
                   </p>
-                  <p className="font-mono text-sm font-bold tabular-nums sm:text-base">
+                  <p className="font-mono text-xs font-bold tabular-nums sm:text-base">
                     {formatDuration(entry.week_seconds)}
+                  </p>
+                </div>
+
+                <div
+                  title={
+                    entry.avg_rank !== null
+                      ? `Average daily rank across ${entry.ranked_days} active ${entry.ranked_days === 1 ? "day" : "days"} · ${entry.first_place_days}d at #1`
+                      : "No ranked study days yet"
+                  }
+                  className={`rounded-xl border px-2.5 py-1.5 text-left sm:min-w-20 sm:px-3 sm:text-right ${
+                    leaderboardPeriod === "avg_rank"
+                      ? "border-white/20 bg-white/[0.08]"
+                      : "border-white/[0.07] bg-[#09090b]"
+                  }`}
+                >
+                  <p className="text-[10px] font-medium uppercase tracking-wide text-white/45">
+                    Avg Rank
+                  </p>
+                  <p className="font-mono text-xs font-bold tabular-nums sm:text-base">
+                    {entry.avg_rank !== null ? `#${entry.avg_rank.toFixed(1)}` : "—"}
                   </p>
                 </div>
               </div>
@@ -1953,14 +2157,27 @@ export default function FriendsPage() {
             />
           </div>
 
-          {/* Subjects studied */}
+          {/* Subjects studied / Rank breakdown */}
           <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+            {leaderboardPeriod === "avg_rank" && (
+              <>
+                <span className="rounded-lg border border-amber-400/25 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold text-amber-200 tabular-nums">
+                  👑 {entry.first_place_days}{" "}
+                  {entry.first_place_days === 1 ? "day" : "days"} at #1
+                </span>
+                <span className="rounded-lg border border-white/[0.08] bg-[#09090b] px-2 py-0.5 text-[11px] text-white/70 tabular-nums">
+                  Ranked across {entry.ranked_days}d
+                </span>
+              </>
+            )}
             {activeSubjects.length === 0 ? (
-              <span className="text-[11px] text-white/35">
-                {leaderboardPeriod === "today"
-                  ? "No sessions logged today"
-                  : "No sessions logged this week"}
-              </span>
+              leaderboardPeriod !== "avg_rank" && (
+                <span className="text-[11px] text-white/35">
+                  {leaderboardPeriod === "today"
+                    ? "No sessions logged today"
+                    : "No sessions logged this week"}
+                </span>
+              )
             ) : (
               activeSubjects.map((item) => (
                 <span
@@ -2469,46 +2686,27 @@ export default function FriendsPage() {
             </div>
           )}
 
-          {/* FRIENDS DAILY & WEEKLY LEADERBOARD */}
+          {/* FRIENDS DAILY, WEEKLY & AVG RANK LEADERBOARD */}
           <section className="mt-6 sm:mt-7">
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-semibold sm:text-lg">
                   {leaderboardPeriod === "today"
                     ? "Daily Leaderboard"
-                    : "Weekly Leaderboard"}
+                    : leaderboardPeriod === "week"
+                      ? "Weekly Leaderboard"
+                      : "Average Rank Leaderboard"}
                 </h2>
                 <p className="mt-0.5 text-xs text-white/45">
                   {leaderboardPeriod === "today"
                     ? "Ranked by study time today"
-                    : "Resets Monday · Ranked by weekly hours"}
+                    : leaderboardPeriod === "week"
+                      ? "Resets Monday · Ranked by weekly hours"
+                      : "Ranked by best average daily rank & #1 days"}
                 </p>
               </div>
 
-              <div className="inline-flex h-9 shrink-0 items-center rounded-xl border border-white/10 bg-[#111113] p-1">
-                <button
-                  type="button"
-                  onClick={() => setLeaderboardPeriod("today")}
-                  className={`h-7 rounded-lg px-3 text-xs font-semibold transition ${
-                    leaderboardPeriod === "today"
-                      ? "bg-white text-black"
-                      : "text-white/60 hover:text-white"
-                  }`}
-                >
-                  Daily
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLeaderboardPeriod("week")}
-                  className={`h-7 rounded-lg px-3 text-xs font-semibold transition ${
-                    leaderboardPeriod === "week"
-                      ? "bg-white text-black"
-                      : "text-white/60 hover:text-white"
-                  }`}
-                >
-                  Weekly
-                </button>
-              </div>
+              {renderLeaderboardPeriodToggle()}
             </div>
 
             <div className="mt-3.5 space-y-3">
@@ -2790,46 +2988,27 @@ export default function FriendsPage() {
                       />
                     )}
 
-                    {/* GROUP DAILY & WEEKLY LEADERBOARD */}
+                    {/* GROUP DAILY, WEEKLY & AVG RANK LEADERBOARD */}
                     <div>
-                      <div className="flex items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
                         <div>
                           <h3 className="text-base font-semibold sm:text-lg">
                             {leaderboardPeriod === "today"
                               ? "Group Daily Leaderboard"
-                              : "Group Weekly Leaderboard"}
+                              : leaderboardPeriod === "week"
+                                ? "Group Weekly Leaderboard"
+                                : "Group Average Rank"}
                           </h3>
                           <p className="mt-0.5 text-xs text-white/45">
                             {leaderboardPeriod === "today"
                               ? "Ranked by study time today"
-                              : "Resets Monday · Ranked by weekly hours"}
+                              : leaderboardPeriod === "week"
+                                ? "Resets Monday · Ranked by weekly hours"
+                                : "Ranked by best average daily rank & #1 days"}
                           </p>
                         </div>
 
-                        <div className="inline-flex h-9 shrink-0 items-center rounded-xl border border-white/10 bg-[#111113] p-1">
-                          <button
-                            type="button"
-                            onClick={() => setLeaderboardPeriod("today")}
-                            className={`h-7 rounded-lg px-3 text-xs font-semibold transition ${
-                              leaderboardPeriod === "today"
-                                ? "bg-white text-black"
-                                : "text-white/60 hover:text-white"
-                            }`}
-                          >
-                            Daily
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setLeaderboardPeriod("week")}
-                            className={`h-7 rounded-lg px-3 text-xs font-semibold transition ${
-                              leaderboardPeriod === "week"
-                                ? "bg-white text-black"
-                                : "text-white/60 hover:text-white"
-                            }`}
-                          >
-                            Weekly
-                          </button>
-                        </div>
+                        {renderLeaderboardPeriodToggle()}
                       </div>
 
                       <div className="mt-3.5 space-y-3">

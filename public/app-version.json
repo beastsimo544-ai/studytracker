@@ -1,8 +1,8 @@
 {
-  "version": "1.6.10",
-  "buildCode": 24,
+  "version": "1.6.11",
+  "buildCode": 25,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Switched Daily avg to rolling 7-day average, fixed Study this week bar height proportions with Y-axis gridlines, and upgraded Study calendar with Red-to-Green daily goal color tiles.",
-  "releasedAt": "2026-12-10T07:02:00Z"
+  "notes": "Added #1 days finished badge and Average Daily Rank (Avg Rank) leaderboard mode alongside Daily and Weekly on Friends and Group leaderboards.",
+  "releasedAt": "2026-12-10T08:18:00Z"
 }
