@@ -439,6 +439,52 @@ function buildLeaderboardEntries(
   });
 }
 
+const MAX_PAST_LEADERBOARD_DAYS = 89;
+
+function getLocalOffsetDate(daysAgo: number): Date {
+  const date = new Date();
+  date.setHours(12, 0, 0, 0);
+  date.setDate(date.getDate() - Math.max(0, daysAgo));
+  return date;
+}
+
+function applyDaySnapshotToEntries(
+  entries: LeaderboardEntry[],
+  allSessions: SessionRow[],
+  targetDateKey: string
+): LeaderboardEntry[] {
+  const secondsByUser: Record<string, number> = {};
+  const subjectsByUser: Record<string, Record<string, number>> = {};
+
+  for (const session of allSessions) {
+    const created = new Date(session.created_at);
+    if (Number.isNaN(created.getTime())) continue;
+    if (toLocalDateKey(created) !== targetDateKey) continue;
+
+    const dur = Number(session.duration) || 0;
+    secondsByUser[session.user_id] = (secondsByUser[session.user_id] || 0) + dur;
+    if (!subjectsByUser[session.user_id]) {
+      subjectsByUser[session.user_id] = {};
+    }
+    subjectsByUser[session.user_id][session.subject] =
+      (subjectsByUser[session.user_id][session.subject] || 0) + dur;
+  }
+
+  return entries.map((entry) => {
+    const daySubjectMap = subjectsByUser[entry.user_id] ?? {};
+    const daySubjects: SubjectSummary[] = Object.entries(daySubjectMap)
+      .map(([subject, seconds]) => ({ subject, seconds }))
+      .sort((a, b) => b.seconds - a.seconds)
+      .slice(0, 3);
+
+    return {
+      ...entry,
+      today_seconds: secondsByUser[entry.user_id] || 0,
+      today_subjects: daySubjects,
+    };
+  });
+}
+
 function isTodayIso(iso: string | null | undefined): boolean {
   if (!iso) return false;
   const parsed = new Date(iso);
@@ -521,6 +567,7 @@ export default function FriendsPage() {
   const [leaderboardPeriod, setLeaderboardPeriod] = useState<
     "today" | "week" | "avg_rank"
   >("today");
+  const [selectedDayOffset, setSelectedDayOffset] = useState(0);
   const [snapshotTimestamp, setSnapshotTimestamp] = useState(() => Date.now());
 
   // Groups & Champion Quote state
@@ -1988,7 +2035,151 @@ export default function FriendsPage() {
     </div>
   );
 
-  const sortedFriendsLeaderboard = sortLeaderboard(leaderboard);
+  const selectedDateObj = getLocalOffsetDate(selectedDayOffset);
+  const selectedDateKey = toLocalDateKey(selectedDateObj);
+  const todayDateKey = toLocalDateKey(getLocalOffsetDate(0));
+  const minDateKey = toLocalDateKey(getLocalOffsetDate(MAX_PAST_LEADERBOARD_DAYS));
+  const selectedDayShortLabel =
+    selectedDayOffset === 0
+      ? "Today"
+      : selectedDayOffset === 1
+        ? "Yesterday"
+        : selectedDateObj.toLocaleDateString(undefined, {
+            month: "short",
+            day: "numeric",
+          });
+  const selectedDayFullLabel =
+    selectedDayOffset === 0
+      ? "Today"
+      : selectedDayOffset === 1
+        ? `Yesterday · ${selectedDateObj.toLocaleDateString(undefined, {
+            weekday: "short",
+            month: "short",
+            day: "numeric",
+          })}`
+        : selectedDateObj.toLocaleDateString(undefined, {
+            weekday: "short",
+            month: "short",
+            day: "numeric",
+          });
+  const isViewingPastDay =
+    leaderboardPeriod === "today" && selectedDayOffset > 0;
+
+  const handlePickLeaderboardDate = (dateValue: string) => {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateValue.trim());
+    if (!match) return;
+    const todayNoon = getLocalOffsetDate(0);
+    const pickedNoon = new Date(
+      Number(match[1]),
+      Number(match[2]) - 1,
+      Number(match[3]),
+      12,
+      0,
+      0,
+      0
+    );
+    if (Number.isNaN(pickedNoon.getTime())) return;
+    const diffDays = Math.round(
+      (todayNoon.getTime() - pickedNoon.getTime()) / 86_400_000
+    );
+    setSelectedDayOffset(
+      Math.max(0, Math.min(MAX_PAST_LEADERBOARD_DAYS, diffDays))
+    );
+  };
+
+  const renderLeaderboardDaySwitcher = () => (
+    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-[#111113] px-3 py-2">
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() =>
+            setSelectedDayOffset((prev) =>
+              Math.min(MAX_PAST_LEADERBOARD_DAYS, prev + 1)
+            )
+          }
+          disabled={selectedDayOffset >= MAX_PAST_LEADERBOARD_DAYS}
+          aria-label="Previous day"
+          title="Previous day"
+          className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 bg-[#09090b] text-xs font-semibold text-white/80 transition hover:border-white/25 hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+        >
+          &larr;
+        </button>
+
+        <input
+          type="date"
+          aria-label="Leaderboard date"
+          value={selectedDateKey}
+          min={minDateKey}
+          max={todayDateKey}
+          onChange={(e) => handlePickLeaderboardDate(e.target.value)}
+          className="h-7 rounded-lg border border-white/10 bg-[#09090b] px-2 text-xs font-medium text-white outline-none transition [color-scheme:dark] focus:border-white/30"
+        />
+
+        <button
+          type="button"
+          onClick={() => setSelectedDayOffset((prev) => Math.max(0, prev - 1))}
+          disabled={selectedDayOffset === 0}
+          aria-label="Next day"
+          title="Next day"
+          className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 bg-[#09090b] text-xs font-semibold text-white/80 transition hover:border-white/25 hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+        >
+          &rarr;
+        </button>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => setSelectedDayOffset(0)}
+          className={`h-7 rounded-lg px-2.5 text-xs font-semibold transition ${
+            selectedDayOffset === 0
+              ? "bg-white text-black"
+              : "border border-white/10 bg-[#09090b] text-white/65 hover:text-white"
+          }`}
+        >
+          Today
+        </button>
+        <button
+          type="button"
+          onClick={() => setSelectedDayOffset(1)}
+          className={`h-7 rounded-lg px-2.5 text-xs font-semibold transition ${
+            selectedDayOffset === 1
+              ? "bg-white text-black"
+              : "border border-white/10 bg-[#09090b] text-white/65 hover:text-white"
+          }`}
+        >
+          Yesterday
+        </button>
+        {selectedDayOffset > 1 && (
+          <span className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-200">
+            {selectedDayShortLabel} ({selectedDayOffset}d ago)
+          </span>
+        )}
+      </div>
+    </div>
+  );
+
+  const displayedFriendsEntries = useMemo(
+    () =>
+      selectedDayOffset === 0
+        ? leaderboard
+        : applyDaySnapshotToEntries(leaderboard, cachedSessions, selectedDateKey),
+    [cachedSessions, leaderboard, selectedDateKey, selectedDayOffset]
+  );
+
+  const displayedGroupEntries = useMemo(
+    () =>
+      selectedDayOffset === 0
+        ? groupLeaderboard
+        : applyDaySnapshotToEntries(
+            groupLeaderboard,
+            cachedSessions,
+            selectedDateKey
+          ),
+    [cachedSessions, groupLeaderboard, selectedDateKey, selectedDayOffset]
+  );
+
+  const sortedFriendsLeaderboard = sortLeaderboard(displayedFriendsEntries);
   const maxFriendsPeriodSeconds = Math.max(
     ...sortedFriendsLeaderboard.map((entry) =>
       leaderboardPeriod === "today" ? entry.today_seconds : entry.week_seconds
@@ -1997,8 +2188,9 @@ export default function FriendsPage() {
   );
 
   const friendsDailyChampion = getDailyChampion(leaderboard);
+  const friendsSelectedDayChampion = getDailyChampion(displayedFriendsEntries);
 
-  const sortedGroupLeaderboard = sortLeaderboard(groupLeaderboard);
+  const sortedGroupLeaderboard = sortLeaderboard(displayedGroupEntries);
   const maxGroupPeriodSeconds = Math.max(
     ...sortedGroupLeaderboard.map((entry) =>
       leaderboardPeriod === "today" ? entry.today_seconds : entry.week_seconds
@@ -2006,6 +2198,7 @@ export default function FriendsPage() {
     1
   );
   const groupDailyChampion = getDailyChampion(groupLeaderboard);
+  const groupSelectedDayChampion = getDailyChampion(displayedGroupEntries);
 
   const handleSendCheer = async (
     entry: LeaderboardEntry,
@@ -2124,9 +2317,9 @@ export default function FriendsPage() {
         ? findRelationship(entry.user_id)
         : undefined;
       const relation = allowRemoveFriend ? acceptedFriendRelation : undefined;
-      const isStudyingNow = Boolean(
-        entry.studying_subject && entry.studying_started_at
-      );
+      const isStudyingNow =
+        !isViewingPastDay &&
+        Boolean(entry.studying_subject && entry.studying_started_at);
       const isWeeklyChampion = championUserId === entry.user_id;
       const cardEffect = getProfileEffectById(entry.active_effect);
 
@@ -2230,7 +2423,9 @@ export default function FriendsPage() {
                   <div className="mt-2 flex flex-wrap items-center gap-1.5 sm:mt-1.5 sm:pl-[92px]">
                     {isWeeklyChampion && (
                       <span className="rounded-full border border-amber-400/35 bg-amber-400/12 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
-                        Top Today
+                        {isViewingPastDay
+                          ? `Top · ${selectedDayShortLabel}`
+                          : "Top Today"}
                       </span>
                     )}
                     {entry.first_place_days > 0 && (
@@ -2291,7 +2486,7 @@ export default function FriendsPage() {
                   }`}
                 >
                   <p className="text-[10px] font-medium uppercase tracking-wide text-white/45">
-                    Today
+                    {isViewingPastDay ? selectedDayShortLabel : "Today"}
                   </p>
                   <p className="font-mono text-xs font-bold tabular-nums sm:text-base">
                     {formatDuration(entry.today_seconds)}
@@ -2422,7 +2617,9 @@ export default function FriendsPage() {
               leaderboardPeriod !== "avg_rank" && (
                 <span className="text-[11px] text-white/35">
                   {leaderboardPeriod === "today"
-                    ? "No sessions logged today"
+                    ? isViewingPastDay
+                      ? `No sessions logged on ${selectedDayShortLabel}`
+                      : "No sessions logged today"
                     : "No sessions logged this week"}
                 </span>
               )
@@ -2968,7 +3165,9 @@ export default function FriendsPage() {
                 </h2>
                 <p className="mt-0.5 text-xs text-white/45">
                   {leaderboardPeriod === "today"
-                    ? "Ranked by study time today"
+                    ? isViewingPastDay
+                      ? `Ranked by study time · ${selectedDayFullLabel}`
+                      : "Ranked by study time today"
                     : leaderboardPeriod === "week"
                       ? "Resets Monday · Ranked by weekly hours"
                       : "Ranked by best average daily rank & #1 days"}
@@ -2978,12 +3177,14 @@ export default function FriendsPage() {
               {renderLeaderboardPeriodToggle()}
             </div>
 
+            {leaderboardPeriod === "today" && renderLeaderboardDaySwitcher()}
+
             <div className="mt-3.5 space-y-3">
               {renderLeaderboardCards(
                 sortedFriendsLeaderboard,
                 maxFriendsPeriodSeconds,
                 true,
-                friendsDailyChampion?.user_id ?? null
+                friendsSelectedDayChampion?.user_id ?? null
               )}
             </div>
 
@@ -3293,7 +3494,9 @@ export default function FriendsPage() {
                           </h3>
                           <p className="mt-0.5 text-xs text-white/45">
                             {leaderboardPeriod === "today"
-                              ? "Ranked by study time today"
+                              ? isViewingPastDay
+                                ? `Ranked by study time · ${selectedDayFullLabel}`
+                                : "Ranked by study time today"
                               : leaderboardPeriod === "week"
                                 ? "Resets Monday · Ranked by weekly hours"
                                 : "Ranked by best average daily rank & #1 days"}
@@ -3303,12 +3506,15 @@ export default function FriendsPage() {
                         {renderLeaderboardPeriodToggle()}
                       </div>
 
+                      {leaderboardPeriod === "today" &&
+                        renderLeaderboardDaySwitcher()}
+
                       <div className="mt-3.5 space-y-3">
                         {renderLeaderboardCards(
                           sortedGroupLeaderboard,
                           maxGroupPeriodSeconds,
                           false,
-                          groupDailyChampion?.user_id ?? null
+                          groupSelectedDayChampion?.user_id ?? null
                         )}
                       </div>
                     </div>
