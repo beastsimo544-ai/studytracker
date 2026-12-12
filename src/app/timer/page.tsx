@@ -3182,13 +3182,13 @@ export default function TimerPage() {
 
           {isOnTrackedBreak ? (
             <div className="mt-10 sm:mt-14">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-teal-400/35 bg-teal-500/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-teal-200">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-400/35 bg-blue-500/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-blue-200">
                 ☕ On Break &middot; Tracked
               </span>
-              <p className="mt-5 font-mono text-5xl font-bold tracking-tight text-teal-300 tabular-nums sm:text-7xl">
+              <p className="mt-5 font-mono text-5xl font-bold tracking-tight text-blue-300 tabular-nums sm:text-7xl">
                 {formatTime(activeBreakElapsedSeconds)}
               </p>
-              <p className="mx-auto mt-4 max-w-sm rounded-xl border border-teal-400/20 bg-teal-500/[0.07] px-3.5 py-2 text-xs text-teal-100/85">
+              <p className="mx-auto mt-4 max-w-sm rounded-xl border border-blue-400/20 bg-blue-500/[0.07] px-3.5 py-2 text-xs text-blue-100/85">
                 🌿 {MICRO_BREAK_TIPS[completedPomodoros % MICRO_BREAK_TIPS.length]}
               </p>
               <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
@@ -3196,7 +3196,7 @@ export default function TimerPage() {
                   <button
                     type="button"
                     onClick={() => cancelBreakAlarm({ skipBreakCleanup: true })}
-                    className="rounded-full border border-teal-400/35 bg-teal-500/15 px-3 py-1 text-[11px] font-medium text-teal-200 hover:bg-teal-500/25"
+                    className="rounded-full border border-blue-400/35 bg-blue-500/15 px-3 py-1 text-[11px] font-medium text-blue-200 hover:bg-blue-500/25"
                   >
                     🔔 Cancel {breakAlarm.durationMinutes}m Alarm
                   </button>
@@ -3212,7 +3212,7 @@ export default function TimerPage() {
                           subjectColor: selectedColor,
                         })
                       }
-                      className="rounded-full border border-white/15 bg-[#111113] px-3 py-1 text-[11px] font-medium text-white/75 transition hover:border-teal-400/40 hover:text-teal-200"
+                      className="rounded-full border border-white/15 bg-[#111113] px-3 py-1 text-[11px] font-medium text-white/75 transition hover:border-blue-400/40 hover:text-blue-200"
                     >
                       🔔 {mins}m Alarm
                     </button>
@@ -3231,7 +3231,7 @@ export default function TimerPage() {
                   type="button"
                   disabled={!selectedSubject}
                   onClick={() => endTrackedBreak(true)}
-                  className="h-11 rounded-xl bg-teal-400 text-xs font-semibold text-black transition hover:bg-teal-300 disabled:opacity-40 sm:text-sm"
+                  className="h-11 rounded-xl bg-blue-400 text-xs font-semibold text-black transition hover:bg-blue-300 disabled:opacity-40 sm:text-sm"
                 >
                   {activeBreakAutoResume
                     ? "▶ Resume Studying"
@@ -3406,13 +3406,13 @@ export default function TimerPage() {
               <button
                 type="button"
                 onClick={startTrackedBreak}
-                className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-teal-400/30 bg-teal-500/10 px-3 font-medium text-teal-200 transition hover:bg-teal-500/20"
+                className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-blue-400/30 bg-blue-500/10 px-3 font-medium text-blue-200 transition hover:bg-blue-500/20"
               >
                 <span>☕ Take a Break</span>
               </button>
               <span>
                 Breaks today:{" "}
-                <span className="font-mono font-semibold text-teal-300">
+                <span className="font-mono font-semibold text-blue-300">
                   {formatReportDuration(todayBreakSeconds)}
                 </span>
               </span>
@@ -3607,7 +3607,8 @@ export default function TimerPage() {
         </div>
       )}
 
-      {/* One-Tap Study Presets Strip */}
+      {/* One-Tap Study Presets Strip (shown before session starts) */}
+      {!hasSessionProgress && !isOnTrackedBreak && (
       <div className="mt-4 flex flex-wrap items-center gap-1.5">
         {studyPresets.map((item) => (
           <div key={item.id} className="inline-flex items-center">
@@ -3650,6 +3651,7 @@ export default function TimerPage() {
           <span>+ Save Preset</span>
         </button>
       </div>
+      )}
 
       {/* Main Timer Card (Fits cleanly on 1 mobile screen without scrolling) */}
       <div className="mt-5 rounded-3xl border border-white/[0.08] bg-[#111113] p-4 sm:mt-6 sm:p-8">
@@ -3675,7 +3677,7 @@ export default function TimerPage() {
                   onClick={() => setPomodoroPhase("break")}
                   className={`rounded-lg px-3 py-1 text-xs font-semibold transition disabled:opacity-50 ${
                     pomodoroPhase === "break"
-                      ? "bg-emerald-400 text-black"
+                      ? "bg-blue-400 text-black"
                       : "text-white/60 hover:text-white"
                   }`}
                 >
@@ -4187,23 +4189,23 @@ export default function TimerPage() {
         {/* Proportioned Timer Readout */}
         {isOnTrackedBreak ? (
           <div className="py-8 text-center sm:py-10">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-teal-400/35 bg-teal-500/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-teal-200">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-400/35 bg-blue-500/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-blue-200">
               ☕ On Break &middot; Tracked
             </span>
 
-            <p className="mt-5 font-mono text-5xl font-bold tracking-tight text-teal-300 tabular-nums sm:text-7xl">
+            <p className="mt-5 font-mono text-5xl font-bold tracking-tight text-blue-300 tabular-nums sm:text-7xl">
               {formatTime(activeBreakElapsedSeconds)}
             </p>
 
             <p className="mt-2 text-xs text-white/55 tabular-nums">
               Break time is saved separately from your study total &middot;{" "}
-              <span className="font-mono text-teal-200">
+              <span className="font-mono text-blue-200">
                 {formatReportDuration(todayBreakSeconds)}
               </span>{" "}
               on break today
             </p>
 
-            <p className="mx-auto mt-4 max-w-md rounded-xl border border-teal-400/20 bg-teal-500/[0.06] px-3.5 py-2.5 text-xs text-teal-100/85">
+            <p className="mx-auto mt-4 max-w-md rounded-xl border border-blue-400/20 bg-blue-500/[0.06] px-3.5 py-2.5 text-xs text-blue-100/85">
               🌿 {MICRO_BREAK_TIPS[completedPomodoros % MICRO_BREAK_TIPS.length]}
             </p>
 
@@ -4212,7 +4214,7 @@ export default function TimerPage() {
                 <button
                   type="button"
                   onClick={() => cancelBreakAlarm({ skipBreakCleanup: true })}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-full border border-teal-400/35 bg-teal-500/15 px-3.5 text-xs font-medium text-teal-200 transition hover:bg-teal-500/25"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full border border-blue-400/35 bg-blue-500/15 px-3.5 text-xs font-medium text-blue-200 transition hover:bg-blue-500/25"
                 >
                   🔔 Cancel {breakAlarm.durationMinutes}m Break Alarm
                 </button>
@@ -4228,7 +4230,7 @@ export default function TimerPage() {
                         subjectColor: selectedColor,
                       })
                     }
-                    className="inline-flex h-8 items-center gap-1 rounded-full border border-white/12 bg-[#09090b] px-3 text-xs font-medium text-white/75 transition hover:border-teal-400/40 hover:text-teal-200"
+                    className="inline-flex h-8 items-center gap-1 rounded-full border border-white/12 bg-[#09090b] px-3 text-xs font-medium text-white/75 transition hover:border-blue-400/40 hover:text-blue-200"
                   >
                     🔔 {mins}m Alarm
                   </button>
@@ -4248,7 +4250,7 @@ export default function TimerPage() {
                 type="button"
                 disabled={!selectedSubject}
                 onClick={() => endTrackedBreak(true)}
-                className="h-11 rounded-xl bg-teal-400 text-xs font-semibold text-black transition hover:bg-teal-300 disabled:cursor-not-allowed disabled:opacity-40 sm:text-sm"
+                className="h-11 rounded-xl bg-blue-400 text-xs font-semibold text-black transition hover:bg-blue-300 disabled:cursor-not-allowed disabled:opacity-40 sm:text-sm"
               >
                 {activeBreakAutoResume
                   ? "▶ Resume Studying"
@@ -4265,7 +4267,7 @@ export default function TimerPage() {
             </p>
           )}
           {isBreakPhase ? (
-            <p className="mb-2 text-xs font-semibold uppercase tracking-widest text-emerald-400">
+            <p className="mb-2 text-xs font-semibold uppercase tracking-widest text-blue-400">
               Break Time
             </p>
           ) : isSubjectCountdownPriority ? (
@@ -4331,7 +4333,7 @@ export default function TimerPage() {
                   className="h-full rounded-full transition-all"
                   style={{
                     width: `${pomodoroProgressPercent}%`,
-                    backgroundColor: isBreakPhase ? "#34d399" : selectedColor,
+                    backgroundColor: isBreakPhase ? "#60a5fa" : selectedColor,
                   }}
                 />
               </div>
@@ -4470,7 +4472,7 @@ export default function TimerPage() {
               disabled={!isBreakPhase && !selectedSubject}
               className={`h-11 rounded-xl text-sm font-semibold text-black transition disabled:cursor-not-allowed disabled:opacity-40 ${
                 isBreakPhase
-                  ? "bg-emerald-400 hover:bg-emerald-300"
+                  ? "bg-blue-400 hover:bg-blue-300"
                   : "bg-white hover:bg-white/90"
               }`}
             >
@@ -4518,9 +4520,9 @@ export default function TimerPage() {
               </strong>
             </span>
             <span className="inline-flex items-center gap-1.5 text-white/75">
-              <span className="h-2 w-2 rounded-full bg-teal-400" />
+              <span className="h-2 w-2 rounded-full bg-blue-400" />
               Breaks:{" "}
-              <strong className="font-mono text-teal-300">
+              <strong className="font-mono text-blue-300">
                 {formatReportDuration(todayBreakSeconds)}
               </strong>
             </span>
@@ -4535,7 +4537,7 @@ export default function TimerPage() {
             <button
               type="button"
               onClick={startTrackedBreak}
-              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border border-teal-400/35 bg-teal-500/12 px-3 text-xs font-semibold text-teal-200 transition hover:bg-teal-500/22"
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border border-blue-400/35 bg-blue-500/12 px-3 text-xs font-semibold text-blue-200 transition hover:bg-blue-500/22"
             >
               <span aria-hidden="true">☕</span>
               <span>Take a Break</span>

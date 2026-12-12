@@ -223,39 +223,32 @@ textarea {
 .st-effect-float-up {
   animation: st-float-up var(--st-dur, 4.2s) ease-in-out var(--st-delay, 0s)
     infinite;
-  will-change: transform, opacity;
 }
 
 .st-effect-twinkle {
   animation: st-twinkle var(--st-dur, 2.8s) ease-in-out var(--st-delay, 0s)
     infinite;
-  will-change: transform, opacity;
 }
 
 .st-effect-aurora {
   animation: st-aurora-shift 9s ease-in-out infinite;
-  will-change: transform, opacity;
 }
 
 .st-effect-shimmer {
   animation: st-shimmer-sweep var(--st-dur, 4.6s) ease-in-out
     var(--st-delay, 0s) infinite;
-  will-change: transform, opacity;
 }
 
 .st-effect-volt {
   animation: st-volt-pulse 3.4s ease-in-out infinite;
-  will-change: opacity;
 }
 
 .st-effect-ring-spin {
   animation: st-ring-spin 5.5s linear infinite;
-  will-change: transform;
 }
 
 .st-effect-breathe {
   animation: st-aura-breathe 4.4s ease-in-out infinite;
-  will-change: transform, opacity;
 }
 
 @keyframes st-glitch-slice {
@@ -362,31 +355,26 @@ textarea {
 .st-effect-glitch {
   animation: st-glitch-slice var(--st-dur, 2.7s) steps(2, end)
     var(--st-delay, 0s) infinite;
-  will-change: transform, opacity;
 }
 
 .st-effect-domain {
   animation: st-domain-expand var(--st-dur, 3.8s) cubic-bezier(0.18, 0.72, 0.25, 1)
     var(--st-delay, 0s) infinite;
-  will-change: transform, opacity;
 }
 
 .st-effect-slash {
   animation: st-slash-flash var(--st-dur, 2.9s) ease-out var(--st-delay, 0s)
     infinite;
-  will-change: transform, opacity;
 }
 
 .st-effect-petal {
   animation: st-petal-drift var(--st-dur, 5.4s) linear var(--st-delay, 0s)
     infinite;
-  will-change: transform, opacity;
 }
 
 .st-effect-ki {
   animation: st-ki-rise var(--st-dur, 2.4s) ease-in-out var(--st-delay, 0s)
     infinite;
-  will-change: transform, opacity;
 }
 
 /* Challenge Exclusive Effects (Bleach / Evangelion / Fullmetal / Cyberpunk) */
@@ -478,47 +466,39 @@ textarea {
 .st-effect-getsuga {
   animation: st-getsuga-arc var(--st-dur, 2.8s) cubic-bezier(0.22, 0.8, 0.3, 1)
     var(--st-delay, 0s) infinite;
-  will-change: transform, opacity;
 }
 
 .st-effect-blade-petal {
   animation: st-blade-petal-drift var(--st-dur, 4.2s) linear
     var(--st-delay, 0s) infinite;
-  will-change: transform, opacity;
 }
 
 .st-effect-cero {
   animation: st-cero-beam var(--st-dur, 2.6s) ease-in-out var(--st-delay, 0s)
     infinite;
-  will-change: transform, opacity;
 }
 
 .st-effect-eva-wave {
   animation: st-eva-sync 3.2s ease-in-out infinite;
-  will-change: transform, opacity;
 }
 
 .st-effect-at-field {
   animation: st-at-field-pulse var(--st-dur, 3.4s)
     cubic-bezier(0.18, 0.7, 0.25, 1) var(--st-delay, 0s) infinite;
-  will-change: transform, opacity;
 }
 
 .st-effect-alchemy-spin {
   animation: st-ring-spin 18s linear infinite;
-  will-change: transform;
 }
 
 .st-effect-sande-trail {
   animation: st-sande-echo var(--st-dur, 1.9s) ease-in-out
     var(--st-delay, 0s) infinite;
-  will-change: transform, opacity;
 }
 
 .st-effect-chrome-scan {
   animation: st-shimmer-sweep var(--st-dur, 3.8s) ease-in-out
     var(--st-delay, 0s) infinite;
-  will-change: transform, opacity;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -652,4 +632,41 @@ textarea {
   span {
     color: #111827 !important;
   }
+  .st-cv-section {
+    content-visibility: visible;
+  }
+}
+
+/* Subtle dark scrollbars, crisp keyboard focus & off-screen paint skipping */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.26);
+}
+
+:focus-visible {
+  outline: 2px solid var(--st-accent);
+  outline-offset: 2px;
+}
+
+.st-cv-section {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 340px;
 }

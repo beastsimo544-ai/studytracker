@@ -321,7 +321,32 @@ export default function Dashboard() {
   const [activeMilestone, setActiveMilestone] = useState<StudyMilestone | null>(
     null
   );
+  const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
+  const headerMenuRef = useRef<HTMLDivElement | null>(null);
   const lastAutoSyncedGoalRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!headerMenuOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (
+        headerMenuRef.current &&
+        !headerMenuRef.current.contains(event.target as Node)
+      ) {
+        setHeaderMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setHeaderMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [headerMenuOpen]);
 
   const router = useRouter();
   const { toast, refreshSchedules } = useNotifications();
@@ -1820,15 +1845,7 @@ export default function Dashboard() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Link
-            href="/friends?tab=global"
-            className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-white/15 bg-[#111113] px-3.5 text-xs font-semibold text-white/90 transition hover:border-white/30 hover:bg-white/[0.06] sm:h-11 sm:px-4 sm:text-sm"
-          >
-            <span aria-hidden="true">🌍</span>
-            <span>Global Rank</span>
-          </Link>
-
+        <div className="no-print flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setShowWeeklyReport(true)}
@@ -1839,84 +1856,121 @@ export default function Dashboard() {
             {!isPro && <ProBadge size="xs" />}
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setShareCardPeriod("week");
-              setShowShareCard(true);
-            }}
-            className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-white/15 bg-[#111113] px-3.5 text-xs font-semibold text-white/90 transition hover:border-white/30 hover:bg-white/[0.06] sm:h-11 sm:px-4 sm:text-sm"
-          >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-              className="h-3.5 w-3.5"
+          <div ref={headerMenuRef} className="relative">
+            <button
+              type="button"
+              aria-expanded={headerMenuOpen}
+              aria-haspopup="menu"
+              onClick={() => setHeaderMenuOpen((prev) => !prev)}
+              className={`inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition sm:h-11 sm:px-3.5 sm:text-sm ${
+                headerMenuOpen
+                  ? "border-white/35 bg-white/10 text-white"
+                  : "border-white/15 bg-[#111113] text-white/85 hover:border-white/30 hover:bg-white/[0.06]"
+              }`}
             >
-              <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" />
-              <polyline points="16 6 12 2 8 6" />
-              <line x1="12" y1="2" x2="12" y2="15" />
-            </svg>
-            <span>Share Card</span>
-          </button>
+              <span>Tools</span>
+              <span
+                aria-hidden="true"
+                className="text-[10px] text-white/55 transition-transform"
+              >
+                {headerMenuOpen ? "▲" : "▼"}
+              </span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setShareCardPeriod("month");
-              setShowShareCard(true);
-            }}
-            className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/12 px-3.5 text-xs font-semibold text-emerald-200 transition hover:border-emerald-400/50 hover:bg-emerald-500/20 sm:h-11 sm:px-4 sm:text-sm"
-          >
-            <span aria-hidden="true">✨</span>
-            <span>Wrapped</span>
-          </button>
+            {headerMenuOpen && (
+              <div
+                role="menu"
+                className="absolute right-0 top-full z-40 mt-2 w-56 overflow-hidden rounded-2xl border border-white/12 bg-[#111113] p-1.5 shadow-2xl"
+              >
+                <Link
+                  href="/friends?tab=global"
+                  role="menuitem"
+                  onClick={() => setHeaderMenuOpen(false)}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-white/85 transition hover:bg-white/[0.07] hover:text-white"
+                >
+                  <span aria-hidden="true">🌍</span>
+                  <span>Global Rank</span>
+                </Link>
 
-          <button
-            type="button"
-            onClick={() => {
-              const next = dashboardDensity === "compact" ? "full" : "compact";
-              setDashboardDensity(next);
-              if (currentUserId && typeof window !== "undefined") {
-                try {
-                  localStorage.setItem(
-                    `studytracker_dashboard_density_v1_${currentUserId}`,
-                    next
-                  );
-                  notifyLocalPrefChanged(currentUserId);
-                } catch {
-                  // Ignore storage quota errors
-                }
-              }
-            }}
-            aria-pressed={dashboardDensity === "compact"}
-            title="Switch between clean Compact focus view and Full analytics view"
-            className={`no-print inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition sm:h-11 sm:px-3.5 sm:text-sm ${
-              dashboardDensity === "compact"
-                ? "border-sky-400/40 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25"
-                : "border-white/15 bg-[#111113] text-white/80 hover:border-white/30 hover:bg-white/[0.06]"
-            }`}
-          >
-            <span aria-hidden="true">
-              {dashboardDensity === "compact" ? "✨" : "🎛️"}
-            </span>
-            <span>{dashboardDensity === "compact" ? "Compact" : "Full View"}</span>
-          </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setHeaderMenuOpen(false);
+                    setShareCardPeriod("week");
+                    setShowShareCard(true);
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-white/85 transition hover:bg-white/[0.07] hover:text-white"
+                >
+                  <span aria-hidden="true">📤</span>
+                  <span>Share Weekly Card</span>
+                </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              if (typeof window !== "undefined") window.print();
-            }}
-            className="no-print inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-white/15 bg-[#111113] px-3 text-xs font-semibold text-white/85 transition hover:border-white/30 hover:bg-white/[0.06] sm:h-11 sm:px-3.5 sm:text-sm"
-          >
-            <span aria-hidden="true">🖨️</span>
-            <span className="hidden sm:inline">Print PDF</span>
-          </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setHeaderMenuOpen(false);
+                    setShareCardPeriod("month");
+                    setShowShareCard(true);
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-emerald-200 transition hover:bg-emerald-500/12"
+                >
+                  <span aria-hidden="true">✨</span>
+                  <span>Monthly Wrapped</span>
+                </button>
+
+                <div className="my-1 border-t border-white/[0.08]" />
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const next =
+                      dashboardDensity === "compact" ? "full" : "compact";
+                    setDashboardDensity(next);
+                    if (currentUserId && typeof window !== "undefined") {
+                      try {
+                        localStorage.setItem(
+                          `studytracker_dashboard_density_v1_${currentUserId}`,
+                          next
+                        );
+                        notifyLocalPrefChanged(currentUserId);
+                      } catch {
+                        // Ignore storage quota errors
+                      }
+                    }
+                    setHeaderMenuOpen(false);
+                  }}
+                  className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium text-white/85 transition hover:bg-white/[0.07] hover:text-white"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <span aria-hidden="true">
+                      {dashboardDensity === "compact" ? "✨" : "🎛️"}
+                    </span>
+                    <span>
+                      {dashboardDensity === "compact"
+                        ? "Switch to Full View"
+                        : "Switch to Compact View"}
+                    </span>
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setHeaderMenuOpen(false);
+                    if (typeof window !== "undefined") window.print();
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-white/85 transition hover:bg-white/[0.07] hover:text-white"
+                >
+                  <span aria-hidden="true">🖨️</span>
+                  <span>Print PDF</span>
+                </button>
+              </div>
+            )}
+          </div>
 
           <Link
             href="/timer"
@@ -1985,10 +2039,10 @@ export default function Dashboard() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
             <div>
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-teal-300/80">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-blue-300/90">
                 ☕ Break Today
               </p>
-              <p className="mt-0.5 font-mono text-base font-bold text-teal-200 tabular-nums">
+              <p className="mt-0.5 font-mono text-base font-bold text-blue-200 tabular-nums">
                 {formatDuration(breakSummary.todaySeconds)}
               </p>
             </div>
@@ -2014,7 +2068,7 @@ export default function Dashboard() {
 
           <Link
             href="/timer?break=1"
-            className="no-print inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border border-teal-400/35 bg-teal-500/12 px-3 text-xs font-semibold text-teal-200 transition hover:bg-teal-500/22"
+            className="no-print inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border border-blue-400/35 bg-blue-500/12 px-3 text-xs font-semibold text-blue-200 transition hover:bg-blue-500/22"
           >
             <span aria-hidden="true">☕</span>
             <span>Take a Break</span>
@@ -2050,7 +2104,7 @@ export default function Dashboard() {
                 }}
               />
               <div
-                className="h-full bg-teal-400 transition-all"
+                className="h-full bg-blue-400 transition-all"
                 style={{
                   width: `${
                     (breakSummary.todaySeconds /
@@ -2066,7 +2120,7 @@ export default function Dashboard() {
 
       <FreeTrialBanner userId={currentUserId} />
 
-      {sessions.length > 0 && (
+      {dashboardDensity === "full" && sessions.length > 0 && (
         <section className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
           <div className="flex items-center justify-between gap-3 rounded-2xl border border-white/[0.07] bg-[#111113]/85 px-4 py-3">
             <div className="min-w-0">
@@ -3500,7 +3554,7 @@ export default function Dashboard() {
       )}
 
       {/* WEEKLY CHART & MONTHLY CALENDAR */}
-      <section className="mt-6 grid grid-cols-1 gap-5 sm:mt-8 lg:grid-cols-2">
+      <section className="st-cv-section mt-6 grid grid-cols-1 gap-5 sm:mt-8 lg:grid-cols-2">
         <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-6">
           {(() => {
             const { scaleMaxSeconds, goalLinePct, topLabel, midLabel } =
@@ -3845,7 +3899,7 @@ export default function Dashboard() {
       </section>
 
       {dashboardDensity === "full" && (
-        <>
+        <div className="st-cv-section">
           <StudyHeatmap sessions={sessions} dailyGoalMinutes={dailyGoalMinutes} />
 
           <div className="mt-6 sm:mt-8">
@@ -3867,11 +3921,11 @@ export default function Dashboard() {
               <StudyHoursByDayChart sessions={sessions} />
             </ProChartGate>
           </div>
-        </>
+        </div>
       )}
 
       {/* COLOR-CODED STUDY BY SUBJECT */}
-      <section className="mt-6 sm:mt-8">
+      <section className="st-cv-section mt-6 sm:mt-8">
         <h2 className="text-base font-semibold sm:text-lg">Study by subject</h2>
 
         <div className="mt-3 overflow-hidden rounded-2xl border border-white/[0.08] bg-[#111113]">
@@ -3918,7 +3972,8 @@ export default function Dashboard() {
       </section>
 
       {/* ACHIEVEMENTS & BADGES (2-COL ON MOBILE, 4-COL ON DESKTOP) */}
-      <section className="mt-6 sm:mt-8">
+      {dashboardDensity === "full" && (
+      <section className="st-cv-section mt-6 sm:mt-8">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-semibold sm:text-lg">
@@ -3985,13 +4040,14 @@ export default function Dashboard() {
           })}
         </div>
       </section>
+      )}
 
       {dashboardDensity === "full" && (
         <ReferralHubCard userId={currentUserId} compact />
       )}
 
       {/* RECENT SESSIONS */}
-      <section className="mt-6 sm:mt-8">
+      <section className="st-cv-section mt-6 sm:mt-8">
         <h2 className="text-base font-semibold sm:text-lg">Recent sessions</h2>
 
         <div className="mt-3 overflow-hidden rounded-2xl border border-white/[0.08] bg-[#111113]">

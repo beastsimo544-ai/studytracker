@@ -520,7 +520,7 @@ export default function Navbar() {
                 type="button"
                 onClick={() => setCommandOpen(true)}
                 title="Quick Command Palette (Ctrl/Cmd + K)"
-                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.03] px-2.5 text-[11px] font-medium text-white/65 transition hover:border-white/25 hover:text-white"
+                className="hidden h-8 shrink-0 items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.03] px-2.5 text-[11px] font-medium text-white/65 transition hover:border-white/25 hover:text-white xl:inline-flex"
               >
                 <span>Jump</span>
                 <kbd className="rounded border border-white/15 bg-black/50 px-1 py-0.5 font-mono text-[9px] text-white/55">
@@ -535,7 +535,8 @@ export default function Navbar() {
 
                 <Link
                   href="/settings"
-                  className={`flex h-8 shrink-0 items-center gap-2 whitespace-nowrap rounded-full border px-2.5 text-xs font-medium transition ${
+                  aria-label="Settings"
+                  className={`flex h-8 shrink-0 items-center gap-2 whitespace-nowrap rounded-full border px-2 text-xs font-medium transition lg:px-2.5 ${
                     isActive("/settings")
                       ? "border-white/30 bg-white/10 text-white"
                       : "border-white/12 bg-white/[0.03] text-white/80 hover:bg-white/[0.08] hover:text-white"
@@ -548,7 +549,7 @@ export default function Navbar() {
                     effectId={effectId}
                     className="!h-5 !w-5 !text-[10px]"
                   />
-                  <span>Settings</span>
+                  <span className="hidden lg:inline">Settings</span>
                 </Link>
 
                 <button
@@ -578,7 +579,7 @@ export default function Navbar() {
           </div>
 
           {/* Mobile Top Right Actions (Clean & Uncluttered) */}
-          <div className="flex items-center gap-2 md:hidden">
+          <div className="flex items-center gap-1.5 md:hidden">
             {renderFeedbackButton()}
             {!isNativeApp && !isLoggedIn && (
               <Link

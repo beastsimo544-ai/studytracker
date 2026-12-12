@@ -2503,12 +2503,12 @@ export default function FriendsPage() {
 
           <div
             data-tour="friends-social"
-            className="inline-flex h-9 shrink-0 items-center rounded-xl border border-white/10 bg-[#111113] p-1"
+            className="inline-flex h-9 max-w-full shrink-0 items-center overflow-x-auto rounded-xl border border-white/10 bg-[#111113] p-1"
           >
             <button
               type="button"
               onClick={() => setActiveTab("friends")}
-              className={`h-7 rounded-lg px-3.5 text-xs font-semibold transition ${
+              className={`h-7 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition sm:px-3.5 ${
                 activeTab === "friends"
                   ? "bg-white text-black"
                   : "text-white/60 hover:text-white"
@@ -2520,7 +2520,7 @@ export default function FriendsPage() {
             <button
               type="button"
               onClick={() => setActiveTab("groups")}
-              className={`h-7 rounded-lg px-3.5 text-xs font-semibold transition ${
+              className={`h-7 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition sm:px-3.5 ${
                 activeTab === "groups"
                   ? "bg-white text-black"
                   : "text-white/60 hover:text-white"
@@ -2532,7 +2532,7 @@ export default function FriendsPage() {
             <button
               type="button"
               onClick={() => setActiveTab("rooms")}
-              className={`h-7 rounded-lg px-3.5 text-xs font-semibold transition ${
+              className={`h-7 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition sm:px-3.5 ${
                 activeTab === "rooms"
                   ? "bg-white text-black"
                   : "text-white/60 hover:text-white"
@@ -2544,13 +2544,13 @@ export default function FriendsPage() {
             <button
               type="button"
               onClick={() => setActiveTab("global")}
-              className={`h-7 rounded-lg px-3.5 text-xs font-semibold transition ${
+              className={`h-7 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition sm:px-3.5 ${
                 activeTab === "global"
                   ? "bg-white text-black"
                   : "text-white/60 hover:text-white"
               }`}
             >
-              Global Rank
+              Global<span className="hidden sm:inline"> Rank</span>
             </button>
           </div>
         </div>
