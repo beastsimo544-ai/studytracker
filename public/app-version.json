@@ -1,8 +1,8 @@
 {
-  "version": "2.2.1",
-  "buildCode": 37,
+  "version": "2.2.2",
+  "buildCode": 38,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Live blue On Break presence across Friends Studying Now, Friends Leaderboard, Profile, Public Profile, and Global Leaderboard with live break timer broadcast.",
-  "releasedAt": "2026-12-12T16:10:00Z"
+  "notes": "Live blue On Break presence fixes, cleaner UI & header layout, and Friends Activity Feed removed.",
+  "releasedAt": "2026-12-12T17:00:00Z"
 }
