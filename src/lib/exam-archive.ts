@@ -1,3 +1,5 @@
+import { notifyLocalPrefChanged } from "@/lib/pref-sync-signal";
+
 export type ArchivedExamRecord = {
   id: number;
   title: string;
@@ -49,6 +51,7 @@ function saveArchivedExams(
       JSON.stringify(records.slice(-100))
     );
     window.dispatchEvent(new CustomEvent(EXAM_ARCHIVE_UPDATED_EVENT));
+    notifyLocalPrefChanged(userId);
   } catch {
     // Ignore storage quota errors
   }

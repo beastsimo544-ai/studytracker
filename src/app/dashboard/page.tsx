@@ -5,17 +5,23 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import FreeTrialBanner from "@/components/free-trial-banner";
-import MonthlyStudyTrendChart from "@/components/monthly-study-trend-chart";
-import ExamCountdownCalendar from "@/components/exam-countdown-calendar";
 import {
   computeWeeklyChartScale,
   getGoalProgressColor,
   GOAL_COLOR_SCALE_SWATCHES,
 } from "@/lib/goal-color";
 import { useNotifications } from "@/components/notification-provider";
-import { isOnboardingCompleted } from "@/components/onboarding-wizard-modal";
+import { isOnboardingCompleted } from "@/lib/onboarding-state";
 import { DashboardSkeleton } from "@/components/page-skeletons";
 
+const MonthlyStudyTrendChart = dynamic(
+  () => import("@/components/monthly-study-trend-chart"),
+  { ssr: false }
+);
+const ExamCountdownCalendar = dynamic(
+  () => import("@/components/exam-countdown-calendar"),
+  { ssr: false }
+);
 const OnboardingWizardModal = dynamic(
   () => import("@/components/onboarding-wizard-modal"),
   { ssr: false }
@@ -41,10 +47,20 @@ import {
   ProChartGate,
   ProFeatureLockCard,
 } from "@/components/pro-gate-badge";
-import ReferralHubCard from "@/components/referral-hub-card";
-import ScreenTimeCard from "@/components/screen-time-card";
-import StudyHeatmap from "@/components/study-heatmap";
-import StudyHoursByDayChart from "@/components/study-hours-by-day-chart";
+const ReferralHubCard = dynamic(
+  () => import("@/components/referral-hub-card"),
+  { ssr: false }
+);
+const ScreenTimeCard = dynamic(() => import("@/components/screen-time-card"), {
+  ssr: false,
+});
+const StudyHeatmap = dynamic(() => import("@/components/study-heatmap"), {
+  ssr: false,
+});
+const StudyHoursByDayChart = dynamic(
+  () => import("@/components/study-hours-by-day-chart"),
+  { ssr: false }
+);
 import { syncAndroidWidgetData } from "@/lib/android-screen-time";
 import { startAppGuideTour } from "@/lib/app-guide";
 import { triggerHaptic } from "@/lib/haptics-audio";
@@ -58,12 +74,9 @@ import {
   toggleExamChapter,
   type ExamChapterItem,
 } from "@/lib/exam-syllabus";
-import {
-  archiveExamRecord,
-  deleteArchivedExam,
-  loadArchivedExams,
-  type ArchivedExamRecord,
-} from "@/lib/exam-archive";
+import { archiveExamRecord, deleteArchivedExam, loadArchivedExams, type ArchivedExamRecord } from "@/lib/exam-archive";
+import { CLOUD_PREFS_HYDRATED_EVENT } from "@/lib/cloud-prefs-sync";
+import { notifyLocalPrefChanged } from "@/lib/pref-sync-signal";
 import { loadAllMockScores } from "@/lib/mock-scores";
 import { computeStudyPriorityAdvice } from "@/lib/priority-advisor";
 import {
@@ -292,6 +305,9 @@ export default function Dashboard() {
   const [archiveGradeDraft, setArchiveGradeDraft] = useState("");
   const [bulkSyllabusExamId, setBulkSyllabusExamId] = useState<number | null>(null);
   const [bulkSyllabusText, setBulkSyllabusText] = useState("");
+  const [dashboardDensity, setDashboardDensity] = useState<"full" | "compact">(
+    "full"
+  );
   const [weekdaySchedule, setWeekdaySchedule] = useState<WeekdayGoalSchedule>(
     DEFAULT_WEEKDAY_GOAL_SCHEDULE
   );
@@ -574,6 +590,14 @@ export default function Dashboard() {
       setDueReviews(getDueReviewItems(user.id));
       setArchivedExams(loadArchivedExams(user.id));
       setWeekdaySchedule(loadWeekdayGoalSchedule(user.id));
+      try {
+        const savedDensity = localStorage.getItem(
+          `studytracker_dashboard_density_v1_${user.id}`
+        );
+        setDashboardDensity(savedDensity === "compact" ? "compact" : "full");
+      } catch {
+        setDashboardDensity("full");
+      }
       if (
         (!resolvedProfile?.username || subjectNames.length === 0) &&
         loadedSessions.length === 0 &&
@@ -633,10 +657,20 @@ export default function Dashboard() {
       setExamSyllabi(loadAllExamSyllabi(currentUserId));
       setDueReviews(getDueReviewItems(currentUserId));
       setWeekdaySchedule(loadWeekdayGoalSchedule(currentUserId));
+      setArchivedExams(loadArchivedExams(currentUserId));
+      try {
+        const savedDensity = localStorage.getItem(
+          `studytracker_dashboard_density_v1_${currentUserId}`
+        );
+        setDashboardDensity(savedDensity === "compact" ? "compact" : "full");
+      } catch {
+        setDashboardDensity("full");
+      }
     };
     window.addEventListener(EXAM_SYLLABUS_UPDATED_EVENT, syncLocalDashQueues);
     window.addEventListener(REVIEW_QUEUE_UPDATED_EVENT, syncLocalDashQueues);
     window.addEventListener(WEEKDAY_GOALS_UPDATED_EVENT, syncLocalDashQueues);
+    window.addEventListener(CLOUD_PREFS_HYDRATED_EVENT, syncLocalDashQueues);
     return () => {
       window.removeEventListener(
         EXAM_SYLLABUS_UPDATED_EVENT,
@@ -648,6 +682,10 @@ export default function Dashboard() {
       );
       window.removeEventListener(
         WEEKDAY_GOALS_UPDATED_EVENT,
+        syncLocalDashQueues
+      );
+      window.removeEventListener(
+        CLOUD_PREFS_HYDRATED_EVENT,
         syncLocalDashQueues
       );
     };
@@ -1804,6 +1842,37 @@ export default function Dashboard() {
           <button
             type="button"
             onClick={() => {
+              const next = dashboardDensity === "compact" ? "full" : "compact";
+              setDashboardDensity(next);
+              if (currentUserId && typeof window !== "undefined") {
+                try {
+                  localStorage.setItem(
+                    `studytracker_dashboard_density_v1_${currentUserId}`,
+                    next
+                  );
+                  notifyLocalPrefChanged(currentUserId);
+                } catch {
+                  // Ignore storage quota errors
+                }
+              }
+            }}
+            aria-pressed={dashboardDensity === "compact"}
+            title="Switch between clean Compact focus view and Full analytics view"
+            className={`no-print inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition sm:h-11 sm:px-3.5 sm:text-sm ${
+              dashboardDensity === "compact"
+                ? "border-sky-400/40 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25"
+                : "border-white/15 bg-[#111113] text-white/80 hover:border-white/30 hover:bg-white/[0.06]"
+            }`}
+          >
+            <span aria-hidden="true">
+              {dashboardDensity === "compact" ? "✨" : "🎛️"}
+            </span>
+            <span>{dashboardDensity === "compact" ? "Compact" : "Full View"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
               if (typeof window !== "undefined") window.print();
             }}
             className="no-print inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-white/15 bg-[#111113] px-3 text-xs font-semibold text-white/85 transition hover:border-white/30 hover:bg-white/[0.06] sm:h-11 sm:px-3.5 sm:text-sm"
@@ -2322,14 +2391,16 @@ export default function Dashboard() {
         </div>
       </section>
 
-      <div data-tour="distraction-shield">
-        <ScreenTimeCard
-          userId={currentUserId}
-          todayStudySeconds={todaySeconds}
-          dailyGoalSeconds={dailyGoalSeconds}
-          isPro={isPro}
-        />
-      </div>
+      {dashboardDensity === "full" && (
+        <div data-tour="distraction-shield">
+          <ScreenTimeCard
+            userId={currentUserId}
+            todayStudySeconds={todaySeconds}
+            dailyGoalSeconds={dailyGoalSeconds}
+            isPro={isPro}
+          />
+        </div>
+      )}
 
       {/* EXAM FOCUS CHECK (NEGLECTED SUBJECTS) */}
       {examFocusCheck.hasAlerts && !dismissedFocusCheck && (
@@ -3295,7 +3366,7 @@ export default function Dashboard() {
       </section>
 
       {/* DAILY TIME-BLOCKING SCHEDULE */}
-      {currentUserId && (
+      {dashboardDensity === "full" && currentUserId && (
         <DailyScheduleCard
           userId={currentUserId}
           subjects={availableSubjects}
@@ -3652,27 +3723,31 @@ export default function Dashboard() {
         </div>
       </section>
 
-      <StudyHeatmap sessions={sessions} dailyGoalMinutes={dailyGoalMinutes} />
+      {dashboardDensity === "full" && (
+        <>
+          <StudyHeatmap sessions={sessions} dailyGoalMinutes={dailyGoalMinutes} />
 
-      <div className="mt-6 sm:mt-8">
-        <ProChartGate
-          isPro={isPro}
-          title="24-Hour Peak Focus Chart"
-          description="Discover which hours of the day you lock in best with StudyTracker Pro."
-          teaserPill={
-            peakFocusHour
-              ? `Your #1 focus hour: ${peakFocusHour.hourLabel}`
-              : `${totalDaysStudied} days ready for hour mapping`
-          }
-          highlights={[
-            "24-hour circadian focus profile",
-            "Discover morning vs night peak hours",
-            "Optimize daily reminder timing",
-          ]}
-        >
-          <StudyHoursByDayChart sessions={sessions} />
-        </ProChartGate>
-      </div>
+          <div className="mt-6 sm:mt-8">
+            <ProChartGate
+              isPro={isPro}
+              title="24-Hour Peak Focus Chart"
+              description="Discover which hours of the day you lock in best with StudyTracker Pro."
+              teaserPill={
+                peakFocusHour
+                  ? `Your #1 focus hour: ${peakFocusHour.hourLabel}`
+                  : `${totalDaysStudied} days ready for hour mapping`
+              }
+              highlights={[
+                "24-hour circadian focus profile",
+                "Discover morning vs night peak hours",
+                "Optimize daily reminder timing",
+              ]}
+            >
+              <StudyHoursByDayChart sessions={sessions} />
+            </ProChartGate>
+          </div>
+        </>
+      )}
 
       {/* COLOR-CODED STUDY BY SUBJECT */}
       <section className="mt-6 sm:mt-8">
@@ -3790,7 +3865,9 @@ export default function Dashboard() {
         </div>
       </section>
 
-      <ReferralHubCard userId={currentUserId} compact />
+      {dashboardDensity === "full" && (
+        <ReferralHubCard userId={currentUserId} compact />
+      )}
 
       {/* RECENT SESSIONS */}
       <section className="mt-6 sm:mt-8">

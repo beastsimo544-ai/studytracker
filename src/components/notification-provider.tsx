@@ -45,7 +45,7 @@ const KeyboardShortcutsModal = dynamic(
   () => import("@/components/keyboard-shortcuts-modal"),
   { ssr: false }
 );
-import { OPEN_SHORTCUTS_MODAL_EVENT } from "@/components/keyboard-shortcuts-modal";
+import { OPEN_SHORTCUTS_MODAL_EVENT } from "@/lib/ui-events";
 import { evaluateAchievements } from "@/lib/achievements";
 import {
   consumeAndroidWidgetRoute,
@@ -120,6 +120,11 @@ import {
   loadSavedProTheme,
   saveAndApplyProTheme,
 } from "@/lib/pro-theme";
+import {
+  hydrateCloudPreferences,
+  scheduleCloudPreferencesPush,
+} from "@/lib/cloud-prefs-sync";
+import { LOCAL_PREF_CHANGED_EVENT } from "@/lib/pref-sync-signal";
 import { getUpcomingBlockWithinMinutes } from "@/lib/time-blocks";
 import { getFastSessionUser, supabase } from "@/lib/supabase";
 
@@ -2773,6 +2778,8 @@ export default function NotificationProvider({
         }
       });
 
+      void hydrateCloudPreferences(uid);
+
       // Lightweight fallback check every 45s while app is open in foreground
       friendLivePollInterval = window.setInterval(() => {
         if (
@@ -2855,10 +2862,20 @@ export default function NotificationProvider({
       }
     });
 
+    const handleLocalPrefChanged = (ev: Event) => {
+      const custom = ev as CustomEvent<{ userId?: string | null }>;
+      const targetUid = custom.detail?.userId || userIdRef.current || activeUid;
+      if (targetUid) {
+        scheduleCloudPreferencesPush(targetUid);
+      }
+    };
+    window.addEventListener(LOCAL_PREF_CHANGED_EVENT, handleLocalPrefChanged);
+
     return () => {
       isUnmounted = true;
       setupGeneration += 1;
       subscription.unsubscribe();
+      window.removeEventListener(LOCAL_PREF_CHANGED_EVENT, handleLocalPrefChanged);
       if (friendLivePollInterval !== null) {
         window.clearInterval(friendLivePollInterval);
         friendLivePollInterval = null;
@@ -2875,6 +2892,24 @@ export default function NotificationProvider({
     pushToast,
     upsertNotification,
   ]);
+
+  // Register offline-first Service Worker on Web only (never in Capacitor WebView)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (Capacitor.isNativePlatform()) return;
+    if (!("serviceWorker" in navigator)) return;
+    const isSecureOrigin =
+      window.location.protocol === "https:" ||
+      window.location.hostname === "localhost" ||
+      window.location.hostname === "127.0.0.1";
+    if (!isSecureOrigin) return;
+
+    void navigator.serviceWorker
+      .register("/sw.js", { scope: "/" })
+      .catch(() => {
+        // Ignore registration errors in restricted browsers
+      });
+  }, []);
 
   // Offline session queue auto-sync on reconnect / resume
   useEffect(() => {

@@ -4,8 +4,6 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import MonthlyStudyTrendChart from "@/components/monthly-study-trend-chart";
-import ExamCountdownCalendar from "@/components/exam-countdown-calendar";
 import { LiveElapsedText } from "@/components/live-elapsed-text";
 import {
   computeWeeklyChartScale,
@@ -19,12 +17,25 @@ import ProfileEffectOverlay, {
 import { ProfileSkeleton } from "@/components/page-skeletons";
 import { ProBadge, ProChartGate } from "@/components/pro-gate-badge";
 
+const MonthlyStudyTrendChart = dynamic(
+  () => import("@/components/monthly-study-trend-chart"),
+  { ssr: false }
+);
+const ExamCountdownCalendar = dynamic(
+  () => import("@/components/exam-countdown-calendar"),
+  { ssr: false }
+);
 const ProfileEffectPicker = dynamic(
   () => import("@/components/profile-effect-picker"),
   { ssr: false }
 );
-import StudyHeatmap from "@/components/study-heatmap";
-import StudyHoursByDayChart from "@/components/study-hours-by-day-chart";
+const StudyHeatmap = dynamic(() => import("@/components/study-heatmap"), {
+  ssr: false,
+});
+const StudyHoursByDayChart = dynamic(
+  () => import("@/components/study-hours-by-day-chart"),
+  { ssr: false }
+);
 import { useEffectsDisabled } from "@/components/use-effects-disabled";
 import UserAvatar from "@/components/user-avatar";
 import { evaluateAchievements } from "@/lib/achievements";

@@ -1,8 +1,8 @@
 {
-  "version": "2.0.0",
-  "buildCode": 33,
+  "version": "2.1.0",
+  "buildCode": 34,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Screen Wake Lock & Zen Desk Clock, Weekday/Weekend daily goals, Pomodoro +5m/+10m Flow & break tips, Focus Score & Deep Work ratio, Syllabus bulk import & Exam Trophy Case, Friends Activity Feed + Kudos, Smart Priority Advisor, dynamic OG profile cards, global keyboard shortcuts, printable transcripts, JSON backup/restore, Weekly Pledge, Android Quick Settings Tile, Study Wrapped story deck & Milestone celebrations.",
-  "releasedAt": "2026-12-12T12:18:00Z"
+  "notes": "Cross-device cloud sync for local study preferences, faster lazy-loaded pages, offline-first Web PWA service worker, Dashboard Compact/Full toggle, persistent Friends Kudos, core study-math unit tests, and 53% smaller signed Android release APK.",
+  "releasedAt": "2026-12-12T14:48:00Z"
 }

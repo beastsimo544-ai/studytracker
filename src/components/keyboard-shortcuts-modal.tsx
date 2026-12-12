@@ -2,12 +2,12 @@
 
 import { useEffect } from "react";
 
-export const OPEN_SHORTCUTS_MODAL_EVENT = "studytracker-open-shortcuts";
+import {
+  OPEN_SHORTCUTS_MODAL_EVENT,
+  openShortcutsModal,
+} from "@/lib/ui-events";
 
-export function openShortcutsModal(): void {
-  if (typeof window === "undefined") return;
-  window.dispatchEvent(new CustomEvent(OPEN_SHORTCUTS_MODAL_EVENT));
-}
+export { OPEN_SHORTCUTS_MODAL_EVENT, openShortcutsModal };
 
 const SHORTCUT_GROUPS = [
   {
@@ -61,7 +61,7 @@ export default function KeyboardShortcutsModal({
         aria-modal="true"
         aria-label="Keyboard Shortcuts"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg rounded-3xl border border-white/15 bg-[#111114] p-5 shadow-[0_28px_90px_-18px_rgba(0,0,0,0.95)] sm:p-6"
+        className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-3xl border border-white/15 bg-[#111114] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-[0_28px_90px_-18px_rgba(0,0,0,0.95)] sm:p-6"
       >
         <div className="flex items-center justify-between gap-2">
           <div>

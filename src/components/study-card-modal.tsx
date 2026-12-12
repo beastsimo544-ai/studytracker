@@ -835,7 +835,7 @@ export default function StudyCardModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md overflow-hidden rounded-3xl border border-white/12 bg-[#111113] shadow-2xl"
+        className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-3xl border border-white/12 bg-[#111113] pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-2xl"
       >
         {/* Modal Header */}
         <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">

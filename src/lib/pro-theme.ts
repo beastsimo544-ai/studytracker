@@ -1,3 +1,5 @@
+import { notifyLocalPrefChanged } from "@/lib/pref-sync-signal";
+
 export type ProAccentThemeId =
   | "emerald"
   | "sky"
@@ -97,6 +99,7 @@ export function saveAndApplyOledMode(enabled: boolean): void {
       // Ignore storage quota errors
     }
     applyOledModeToDocument(enabled);
+    notifyLocalPrefChanged();
   }
 }
 
@@ -144,5 +147,6 @@ export function saveAndApplyProTheme(themeId: ProAccentThemeId): void {
     window.dispatchEvent(
       new CustomEvent(THEME_UPDATED_EVENT, { detail: { themeId } })
     );
+    notifyLocalPrefChanged();
   }
 }

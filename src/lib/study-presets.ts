@@ -1,3 +1,5 @@
+import { notifyLocalPrefChanged } from "@/lib/pref-sync-signal";
+
 export type StudyPreset = {
   id: string;
   name: string;
@@ -88,6 +90,7 @@ function writeCustomPresets(userId: string | null, presets: StudyPreset[]): void
       getStorageKey(userId),
       JSON.stringify(presets.slice(0, MAX_CUSTOM_PRESETS))
     );
+    notifyLocalPrefChanged(userId);
   } catch {
     // Ignore storage quota errors
   }

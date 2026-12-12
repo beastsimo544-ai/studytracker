@@ -1,3 +1,5 @@
+import { notifyLocalPrefChanged } from "@/lib/pref-sync-signal";
+
 export type ExamChapterItem = {
   id: string;
   title: string;
@@ -60,6 +62,7 @@ function saveAllExamSyllabi(
   try {
     window.localStorage.setItem(getStorageKey(userId), JSON.stringify(map));
     dispatchSyllabusUpdated();
+    notifyLocalPrefChanged(userId);
   } catch {
     // Ignore storage quota errors
   }

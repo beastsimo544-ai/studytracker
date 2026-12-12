@@ -1,3 +1,5 @@
+import { notifyLocalPrefChanged } from "@/lib/pref-sync-signal";
+
 export type WeeklyPledge = {
   weekKey: string;
   targetHours: number;
@@ -57,6 +59,7 @@ export function saveWeeklyPledge(
   };
   try {
     window.localStorage.setItem(getKey(userId), JSON.stringify(pledge));
+    notifyLocalPrefChanged(userId);
   } catch {
     // Ignore quota errors
   }
@@ -67,6 +70,7 @@ export function clearWeeklyPledge(userId: string | null): void {
   if (typeof window === "undefined") return;
   try {
     window.localStorage.removeItem(getKey(userId));
+    notifyLocalPrefChanged(userId);
   } catch {
     // Ignore storage errors
   }

@@ -4,9 +4,13 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { STUDY_TIMER_UPDATED_EVENT } from "@/components/floating-mini-timer";
+import { STUDY_TIMER_UPDATED_EVENT } from "@/lib/ui-events";
 import { useNotifications } from "@/components/notification-provider";
-import LiveStudyingFriendsCard from "@/components/live-studying-friends-card";
+
+const LiveStudyingFriendsCard = dynamic(
+  () => import("@/components/live-studying-friends-card"),
+  { ssr: false }
+);
 
 const FocusSoundscapeBar = dynamic(
   () => import("@/components/focus-soundscape-bar"),

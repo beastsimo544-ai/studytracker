@@ -1,3 +1,5 @@
+import { notifyLocalPrefChanged } from "@/lib/pref-sync-signal";
+
 export type ScheduledReviewItem = {
   id: string;
   subject: string;
@@ -70,6 +72,7 @@ function saveReviewQueue(
       JSON.stringify(items.slice(-80))
     );
     dispatchReviewUpdated();
+    notifyLocalPrefChanged(userId);
   } catch {
     // Ignore storage quota errors
   }

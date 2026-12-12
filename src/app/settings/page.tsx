@@ -63,6 +63,7 @@ import {
   exportLocalStudyBackup,
   importLocalStudyBackup,
 } from "@/lib/local-backup";
+import { pushCloudPreferencesNow } from "@/lib/cloud-prefs-sync";
 import {
   DEFAULT_WEEKDAY_GOAL_SCHEDULE,
   loadWeekdayGoalSchedule,
@@ -160,6 +161,7 @@ export default function SettingsPage() {
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
   const [isExportingCsv, setIsExportingCsv] = useState(false);
   const [isExportingIcs, setIsExportingIcs] = useState(false);
+  const [isSyncingCloudPrefs, setIsSyncingCloudPrefs] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [isPro, setIsPro] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
@@ -1778,13 +1780,39 @@ export default function SettingsPage() {
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.08] pt-4">
           <div>
             <p className="text-sm font-medium text-white">
-              Local Study Data Backup (.json)
+              Cloud &amp; Local Study Data Backup
             </p>
             <p className="text-xs text-white/50">
-              Export or restore your syllabi, mock scores, spaced reviews, time blocks &amp; presets.
+              Your syllabi, goals, archive, pledge &amp; theme sync across Web &amp; Android automatically — or sync/backup anytime.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={!userId || isSyncingCloudPrefs}
+              onClick={async () => {
+                if (!userId) return;
+                setIsSyncingCloudPrefs(true);
+                const res = await pushCloudPreferencesNow(userId);
+                setIsSyncingCloudPrefs(false);
+                if (res.schemaMissing) {
+                  toast.info(
+                    "Cloud sync column not added yet",
+                    "Run the latest Supabase migration to sync local settings across devices."
+                  );
+                } else if (!res.ok) {
+                  toast.error("Cloud sync failed", res.error || "Try again.");
+                } else {
+                  toast.success(
+                    "Synced to cloud!",
+                    `${res.count} local study settings backed up for Web & Android.`
+                  );
+                }
+              }}
+              className="h-9 rounded-xl border border-sky-400/35 bg-sky-500/12 px-3 text-xs font-semibold text-sky-200 transition hover:bg-sky-500/20 disabled:opacity-50"
+            >
+              {isSyncingCloudPrefs ? "Syncing..." : "☁️ Sync to Cloud Now"}
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -1820,7 +1848,7 @@ export default function SettingsPage() {
                   e.target.value = "";
                   if (!file) return;
                   const text = await file.text();
-                  const res = importLocalStudyBackup(text);
+                  const res = importLocalStudyBackup(text, userId);
                   if (!res.ok) {
                     toast.error("Restore failed", res.error);
                     return;

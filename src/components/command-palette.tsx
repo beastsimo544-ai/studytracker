@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { openFeedbackModal } from "@/components/feedback-modal";
-import { openShortcutsModal } from "@/components/keyboard-shortcuts-modal";
+import { openShortcutsModal } from "@/lib/ui-events";
 import { triggerHaptic } from "@/lib/haptics-audio";
 import { getFastSessionUser, supabase } from "@/lib/supabase";
 

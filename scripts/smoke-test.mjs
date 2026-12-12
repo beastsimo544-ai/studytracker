@@ -66,8 +66,10 @@ for (const scriptFile of [
   "scripts/mobile-build.mjs",
   "scripts/android-release.mjs",
   "scripts/generate-android-keystore.mjs",
+  "public/sw.js",
+  "tests/core-math.test.ts",
 ]) {
-  assert.ok(fs.existsSync(path.join(root, scriptFile)), `Missing script: ${scriptFile}`);
+  assert.ok(fs.existsSync(path.join(root, scriptFile)), `Missing file: ${scriptFile}`);
 }
 
 // 4. Validate Android native service & plugin exist

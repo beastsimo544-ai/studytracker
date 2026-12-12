@@ -1,0 +1,243 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  computeStreaksWithFreezes,
+  toLocalIsoDateKey,
+} from "../src/lib/streak-math.ts";
+import { computeSessionFocusScore } from "../src/lib/focus-score.ts";
+import {
+  computeWeeklyChartScale,
+  getGoalProgressColor,
+} from "../src/lib/goal-color.ts";
+import { resolveDailyGoalForDate } from "../src/lib/weekday-goals.ts";
+import {
+  computeExamDailyPlan,
+  FREE_MAX_PLANNED_EXAMS,
+} from "../src/lib/exam-planner.ts";
+import { computeStudyPriorityAdvice } from "../src/lib/priority-advisor.ts";
+import { findUnseenMilestone } from "../src/lib/milestones.ts";
+
+function isoDaysAgo(reference: Date, daysAgo: number, hour = 14): string {
+  const d = new Date(reference);
+  d.setHours(hour, 0, 0, 0);
+  d.setDate(d.getDate() - daysAgo);
+  return d.toISOString();
+}
+
+test("computeStreaksWithFreezes handles consecutive days, freezes, yesterday grace & broken streaks", () => {
+  const ref = new Date(2026, 11, 12, 12, 0, 0); // Dec 12, 2026 local noon
+
+  // Studied today, yesterday, skipped 2 days ago (bridged with freeze), studied 3 days ago
+  const twoDaysAgoDate = new Date(ref);
+  twoDaysAgoDate.setDate(twoDaysAgoDate.getDate() - 2);
+  const freezeKey = toLocalIsoDateKey(twoDaysAgoDate);
+
+  const bridged = computeStreaksWithFreezes(
+    [isoDaysAgo(ref, 0), isoDaysAgo(ref, 1), isoDaysAgo(ref, 3)],
+    [freezeKey],
+    ref
+  );
+  assert.equal(bridged.currentStreak, 4);
+  assert.equal(bridged.longestStreak, 4);
+  assert.equal(bridged.studiedToday, true);
+  assert.equal(bridged.canFreezeToday, false);
+
+  // Studied yesterday (streak alive via yesterday grace) and skipped today
+  const grace = computeStreaksWithFreezes(
+    [isoDaysAgo(ref, 1), isoDaysAgo(ref, 2)],
+    [],
+    ref
+  );
+  assert.equal(grace.currentStreak, 2);
+  assert.equal(grace.studiedToday, false);
+  assert.equal(grace.canFreezeToday, true);
+
+  // Broken streak: last session 3 days ago, had an earlier 4-day run
+  const broken = computeStreaksWithFreezes(
+    [
+      isoDaysAgo(ref, 3),
+      isoDaysAgo(ref, 4),
+      isoDaysAgo(ref, 5),
+      isoDaysAgo(ref, 6),
+    ],
+    [],
+    ref
+  );
+  assert.equal(broken.currentStreak, 0);
+  assert.equal(broken.longestStreak, 4);
+});
+
+test("computeSessionFocusScore scores endurance, distraction penalties, and bounds", () => {
+  const deep = computeSessionFocusScore({
+    durationSeconds: 3600,
+    distractingSeconds: 0,
+    distractionTracked: true,
+  });
+  assert.equal(deep.score, 100);
+  assert.equal(deep.label, "Deep Flow");
+
+  const penalized = computeSessionFocusScore({
+    durationSeconds: 3000, // 50m -> 70 endurance points
+    distractingSeconds: 1500, // 50% purity -> 15 purity points
+    distractionTracked: true,
+  });
+  assert.equal(penalized.score, 85);
+  assert.equal(penalized.label, "Locked In");
+
+  const warmUp = computeSessionFocusScore({
+    durationSeconds: 120,
+    distractingSeconds: 120,
+    distractionTracked: true,
+  });
+  assert.equal(warmUp.score, 10);
+  assert.equal(warmUp.label, "Warm-Up");
+});
+
+test("getGoalProgressColor & computeWeeklyChartScale map red-to-green bands and distinct bar heights", () => {
+  const goalSec = 8 * 3600;
+  assert.equal(getGoalProgressColor(1 * 3600, goalSec).barColor, "#f43f5e");
+  assert.equal(getGoalProgressColor(2.5 * 3600, goalSec).barColor, "#f97316");
+  assert.equal(getGoalProgressColor(5 * 3600, goalSec).barColor, "#f59e0b");
+  assert.equal(getGoalProgressColor(7 * 3600, goalSec).barColor, "#84cc16");
+  const met = getGoalProgressColor(8 * 3600, goalSec);
+  assert.equal(met.barColor, "#10b981");
+  assert.equal(met.metGoal, true);
+
+  // 4h23m vs 5h48m must produce clearly different scaled heights
+  const scale = computeWeeklyChartScale(5 * 3600 + 48 * 60, goalSec);
+  assert.equal(scale.scaleMaxSeconds, 6 * 3600);
+  const monHeightPct = ((4 * 3600 + 23 * 60) / scale.scaleMaxSeconds) * 100;
+  const tueHeightPct = ((5 * 3600 + 48 * 60) / scale.scaleMaxSeconds) * 100;
+  assert.ok(tueHeightPct - monHeightPct > 20);
+});
+
+test("resolveDailyGoalForDate picks weekday vs weekend schedule and respects disabled toggle", () => {
+  const schedule = { enabled: true, weekdayMinutes: 240, weekendMinutes: 420 };
+  const wed = new Date(2026, 11, 9, 10, 0, 0); // Wednesday
+  const sat = new Date(2026, 11, 12, 10, 0, 0); // Saturday
+  const sun = new Date(2026, 11, 13, 10, 0, 0); // Sunday
+
+  assert.equal(resolveDailyGoalForDate(wed, 120, schedule), 240);
+  assert.equal(resolveDailyGoalForDate(sat, 120, schedule), 420);
+  assert.equal(resolveDailyGoalForDate(sun, 120, schedule), 420);
+  assert.equal(
+    resolveDailyGoalForDate(sat, 120, { ...schedule, enabled: false }),
+    120
+  );
+});
+
+test("computeExamDailyPlan computes pacing and locks extra exams on Free tier", () => {
+  const exams = [
+    {
+      id: 1,
+      title: "Algorithms Final",
+      subject: "Algorithms",
+      exam_date: "2026-12-22",
+      target_hours: 20,
+    },
+    {
+      id: 2,
+      title: "Networks Final",
+      subject: "Networks",
+      exam_date: "2026-12-27",
+      target_hours: 30,
+    },
+  ];
+  const daysMap: Record<string, number> = {
+    "2026-12-22": 10,
+    "2026-12-27": 15,
+  };
+
+  const freePlan = computeExamDailyPlan({
+    exams,
+    subjectTotals: { Algorithms: 10 * 3600, Networks: 0 },
+    todaySubjectTotals: { Algorithms: 60 * 60, Networks: 0 },
+    isPro: false,
+    prefs: { bufferDays: 2, studyDaysPerWeek: 6 },
+    getDaysRemaining: (d) => daysMap[d] ?? -1,
+  });
+
+  assert.equal(FREE_MAX_PLANNED_EXAMS, 1);
+  assert.equal(freePlan.includedItems.length, 1);
+  assert.equal(freePlan.lockedItems.length, 1);
+  // Remaining at start of today: 20 - (10 - 1) = 11h over 10 days -> 66m -> rounds to 65m
+  assert.equal(freePlan.byExamId[1].todayTargetMinutes, 65);
+  assert.equal(freePlan.byExamId[1].isDoneToday, false);
+
+  const proPlan = computeExamDailyPlan({
+    exams,
+    subjectTotals: { Algorithms: 10 * 3600, Networks: 0 },
+    todaySubjectTotals: { Algorithms: 60 * 60, Networks: 0 },
+    isPro: true,
+    prefs: { bufferDays: 2, studyDaysPerWeek: 6 },
+    getDaysRemaining: (d) => daysMap[d] ?? -1,
+  });
+  assert.equal(proPlan.includedItems.length, 2);
+  assert.equal(proPlan.lockedItems.length, 0);
+  assert.ok(
+    proPlan.totalTodayTargetMinutes > freePlan.totalTodayTargetMinutes
+  );
+});
+
+test("computeStudyPriorityAdvice prioritizes imminent exams and low mock scores", () => {
+  const advice = computeStudyPriorityAdvice({
+    exams: [
+      {
+        id: 1,
+        title: "History Midterm",
+        subject: "History",
+        exam_date: "2026-12-25",
+        target_hours: 15,
+      },
+      {
+        id: 2,
+        title: "Math Final",
+        subject: "Calculus",
+        exam_date: "2026-12-16",
+        target_hours: 40,
+      },
+    ],
+    subjectTotals: { History: 5 * 3600, Calculus: 10 * 3600 },
+    mockScores: [
+      {
+        id: "m1",
+        examId: 2,
+        subject: "Calculus",
+        title: "Mock #1",
+        score: 58,
+        maxScore: 100,
+        percent: 58,
+        date: "2026-12-11",
+      },
+    ],
+    getDaysRemaining: (date) => (date === "2026-12-16" ? 4 : 13),
+  });
+
+  assert.ok(advice);
+  assert.equal(advice.subject, "Calculus");
+  assert.equal(advice.latestMockPercent, 58);
+  assert.match(advice.reason, /4d left/);
+  assert.match(advice.reason, /latest mock 58%/);
+});
+
+test("findUnseenMilestone detects crossed thresholds and ignores celebrated ones", () => {
+  const first = findUnseenMilestone(102, 10, new Set());
+  assert.ok(first);
+  assert.equal(first.id, "hours_100");
+
+  const next = findUnseenMilestone(102, 10, new Set(["hours_100"]));
+  assert.ok(next);
+  assert.equal(next.id, "hours_50");
+
+  const streakOnly = findUnseenMilestone(
+    102,
+    10,
+    new Set(["hours_100", "hours_50", "hours_25", "hours_10"])
+  );
+  assert.ok(streakOnly);
+  assert.equal(streakOnly.id, "streak_7");
+
+  const none = findUnseenMilestone(5, 3, new Set());
+  assert.equal(none, null);
+});

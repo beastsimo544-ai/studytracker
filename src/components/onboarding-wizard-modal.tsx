@@ -51,26 +51,13 @@ export type OnboardingCompletePayload = {
   openTimer?: boolean;
 };
 
-export function markOnboardingCompleted(userId: string): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(`studytracker_onboarding_done_v1_${userId}`, "1");
-  } catch {
-    // Ignore storage errors
-  }
-}
+import {
+  clearOnboardingCompleted,
+  isOnboardingCompleted,
+  markOnboardingCompleted,
+} from "@/lib/onboarding-state";
 
-export function isOnboardingCompleted(userId: string): boolean {
-  if (typeof window === "undefined") return true;
-  try {
-    return (
-      window.localStorage.getItem(`studytracker_onboarding_done_v1_${userId}`) ===
-      "1"
-    );
-  } catch {
-    return false;
-  }
-}
+export { clearOnboardingCompleted, isOnboardingCompleted, markOnboardingCompleted };
 
 function getDateInputOffset(daysFromToday: number): string {
   const d = new Date();
@@ -524,7 +511,7 @@ function OnboardingWizardContent({
         role="dialog"
         aria-modal="true"
         aria-label="Welcome to StudyTracker setup"
-        className="w-full max-w-lg overflow-hidden rounded-3xl border border-white/15 bg-[#111114] p-5 shadow-[0_28px_90px_-18px_rgba(0,0,0,0.95)] sm:p-6"
+        className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-3xl border border-white/15 bg-[#111114] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-[0_28px_90px_-18px_rgba(0,0,0,0.95)] sm:p-6"
       >
         <div className="flex items-center justify-between gap-2">
           <span className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-300">

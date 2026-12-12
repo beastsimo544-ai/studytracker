@@ -50,6 +50,11 @@ export function saveDailyGoalMode(userId: string, mode: DailyGoalMode): void {
   if (typeof window === "undefined" || !userId) return;
   try {
     localStorage.setItem(`studyDailyGoalMode_${userId}`, mode);
+    window.dispatchEvent(
+      new CustomEvent("studytracker-local-pref-changed", {
+        detail: { userId },
+      })
+    );
   } catch {
     // Ignore storage quota errors
   }
@@ -88,6 +93,11 @@ export function saveExamPlannerPrefs(
     localStorage.setItem(
       `studyExamPlannerPrefs_${userId}`,
       JSON.stringify(prefs)
+    );
+    window.dispatchEvent(
+      new CustomEvent("studytracker-local-pref-changed", {
+        detail: { userId },
+      })
     );
   } catch {
     // Ignore storage quota errors

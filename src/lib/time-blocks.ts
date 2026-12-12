@@ -1,3 +1,5 @@
+import { notifyLocalPrefChanged } from "@/lib/pref-sync-signal";
+
 export type DailyTimeBlock = {
   id: string;
   dateKey: string;
@@ -56,6 +58,7 @@ function saveAllBlocks(userId: string | null, blocks: DailyTimeBlock[]): void {
       JSON.stringify(blocks.slice(-80))
     );
     dispatchBlocksUpdated();
+    notifyLocalPrefChanged(userId);
   } catch {
     // Ignore storage quota errors
   }

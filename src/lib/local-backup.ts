@@ -1,3 +1,5 @@
+import { notifyLocalPrefChanged } from "@/lib/pref-sync-signal";
+
 const BACKUP_VERSION = 1;
 
 export type StudyTrackerLocalBackup = {
@@ -42,7 +44,8 @@ export function exportLocalStudyBackup(
 }
 
 export function importLocalStudyBackup(
-  rawJson: string
+  rawJson: string,
+  userId?: string | null
 ): { ok: boolean; restoredCount: number; error?: string } {
   if (typeof window === "undefined") {
     return { ok: false, restoredCount: 0, error: "Browser storage unavailable." };
@@ -75,6 +78,10 @@ export function importLocalStudyBackup(
         window.localStorage.setItem(key, val);
         restoredCount += 1;
       }
+    }
+
+    if (restoredCount > 0 && userId) {
+      notifyLocalPrefChanged(userId);
     }
 
     return { ok: true, restoredCount };

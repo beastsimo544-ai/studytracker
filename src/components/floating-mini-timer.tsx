@@ -18,7 +18,9 @@ type StoredTimerPayload = {
   selectedSubject?: string | null;
 };
 
-export const STUDY_TIMER_UPDATED_EVENT = "study-timer-updated";
+import { STUDY_TIMER_UPDATED_EVENT } from "@/lib/ui-events";
+
+export { STUDY_TIMER_UPDATED_EVENT };
 
 function readStoredTimer(): StoredTimerPayload | null {
   if (typeof window === "undefined") return null;

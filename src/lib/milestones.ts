@@ -48,19 +48,19 @@ export function markMilestoneCelebrated(userId: string, milestoneId: string): vo
       getCelebratedKey(userId),
       JSON.stringify(Array.from(seen))
     );
+    window.dispatchEvent(
+      new CustomEvent("studytracker-local-pref-changed", { detail: { userId } })
+    );
   } catch {
     // Ignore quota errors
   }
 }
 
-export function checkUnseenMilestone(
-  userId: string,
+export function findUnseenMilestone(
   totalHours: number,
-  currentStreak: number
+  currentStreak: number,
+  seen: Set<string>
 ): StudyMilestone | null {
-  if (typeof window === "undefined" || !userId) return null;
-  const seen = getCelebratedMilestones(userId);
-
   for (const t of HOUR_THRESHOLDS) {
     const id = `hours_${t.hours}`;
     if (totalHours >= t.hours && !seen.has(id)) {
@@ -88,4 +88,14 @@ export function checkUnseenMilestone(
   }
 
   return null;
+}
+
+export function checkUnseenMilestone(
+  userId: string,
+  totalHours: number,
+  currentStreak: number
+): StudyMilestone | null {
+  if (typeof window === "undefined" || !userId) return null;
+  const seen = getCelebratedMilestones(userId);
+  return findUnseenMilestone(totalHours, currentStreak, seen);
 }

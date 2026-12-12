@@ -53,6 +53,13 @@ function saveAllMockScores(
       JSON.stringify(entries.slice(-120))
     );
     dispatchScoresUpdated();
+    if (userId) {
+      window.dispatchEvent(
+        new CustomEvent("studytracker-local-pref-changed", {
+          detail: { userId },
+        })
+      );
+    }
   } catch {
     // Ignore storage quota errors
   }

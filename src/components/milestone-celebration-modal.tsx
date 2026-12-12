@@ -25,7 +25,7 @@ export default function MilestoneCelebrationModal({
         aria-modal="true"
         aria-label={milestone.title}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md overflow-hidden rounded-3xl border border-emerald-400/35 bg-[#111114] p-6 text-center shadow-[0_28px_90px_-18px_rgba(16,185,129,0.35)]"
+        className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-3xl border border-emerald-400/35 bg-[#111114] p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] text-center shadow-[0_28px_90px_-18px_rgba(16,185,129,0.35)]"
       >
         <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl border border-emerald-400/40 bg-emerald-500/15 text-3xl">
           {milestone.icon}

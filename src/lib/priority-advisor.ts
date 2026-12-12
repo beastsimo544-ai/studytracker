@@ -1,4 +1,4 @@
-import type { MockScoreEntry } from "@/lib/mock-scores";
+import type { MockScoreEntry } from "./mock-scores";
 
 export type PriorityExamInput = {
   id: number;

@@ -14,6 +14,7 @@
     "mobile:release-aab": "node scripts/android-release.mjs aab",
     "mobile:init-keystore": "node scripts/generate-android-keystore.mjs",
     "mobile:open": "cap open android",
+    "test:unit": "node --experimental-strip-types --test tests/core-math.test.ts",
     "test:smoke": "node scripts/smoke-test.mjs"
   },
   "dependencies": {

@@ -192,7 +192,7 @@ function SessionReportModalContent({
         aria-labelledby="session-rapport-title"
         onClick={(e) => e.stopPropagation()}
         style={{ animation: "st-report-in 240ms cubic-bezier(0.16, 1, 0.3, 1) forwards" }}
-        className="relative max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-3xl border border-white/[0.12] bg-[#0e0e11] shadow-[0_28px_90px_-20px_rgba(0,0,0,0.95)]"
+        className="relative max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-3xl border border-white/[0.12] bg-[#0e0e11] pb-[max(1rem,env(safe-area-inset-bottom))] shadow-[0_28px_90px_-20px_rgba(0,0,0,0.95)]"
       >
         {/* Top subject-tinted ambient glow */}
         <div

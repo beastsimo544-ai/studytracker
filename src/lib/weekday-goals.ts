@@ -50,6 +50,13 @@ export function saveWeekdayGoalSchedule(
   try {
     window.localStorage.setItem(getKey(userId), JSON.stringify(schedule));
     window.dispatchEvent(new CustomEvent(WEEKDAY_GOALS_UPDATED_EVENT));
+    if (userId) {
+      window.dispatchEvent(
+        new CustomEvent("studytracker-local-pref-changed", {
+          detail: { userId },
+        })
+      );
+    }
   } catch {
     // Ignore storage quota errors
   }

@@ -1,8 +1,48 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import UserAvatar from "@/components/user-avatar";
+import { CLOUD_PREFS_HYDRATED_EVENT } from "@/lib/cloud-prefs-sync";
+import { notifyLocalPrefChanged } from "@/lib/pref-sync-signal";
 import { computeSessionFocusScore } from "@/lib/session-report";
+
+const MAX_STORED_KUDOS = 100;
+
+function getKudosStorageKey(userId: string): string {
+  return `studytracker_friend_kudos_v1_${userId || "guest"}`;
+}
+
+function readStoredKudos(userId: string): Record<string, boolean> {
+  if (typeof window === "undefined" || !userId) return {};
+  try {
+    const raw = window.localStorage.getItem(getKudosStorageKey(userId));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return {};
+    const map: Record<string, boolean> = {};
+    for (const k of parsed.slice(-MAX_STORED_KUDOS)) {
+      if (typeof k === "string" && k.length > 0) {
+        map[k] = true;
+      }
+    }
+    return map;
+  } catch {
+    return {};
+  }
+}
+
+function saveStoredKudos(userId: string, map: Record<string, boolean>): void {
+  if (typeof window === "undefined" || !userId) return;
+  try {
+    const list = Object.keys(map)
+      .filter((k) => map[k])
+      .slice(-MAX_STORED_KUDOS);
+    window.localStorage.setItem(getKudosStorageKey(userId), JSON.stringify(list));
+    notifyLocalPrefChanged(userId);
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 export type FeedSessionItem = {
   user_id: string;
@@ -52,7 +92,20 @@ export default function FriendsActivityFeed({
   ) => Promise<void>;
 }) {
   const [sendingKey, setSendingKey] = useState<string | null>(null);
-  const [kudosedKeys, setKudosedKeys] = useState<Record<string, boolean>>({});
+  const [kudosedKeys, setKudosedKeys] = useState<Record<string, boolean>>(() =>
+    readStoredKudos(currentUserId)
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !currentUserId) return;
+    const handleHydrated = () => {
+      setKudosedKeys(readStoredKudos(currentUserId));
+    };
+    window.addEventListener(CLOUD_PREFS_HYDRATED_EVENT, handleHydrated);
+    return () => {
+      window.removeEventListener(CLOUD_PREFS_HYDRATED_EVENT, handleHydrated);
+    };
+  }, [currentUserId]);
 
   const recentFeed = useMemo(() => {
     return sessions
@@ -137,7 +190,11 @@ export default function FriendsActivityFeed({
                     item.subject || "Study"
                   );
                   setSendingKey(null);
-                  setKudosedKeys((prev) => ({ ...prev, [rowKey]: true }));
+                  setKudosedKeys((prev) => {
+                    const next = { ...prev, [rowKey]: true };
+                    saveStoredKudos(currentUserId, next);
+                    return next;
+                  });
                 }}
                 className={`h-8 shrink-0 rounded-xl border px-2.5 text-xs font-semibold transition ${
                   alreadyKudosed

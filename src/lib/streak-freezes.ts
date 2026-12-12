@@ -1,4 +1,10 @@
+import {
+  computeStreaksWithFreezes,
+  toLocalIsoDateKey,
+} from "@/lib/streak-math";
 import { supabase } from "@/lib/supabase";
+
+export { computeStreaksWithFreezes, toLocalIsoDateKey };
 
 export type StreakFreezeState = {
   dates: string[];
@@ -9,20 +15,6 @@ export type StreakFreezeState = {
 };
 
 const MONTHLY_FREEZE_LIMIT = 2;
-
-export function toLocalIsoDateKey(date: Date): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const d = String(date.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
-
-function fromIsoDateKey(dateKey: string): Date {
-  const [y, m, d] = dateKey.split("-").map(Number);
-  const dt = new Date(y, (m || 1) - 1, d || 1);
-  dt.setHours(0, 0, 0, 0);
-  return dt;
-}
 
 function getLocalStorageKey(userId: string): string {
   return `studytracker_streak_freezes_${userId}`;
@@ -224,98 +216,4 @@ export async function activateStreakFreeze(
   } catch {
     return { ok: false, error: "Network error while saving Streak Freeze." };
   }
-}
-
-export function computeStreaksWithFreezes(
-  sessionDates: string[],
-  freezeDateKeys: string[]
-): {
-  currentStreak: number;
-  longestStreak: number;
-  studiedToday: boolean;
-  studiedYesterday: boolean;
-  isTodayFrozen: boolean;
-  isYesterdayFrozen: boolean;
-  todayKey: string;
-  yesterdayKey: string;
-  canFreezeYesterday: boolean;
-  canFreezeToday: boolean;
-  frozenSet: Set<string>;
-} {
-  const studiedKeys = new Set<string>(
-    sessionDates.map((iso) => toLocalIsoDateKey(new Date(iso)))
-  );
-  const frozenSet = new Set<string>(freezeDateKeys);
-  const activeKeySet = new Set<string>([...studiedKeys, ...frozenSet]);
-
-  const sortedTimestamps = Array.from(activeKeySet)
-    .map((key) => fromIsoDateKey(key).getTime())
-    .sort((a, b) => a - b);
-
-  let longestStreak = 0;
-  let runningStreak = 0;
-  let prevTs: number | null = null;
-
-  for (const ts of sortedTimestamps) {
-    if (
-      prevTs !== null &&
-      Math.round((ts - prevTs) / (24 * 60 * 60 * 1000)) === 1
-    ) {
-      runningStreak += 1;
-    } else {
-      runningStreak = 1;
-    }
-    longestStreak = Math.max(longestStreak, runningStreak);
-    prevTs = ts;
-  }
-
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const yesterday = new Date(today);
-  yesterday.setDate(today.getDate() - 1);
-  const twoDaysAgo = new Date(today);
-  twoDaysAgo.setDate(today.getDate() - 2);
-
-  const todayKey = toLocalIsoDateKey(today);
-  const yesterdayKey = toLocalIsoDateKey(yesterday);
-  const twoDaysAgoKey = toLocalIsoDateKey(twoDaysAgo);
-
-  const studiedToday = studiedKeys.has(todayKey);
-  const studiedYesterday = studiedKeys.has(yesterdayKey);
-  const isTodayFrozen = frozenSet.has(todayKey);
-  const isYesterdayFrozen = frozenSet.has(yesterdayKey);
-
-  const cursor = new Date(
-    activeKeySet.has(todayKey) ? today.getTime() : yesterday.getTime()
-  );
-  let currentStreak = 0;
-  while (activeKeySet.has(toLocalIsoDateKey(cursor))) {
-    currentStreak += 1;
-    cursor.setDate(cursor.getDate() - 1);
-  }
-
-  const canFreezeYesterday =
-    !studiedYesterday &&
-    !isYesterdayFrozen &&
-    activeKeySet.has(twoDaysAgoKey);
-
-  const canFreezeToday =
-    !studiedToday &&
-    !isTodayFrozen &&
-    (studiedYesterday || isYesterdayFrozen) &&
-    currentStreak > 0;
-
-  return {
-    currentStreak,
-    longestStreak,
-    studiedToday,
-    studiedYesterday,
-    isTodayFrozen,
-    isYesterdayFrozen,
-    todayKey,
-    yesterdayKey,
-    canFreezeYesterday,
-    canFreezeToday,
-    frozenSet,
-  };
 }
