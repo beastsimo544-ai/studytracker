@@ -1,8 +1,8 @@
 {
-  "version": "2.2.2",
-  "buildCode": 38,
+  "version": "2.2.3",
+  "buildCode": 39,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Live blue On Break presence fixes, cleaner UI & header layout, and Friends Activity Feed removed.",
-  "releasedAt": "2026-12-12T17:00:00Z"
+  "notes": "Friends/Global live studying switcher, past-day leaderboards for Friends, Groups & Global Rank, and Pomodoro Focus Mode fix.",
+  "releasedAt": "2026-12-12T21:30:00Z"
 }
