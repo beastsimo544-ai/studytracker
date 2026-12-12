@@ -38,6 +38,9 @@ const WhatsNewModal = dynamic(
   () => import("@/components/whats-new-modal"),
   { ssr: false }
 );
+const AppGuideTour = dynamic(() => import("@/components/app-guide-tour"), {
+  ssr: false,
+});
 import { evaluateAchievements } from "@/lib/achievements";
 import {
   consumeAndroidWidgetRoute,
@@ -63,6 +66,12 @@ import {
   markWhatsNewSeen,
   shouldShowWhatsNew,
 } from "@/lib/changelog";
+import {
+  START_APP_GUIDE_TOUR_EVENT,
+  getActiveGuideTourStep,
+  markGuideTourCompleted,
+  setActiveGuideTourStep,
+} from "@/lib/app-guide";
 import {
   primeCalmAlarmAudio,
   startCalmAlarmMusic,
@@ -488,6 +497,7 @@ export default function NotificationProvider({
   const [availableUpdate, setAvailableUpdate] =
     useState<AppVersionManifest | null>(null);
   const [whatsNewOpen, setWhatsNewOpen] = useState(false);
+  const [guideTourStep, setGuideTourStep] = useState<number | null>(null);
 
   const handleCloseWhatsNew = useCallback(() => {
     markWhatsNewSeen(CURRENT_APP_VERSION);
@@ -532,9 +542,41 @@ export default function NotificationProvider({
   }, []);
 
   useEffect(() => {
+    if (typeof window === "undefined") return;
+    let active = true;
+    const syncTour = async () => {
+      await Promise.resolve();
+      if (!active) return;
+      const savedStep = getActiveGuideTourStep();
+      if (savedStep !== null) {
+        setGuideTourStep(savedStep);
+      }
+    };
+    void syncTour();
+
+    const handleStartTour = (event: Event) => {
+      const detail = (event as CustomEvent<{ step?: number }>).detail;
+      const nextStep = typeof detail?.step === "number" ? detail.step : 0;
+      setGuideTourStep(nextStep);
+    };
+    window.addEventListener(START_APP_GUIDE_TOUR_EVENT, handleStartTour);
+    return () => {
+      active = false;
+      window.removeEventListener(START_APP_GUIDE_TOUR_EVENT, handleStartTour);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!userId) return;
     if (!shouldShowWhatsNew(CURRENT_APP_VERSION)) return;
     const timer = setTimeout(() => {
+      if (
+        typeof document !== "undefined" &&
+        document.querySelector('[aria-label="Welcome to StudyTracker setup"]')
+      ) {
+        return;
+      }
+      if (getActiveGuideTourStep() !== null) return;
       setWhatsNewOpen(true);
     }, 1200);
     return () => clearTimeout(timer);
@@ -2800,6 +2842,24 @@ export default function NotificationProvider({
 
       {whatsNewOpen && (
         <WhatsNewModal open={whatsNewOpen} onClose={handleCloseWhatsNew} />
+      )}
+
+      {guideTourStep !== null && (
+        <AppGuideTour
+          stepIndex={guideTourStep}
+          userId={userId}
+          onStepChange={(nextStep) => {
+            setActiveGuideTourStep(nextStep);
+            setGuideTourStep(nextStep);
+          }}
+          onClose={() => {
+            if (userId) {
+              markGuideTourCompleted(userId);
+            }
+            setActiveGuideTourStep(null);
+            setGuideTourStep(null);
+          }}
+        />
       )}
 
       {breakAlarm?.status === "ringing" && (

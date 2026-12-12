@@ -20,6 +20,10 @@ const OnboardingWizardModal = dynamic(
   () => import("@/components/onboarding-wizard-modal"),
   { ssr: false }
 );
+const GettingStartedChecklist = dynamic(
+  () => import("@/components/getting-started-checklist"),
+  { ssr: false }
+);
 import {
   ProBadge,
   ProChartGate,
@@ -30,6 +34,7 @@ import ScreenTimeCard from "@/components/screen-time-card";
 import StudyHeatmap from "@/components/study-heatmap";
 import StudyHoursByDayChart from "@/components/study-hours-by-day-chart";
 import { syncAndroidWidgetData } from "@/lib/android-screen-time";
+import { startAppGuideTour } from "@/lib/app-guide";
 import { triggerHaptic } from "@/lib/haptics-audio";
 import {
   addExamChapter,
@@ -514,7 +519,7 @@ export default function Dashboard() {
       setExamSyllabi(loadAllExamSyllabi(user.id));
       setDueReviews(getDueReviewItems(user.id));
       if (
-        subjectNames.length === 0 &&
+        (!resolvedProfile?.username || subjectNames.length === 0) &&
         loadedSessions.length === 0 &&
         !isOnboardingCompleted(user.id)
       ) {
@@ -1642,6 +1647,21 @@ export default function Dashboard() {
         </div>
       </section>
 
+      {currentUserId && (
+        <GettingStartedChecklist
+          userId={currentUserId}
+          username={username}
+          hasSubjects={availableSubjects.length > 0}
+          hasExamOrCustomGoal={
+            exams.length > 0 || dailyGoalMinutes !== 120 || dailyGoalMode === "exam_plan"
+          }
+          hasFirstSession={sessions.length > 0}
+          totalSessions={sessions.length}
+          onOpenSetup={() => setShowOnboarding(true)}
+          onStartTour={() => startAppGuideTour(0)}
+        />
+      )}
+
       {/* 2x2 MOBILE / 4-COL DESKTOP OVERVIEW METRICS */}
       <section className="mt-5 grid grid-cols-2 gap-3 sm:mt-7 sm:gap-4 lg:grid-cols-4">
         {stats.map((stat) => (
@@ -1868,7 +1888,10 @@ export default function Dashboard() {
           </div>
         </div>
 
-        <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-5">
+        <div
+          data-tour="daily-goal"
+          className="flex min-w-0 flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-5"
+        >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="flex flex-wrap items-center gap-2">
@@ -2105,12 +2128,14 @@ export default function Dashboard() {
         </div>
       </section>
 
-      <ScreenTimeCard
-        userId={currentUserId}
-        todayStudySeconds={todaySeconds}
-        dailyGoalSeconds={dailyGoalSeconds}
-        isPro={isPro}
-      />
+      <div data-tour="distraction-shield">
+        <ScreenTimeCard
+          userId={currentUserId}
+          todayStudySeconds={todaySeconds}
+          dailyGoalSeconds={dailyGoalSeconds}
+          isPro={isPro}
+        />
+      </div>
 
       {/* EXAM FOCUS CHECK (NEGLECTED SUBJECTS) */}
       {examFocusCheck.hasAlerts && !dismissedFocusCheck && (
@@ -3468,13 +3493,53 @@ export default function Dashboard() {
         <OnboardingWizardModal
           open={showOnboarding}
           userId={currentUserId}
+          initialUsername={username}
+          initialSubjects={availableSubjects}
           onDismiss={() => setShowOnboarding(false)}
-          onComplete={({ subjects: createdSubs, dailyGoalMinutes: newGoal, createdExam }) => {
+          onComplete={({
+            username: nextUsername,
+            subjects: createdSubs,
+            dailyGoalMinutes: newGoal,
+            dailyGoalMode: nextMode,
+            createdExam,
+            startTour,
+            openTimer,
+          }) => {
             setShowOnboarding(false);
+            if (nextUsername) {
+              setUsername(nextUsername);
+            }
             setDailyGoalMinutes(newGoal);
-            setAvailableSubjects(createdSubs);
+            setDailyGoalMode(nextMode);
+
+            const mergedNames = Array.from(
+              new Set([
+                ...availableSubjects,
+                ...createdSubs.map((s) => s.name),
+              ])
+            );
+            setAvailableSubjects(mergedNames);
+            setColorBySubject((prev) => {
+              const next = { ...prev };
+              for (const sub of createdSubs) {
+                next[sub.name] = sub.color;
+              }
+              return next;
+            });
+
             if (createdExam) {
-              window.location.reload();
+              setExams((prev) => {
+                const withoutDup = prev.filter((e) => e.id !== createdExam.id);
+                return [...withoutDup, createdExam].sort((a, b) =>
+                  a.exam_date.localeCompare(b.exam_date)
+                );
+              });
+            }
+
+            if (startTour) {
+              startAppGuideTour(0);
+            } else if (openTimer) {
+              router.push("/timer");
             }
           }}
         />

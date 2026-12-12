@@ -1,8 +1,8 @@
 {
-  "version": "1.8.0",
-  "buildCode": 28,
+  "version": "1.8.1",
+  "buildCode": 29,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Major update: Exam Syllabus checklists, Spaced-Repetition Review Queue, Stopwatch idle/AFK detection, 60-second Onboarding Wizard, Duo Accountability Streaks, Monthly Study Wrapped cards, Sync-Lock Study Rooms, in-app What's New highlights, contextual Pro previews, and R8/Play Store Android release build tooling.",
-  "releasedAt": "2026-12-12T10:08:00Z"
+  "notes": "Interactive 4-step new-user onboarding (username, colored subjects, exam hours & live goal sync), 4-stop Spotlight App Tour, First-Day Getting-Started Checklist, Settings guide replay, and fix for premature timer daily goal chime/notification.",
+  "releasedAt": "2026-12-12T10:42:00Z"
 }

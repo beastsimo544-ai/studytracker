@@ -69,6 +69,7 @@ import {
   type ProfileEffectPreference,
 } from "@/lib/profile-effects";
 import { getFastSessionUser, supabase } from "@/lib/supabase";
+import { markSocialVisited } from "@/lib/app-guide";
 
 type ProfileRow = {
   user_id: string;
@@ -1028,6 +1029,7 @@ export default function FriendsPage() {
       }
 
       activeUserId = user.id;
+      markSocialVisited(user.id);
       setCurrentUserId(user.id);
       await loadFriendsData(user.id);
     };
@@ -2350,7 +2352,10 @@ export default function FriendsPage() {
             <span>{effectsDisabled ? "Effects Off" : "Effects On"}</span>
           </button>
 
-          <div className="inline-flex h-9 shrink-0 items-center rounded-xl border border-white/10 bg-[#111113] p-1">
+          <div
+            data-tour="friends-social"
+            className="inline-flex h-9 shrink-0 items-center rounded-xl border border-white/10 bg-[#111113] p-1"
+          >
             <button
               type="button"
               onClick={() => setActiveTab("friends")}

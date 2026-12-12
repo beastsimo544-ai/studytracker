@@ -1,12 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
+import { saveDailyGoalMode, type DailyGoalMode } from "@/lib/exam-planner";
 import { triggerHaptic } from "@/lib/haptics-audio";
 import { requestNotificationPermissions } from "@/lib/notifications";
 import { sanitizeText } from "@/lib/sanitize";
 import { SUBJECT_COLOR_OPTIONS } from "@/lib/subject-colors";
 import { supabase } from "@/lib/supabase";
+
+const USERNAME_REGEX = /^[a-zA-Z0-9_]{3,24}$/;
 
 const PRESET_SUBJECTS = [
   "Mathematics",
@@ -19,12 +22,33 @@ const PRESET_SUBJECTS = [
   "Languages",
 ];
 
-const DAILY_GOAL_OPTIONS = [
+const MANUAL_GOAL_OPTIONS = [
   { minutes: 60, label: "1h / day", sub: "Light consistency" },
   { minutes: 120, label: "2h / day", sub: "Recommended" },
   { minutes: 240, label: "4h / day", sub: "Exam prep" },
   { minutes: 360, label: "6h / day", sub: "Intensive" },
 ];
+
+const EXAM_HOURS_PRESETS = [20, 40, 60, 80];
+
+export type OnboardingCreatedExam = {
+  id: number;
+  title: string;
+  subject: string | null;
+  exam_date: string;
+  target_hours: number | null;
+};
+
+export type OnboardingCompletePayload = {
+  username?: string | null;
+  profileQuote?: string | null;
+  subjects: { name: string; color: string }[];
+  dailyGoalMinutes: number;
+  dailyGoalMode: DailyGoalMode;
+  createdExam?: OnboardingCreatedExam | null;
+  startTour?: boolean;
+  openTimer?: boolean;
+};
 
 export function markOnboardingCompleted(userId: string): void {
   if (typeof window === "undefined") return;
@@ -47,25 +71,80 @@ export function isOnboardingCompleted(userId: string): boolean {
   }
 }
 
+function getDateInputOffset(daysFromToday: number): string {
+  const d = new Date();
+  d.setHours(12, 0, 0, 0);
+  d.setDate(d.getDate() + daysFromToday);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function getCalendarDaysUntil(dateStr: string): number {
+  if (!dateStr) return 0;
+  const parts = dateStr.split("-").map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return 0;
+  const target = new Date(parts[0], parts[1] - 1, parts[2]);
+  target.setHours(0, 0, 0, 0);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return Math.max(1, Math.round((target.getTime() - today.getTime()) / 86400000));
+}
+
+function formatCompactMinutes(minutes: number): string {
+  const safe = Math.max(1, Math.round(minutes));
+  const hrs = Math.floor(safe / 60);
+  const rem = safe % 60;
+  if (hrs > 0 && rem > 0) return `${hrs}h ${rem}m`;
+  if (hrs > 0) return `${hrs}h 0m`;
+  return `${rem}m`;
+}
+
+function saveLocalExamTarget(
+  userId: string,
+  examId: number,
+  targetHours: number
+): void {
+  if (typeof window === "undefined" || !Number.isFinite(targetHours) || targetHours <= 0) {
+    return;
+  }
+  try {
+    const key = `studyExamTargets_${userId}`;
+    const raw = window.localStorage.getItem(key);
+    const parsed = raw ? (JSON.parse(raw) as Record<string, number>) : {};
+    const next =
+      parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? { ...parsed }
+        : {};
+    next[String(examId)] = targetHours;
+    window.localStorage.setItem(key, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 export default function OnboardingWizardModal({
   open,
   userId,
+  initialUsername,
+  initialSubjects,
   onComplete,
   onDismiss,
 }: {
   open: boolean;
   userId: string;
-  onComplete: (payload: {
-    subjects: string[];
-    dailyGoalMinutes: number;
-    createdExam?: boolean;
-  }) => void;
+  initialUsername?: string | null;
+  initialSubjects?: string[];
+  onComplete: (payload: OnboardingCompletePayload) => void;
   onDismiss: () => void;
 }) {
   if (!open) return null;
   return (
     <OnboardingWizardContent
       userId={userId}
+      initialUsername={initialUsername}
+      initialSubjects={initialSubjects}
       onComplete={onComplete}
       onDismiss={onDismiss}
     />
@@ -74,101 +153,358 @@ export default function OnboardingWizardModal({
 
 function OnboardingWizardContent({
   userId,
+  initialUsername,
+  initialSubjects,
   onComplete,
   onDismiss,
 }: {
   userId: string;
-  onComplete: (payload: {
-    subjects: string[];
-    dailyGoalMinutes: number;
-    createdExam?: boolean;
-  }) => void;
+  initialUsername?: string | null;
+  initialSubjects?: string[];
+  onComplete: (payload: OnboardingCompletePayload) => void;
   onDismiss: () => void;
 }) {
   const { toast, refreshSchedules } = useNotifications();
-  const [step, setStep] = useState<1 | 2 | 3>(1);
-  const [selectedSubjects, setSelectedSubjects] = useState<string[]>([
-    "Mathematics",
-  ]);
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+
+  // Step 1: Account name + personal quote
+  const [usernameInput, setUsernameInput] = useState(
+    () => (initialUsername || "").trim().replace(/^@+/, "")
+  );
+  const [usernameStatus, setUsernameStatus] = useState<
+    "idle" | "checking" | "available" | "taken" | "invalid"
+  >(() =>
+    USERNAME_REGEX.test((initialUsername || "").trim().replace(/^@+/, ""))
+      ? "available"
+      : "idle"
+  );
+  const [usernameError, setUsernameError] = useState("");
+  const [personalQuote, setPersonalQuote] = useState("");
+
+  // Step 2: Subjects with colors
+  const [selectedSubjects, setSelectedSubjects] = useState<
+    Array<{ name: string; color: string }>
+  >(() => {
+    if (initialSubjects && initialSubjects.length > 0) {
+      return initialSubjects.slice(0, 8).map((name, idx) => ({
+        name,
+        color: SUBJECT_COLOR_OPTIONS[idx % SUBJECT_COLOR_OPTIONS.length].hex,
+      }));
+    }
+    return [{ name: "Mathematics", color: SUBJECT_COLOR_OPTIONS[0].hex }];
+  });
   const [customSubject, setCustomSubject] = useState("");
-  const [dailyGoalMinutes, setDailyGoalMinutes] = useState(120);
+  const [activeColorHex, setActiveColorHex] = useState(
+    SUBJECT_COLOR_OPTIONS[0].hex
+  );
+
+  // Step 3: Exam + target study hours + live goal sync
+  const [goalSetupMode, setGoalSetupMode] = useState<"exam" | "manual">("exam");
+  const [examSubject, setExamSubject] = useState("Mathematics");
   const [examTitle, setExamTitle] = useState("");
-  const [examDate, setExamDate] = useState("");
+  const [examDate, setExamDate] = useState(() => getDateInputOffset(21));
+  const [examTargetHours, setExamTargetHours] = useState(40);
+  const [autoSyncExamGoal, setAutoSyncExamGoal] = useState(true);
+  const [manualGoalMinutes, setManualGoalMinutes] = useState(120);
+
+  // Step 4: Reminders
   const [remindersEnabled, setRemindersEnabled] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
+  const cleanUsername = usernameInput.trim().replace(/^@+/, "");
+
+  useEffect(() => {
+    if (!cleanUsername) return;
+    if (!USERNAME_REGEX.test(cleanUsername)) return;
+
+    if (
+      initialUsername &&
+      cleanUsername.toLowerCase() === initialUsername.trim().toLowerCase()
+    ) {
+      return;
+    }
+
+    let active = true;
+    const timer = setTimeout(async () => {
+      setUsernameStatus("checking");
+      const { data, error } = await supabase
+        .from("profiles")
+        .select("user_id")
+        .ilike("username", cleanUsername)
+        .maybeSingle();
+
+      if (!active) return;
+      if (error) {
+        setUsernameStatus("available");
+        return;
+      }
+      if (data && data.user_id !== userId) {
+        setUsernameStatus("taken");
+        setUsernameError("That @username is already taken. Try another one.");
+      } else {
+        setUsernameStatus("available");
+        setUsernameError("");
+      }
+    }, 320);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [cleanUsername, initialUsername, userId]);
+
+  const handleUsernameChange = (nextVal: string) => {
+    setUsernameInput(nextVal);
+    setUsernameError("");
+    const cleaned = nextVal.trim().replace(/^@+/, "");
+    if (!cleaned) {
+      setUsernameStatus("idle");
+    } else if (!USERNAME_REGEX.test(cleaned)) {
+      setUsernameStatus("invalid");
+    } else if (
+      initialUsername &&
+      cleaned.toLowerCase() === initialUsername.trim().toLowerCase()
+    ) {
+      setUsernameStatus("available");
+    } else {
+      setUsernameStatus("checking");
+    }
+  };
+
+  const handleNextFromStep1 = () => {
+    if (!USERNAME_REGEX.test(cleanUsername)) {
+      setUsernameStatus("invalid");
+      setUsernameError(
+        "Use 3–24 characters: letters, numbers, or underscores."
+      );
+      return;
+    }
+    if (usernameStatus === "taken") {
+      setUsernameError("Please pick a different @username.");
+      return;
+    }
+    triggerHaptic("light");
+    setStep(2);
+  };
+
   const togglePresetSubject = (name: string) => {
     triggerHaptic("light");
-    setSelectedSubjects((prev) =>
-      prev.includes(name) ? prev.filter((s) => s !== name) : [...prev, name]
-    );
+    setSelectedSubjects((prev) => {
+      const exists = prev.some((s) => s.name === name);
+      if (exists) {
+        return prev.filter((s) => s.name !== name);
+      }
+      const nextColor =
+        SUBJECT_COLOR_OPTIONS[prev.length % SUBJECT_COLOR_OPTIONS.length].hex;
+      return [...prev, { name, color: nextColor }];
+    });
   };
 
   const addCustomSubject = () => {
     const cleaned = sanitizeText(customSubject, 60);
     if (!cleaned) return;
-    if (!selectedSubjects.includes(cleaned)) {
-      setSelectedSubjects((prev) => [...prev, cleaned]);
-    }
+    triggerHaptic("light");
+    setSelectedSubjects((prev) => {
+      if (prev.some((s) => s.name.toLowerCase() === cleaned.toLowerCase())) {
+        return prev;
+      }
+      return [...prev, { name: cleaned, color: activeColorHex }];
+    });
+    setExamSubject(cleaned);
     setCustomSubject("");
   };
 
-  const handleFinish = async () => {
+  const effectiveExamSubject = useMemo(() => {
+    if (selectedSubjects.some((s) => s.name === examSubject)) {
+      return examSubject;
+    }
+    return selectedSubjects[0]?.name || "Study";
+  }, [examSubject, selectedSubjects]);
+
+  const daysUntilExam = useMemo(() => getCalendarDaysUntil(examDate), [examDate]);
+  const safeTargetHours = Math.max(1, Math.min(500, Number(examTargetHours) || 1));
+  const syncedDailyMinutes = useMemo(() => {
+    if (daysUntilExam <= 0) return manualGoalMinutes;
+    return Math.max(
+      15,
+      Math.min(720, Math.round((safeTargetHours * 60) / daysUntilExam))
+    );
+  }, [daysUntilExam, safeTargetHours, manualGoalMinutes]);
+
+  const cleanExamTitleInput = sanitizeText(examTitle, 80);
+  const willCreateExam =
+    goalSetupMode === "exam" && Boolean(cleanExamTitleInput) && Boolean(examDate);
+  const resolvedDailyGoalMode: DailyGoalMode =
+    willCreateExam && autoSyncExamGoal ? "exam_plan" : "manual";
+  const resolvedDailyGoalMinutes =
+    resolvedDailyGoalMode === "exam_plan" ? syncedDailyMinutes : manualGoalMinutes;
+
+  const handleFinish = async (options: {
+    startTour?: boolean;
+    openTimer?: boolean;
+  }) => {
     if (isSaving) return;
     setIsSaving(true);
 
-    const subjectsToCreate =
-      selectedSubjects.length > 0 ? selectedSubjects.slice(0, 8) : ["Study"];
+    const subjectsToSave =
+      selectedSubjects.length > 0
+        ? selectedSubjects.slice(0, 8)
+        : [{ name: "Study", color: SUBJECT_COLOR_OPTIONS[0].hex }];
+
+    const cleanQuote = sanitizeText(personalQuote, 140);
+    const existingSet = new Set(
+      (initialSubjects || []).map((s) => s.trim().toLowerCase())
+    );
+    const newSubjectsToInsert = subjectsToSave.filter(
+      (s) => !existingSet.has(s.name.trim().toLowerCase())
+    );
 
     try {
-      const subjectRows = subjectsToCreate.map((name, idx) => ({
+      const profilePayload: {
+        user_id: string;
+        username?: string;
+        daily_goal_minutes: number;
+        profile_quote?: string | null;
+      } = {
         user_id: userId,
-        name,
-        color: SUBJECT_COLOR_OPTIONS[idx % SUBJECT_COLOR_OPTIONS.length].hex,
-      }));
-      const subRes = await supabase.from("subjects").insert(subjectRows);
-      if (subRes.error && subRes.error.message.includes("color")) {
-        await supabase
-          .from("subjects")
-          .insert(subjectsToCreate.map((name) => ({ user_id: userId, name })));
+        daily_goal_minutes: resolvedDailyGoalMinutes,
+      };
+      if (USERNAME_REGEX.test(cleanUsername)) {
+        profilePayload.username = cleanUsername;
+      }
+      if (cleanQuote) {
+        profilePayload.profile_quote = cleanQuote;
       }
 
-      await supabase.from("profiles").upsert(
-        {
-          user_id: userId,
-          daily_goal_minutes: dailyGoalMinutes,
-        },
-        { onConflict: "user_id" }
-      );
+      let profileRes = await supabase
+        .from("profiles")
+        .upsert(profilePayload, { onConflict: "user_id" });
 
-      let createdExam = false;
-      const cleanExamTitle = sanitizeText(examTitle, 80);
-      if (cleanExamTitle && examDate) {
-        const examRes = await supabase.from("exams").insert({
+      if (
+        profileRes.error &&
+        profileRes.error.message.includes("profile_quote")
+      ) {
+        const fallbackPayload = {
           user_id: userId,
-          title: cleanExamTitle,
-          subject: subjectsToCreate[0] ?? null,
-          exam_date: examDate,
-        });
-        if (!examRes.error) {
-          createdExam = true;
+          daily_goal_minutes: resolvedDailyGoalMinutes,
+          ...(USERNAME_REGEX.test(cleanUsername)
+            ? { username: cleanUsername }
+            : {}),
+        };
+        profileRes = await supabase
+          .from("profiles")
+          .upsert(fallbackPayload, { onConflict: "user_id" });
+      }
+
+      if (profileRes.error && profileRes.error.code === "23505") {
+        setIsSaving(false);
+        setStep(1);
+        setUsernameStatus("taken");
+        setUsernameError("That @username is already taken. Try another one.");
+        return;
+      }
+
+      if (newSubjectsToInsert.length > 0) {
+        const subRes = await supabase.from("subjects").insert(
+          newSubjectsToInsert.map((s) => ({
+            user_id: userId,
+            name: s.name,
+            color: s.color,
+          }))
+        );
+        if (subRes.error && subRes.error.message.includes("color")) {
+          await supabase.from("subjects").insert(
+            newSubjectsToInsert.map((s) => ({
+              user_id: userId,
+              name: s.name,
+            }))
+          );
         }
       }
 
+      let createdExam: OnboardingCreatedExam | null = null;
+      if (willCreateExam) {
+        const subjectForExam =
+          subjectsToSave.find((s) => s.name === effectiveExamSubject)?.name ||
+          subjectsToSave[0].name;
+
+        const fullExamRes = await supabase
+          .from("exams")
+          .insert({
+            user_id: userId,
+            title: cleanExamTitleInput,
+            subject: subjectForExam,
+            exam_date: examDate,
+            target_hours: safeTargetHours,
+          })
+          .select("id, title, subject, exam_date, target_hours")
+          .single();
+
+        if (!fullExamRes.error && fullExamRes.data) {
+          createdExam = {
+            id: Number(fullExamRes.data.id),
+            title: String(fullExamRes.data.title),
+            subject: fullExamRes.data.subject ? String(fullExamRes.data.subject) : null,
+            exam_date: String(fullExamRes.data.exam_date),
+            target_hours:
+              typeof fullExamRes.data.target_hours === "number"
+                ? fullExamRes.data.target_hours
+                : safeTargetHours,
+          };
+          saveLocalExamTarget(userId, createdExam.id, safeTargetHours);
+        } else if (
+          fullExamRes.error &&
+          fullExamRes.error.message.includes("target_hours")
+        ) {
+          const fallbackExamRes = await supabase
+            .from("exams")
+            .insert({
+              user_id: userId,
+              title: cleanExamTitleInput,
+              subject: subjectForExam,
+              exam_date: examDate,
+            })
+            .select("id, title, subject, exam_date")
+            .single();
+
+          if (!fallbackExamRes.error && fallbackExamRes.data) {
+            createdExam = {
+              id: Number(fallbackExamRes.data.id),
+              title: String(fallbackExamRes.data.title),
+              subject: fallbackExamRes.data.subject
+                ? String(fallbackExamRes.data.subject)
+                : null,
+              exam_date: String(fallbackExamRes.data.exam_date),
+              target_hours: safeTargetHours,
+            };
+            saveLocalExamTarget(userId, createdExam.id, safeTargetHours);
+          }
+        }
+      }
+
+      saveDailyGoalMode(userId, resolvedDailyGoalMode);
       markOnboardingCompleted(userId);
       refreshSchedules();
       triggerHaptic("success");
       toast.success(
-        "You're all set!",
-        `${subjectsToCreate.length} ${subjectsToCreate.length === 1 ? "subject" : "subjects"} & daily goal ready.`
+        "Workspace ready!",
+        `${formatCompactMinutes(resolvedDailyGoalMinutes)} daily goal synced.`
       );
       onComplete({
-        subjects: subjectsToCreate,
-        dailyGoalMinutes,
+        username: USERNAME_REGEX.test(cleanUsername) ? cleanUsername : undefined,
+        profileQuote: cleanQuote || null,
+        subjects: subjectsToSave,
+        dailyGoalMinutes: resolvedDailyGoalMinutes,
+        dailyGoalMode: resolvedDailyGoalMode,
         createdExam,
+        startTour: options.startTour,
+        openTimer: options.openTimer,
       });
     } catch {
-      toast.error("Setup encountered an issue", "You can customize everything anytime.");
+      toast.error(
+        "Setup encountered an issue",
+        "You can adjust everything anytime from Dashboard or Settings."
+      );
       markOnboardingCompleted(userId);
       onDismiss();
     } finally {
@@ -177,7 +513,7 @@ function OnboardingWizardContent({
   };
 
   return (
-    <div className="fixed inset-0 z-[88] flex items-center justify-center bg-black/80 p-4 backdrop-blur-md">
+    <div className="fixed inset-0 z-[88] flex items-center justify-center overflow-y-auto bg-black/80 p-4 backdrop-blur-md">
       <div
         role="dialog"
         aria-modal="true"
@@ -185,25 +521,23 @@ function OnboardingWizardContent({
         className="w-full max-w-lg overflow-hidden rounded-3xl border border-white/15 bg-[#111114] p-5 shadow-[0_28px_90px_-18px_rgba(0,0,0,0.95)] sm:p-6"
       >
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-300">
-              Quick Setup · Step {step}/3
-            </span>
-          </div>
+          <span className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-300">
+            Quick Setup · Step {step}/4
+          </span>
           <button
             type="button"
             onClick={() => {
               markOnboardingCompleted(userId);
               onDismiss();
             }}
-            className="text-xs text-white/45 hover:text-white"
+            className="text-xs text-white/45 transition hover:text-white"
           >
             Skip for now
           </button>
         </div>
 
         <div className="mt-3 flex h-1.5 w-full gap-1.5">
-          {[1, 2, 3].map((n) => (
+          {[1, 2, 3, 4].map((n) => (
             <div
               key={n}
               className={`h-full flex-1 rounded-full transition ${
@@ -213,136 +547,205 @@ function OnboardingWizardContent({
           ))}
         </div>
 
+        {/* STEP 1: CLAIM ACCOUNT USERNAME */}
         {step === 1 && (
           <div className="mt-5">
             <h2 className="text-lg font-bold text-white sm:text-xl">
-              What are you studying?
+              Claim your study name
             </h2>
             <p className="mt-1 text-xs text-white/55">
-              Pick 1 or more subjects to track and color-code your hours.
+              Friends find you by your <span className="text-white/80">@username</span> on leaderboards, Duo streaks, and Study Rooms.
             </p>
 
-            <div className="mt-4 flex flex-wrap gap-2">
-              {PRESET_SUBJECTS.map((name) => {
-                const selected = selectedSubjects.includes(name);
-                return (
-                  <button
-                    key={name}
-                    type="button"
-                    onClick={() => togglePresetSubject(name)}
-                    className={`rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
-                      selected
-                        ? "border-emerald-400/55 bg-emerald-500/20 text-emerald-100"
-                        : "border-white/12 bg-[#09090b] text-white/70 hover:border-white/25 hover:text-white"
+            <div className="mt-4 space-y-3">
+              <div>
+                <div className="flex items-center justify-between">
+                  <label className="text-[11px] font-medium text-white/70">
+                    Account Username
+                  </label>
+                  <span
+                    className={`text-[11px] font-medium ${
+                      usernameStatus === "available"
+                        ? "text-emerald-300"
+                        : usernameStatus === "taken" ||
+                            usernameStatus === "invalid"
+                          ? "text-rose-300"
+                          : "text-white/45"
                     }`}
                   >
-                    {selected ? "✓ " : "+ "}
-                    {name}
-                  </button>
-                );
-              })}
-            </div>
+                    {usernameStatus === "checking" && "Checking availability..."}
+                    {usernameStatus === "available" && "Available ✓"}
+                    {usernameStatus === "taken" && "Already taken"}
+                    {usernameStatus === "invalid" && "3–24 chars (a-z, 0-9, _)"}
+                  </span>
+                </div>
+                <div className="mt-1.5 flex h-11 items-center rounded-xl border border-white/15 bg-[#09090b] px-3 focus-within:border-emerald-400/50">
+                  <span className="mr-1.5 text-sm font-semibold text-white/40">
+                    @
+                  </span>
+                  <input
+                    type="text"
+                    value={usernameInput}
+                    onChange={(e) => handleUsernameChange(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleNextFromStep1();
+                      }
+                    }}
+                    maxLength={24}
+                    placeholder="e.g. alex_med"
+                    className="h-full min-w-0 flex-1 bg-transparent text-sm text-white outline-none placeholder:text-white/30"
+                  />
+                </div>
+                {usernameError && (
+                  <p className="mt-1.5 text-[11px] text-rose-300">
+                    {usernameError}
+                  </p>
+                )}
+              </div>
 
-            {selectedSubjects
-              .filter((s) => !PRESET_SUBJECTS.includes(s))
-              .map((custom) => (
-                <button
-                  key={custom}
-                  type="button"
-                  onClick={() => togglePresetSubject(custom)}
-                  className="mr-2 mt-2 inline-flex rounded-xl border border-emerald-400/55 bg-emerald-500/20 px-3 py-1.5 text-xs font-medium text-emerald-100"
-                >
-                  ✓ {custom}
-                </button>
-              ))}
+              <div>
+                <label className="text-[11px] font-medium text-white/70">
+                  Personal profile quote (optional)
+                </label>
+                <input
+                  type="text"
+                  value={personalQuote}
+                  onChange={(e) => setPersonalQuote(e.target.value)}
+                  maxLength={140}
+                  placeholder="e.g. Consistency beats intensity."
+                  className="mt-1.5 h-10 w-full rounded-xl border border-white/12 bg-[#09090b] px-3 text-xs text-white outline-none placeholder:text-white/30 focus:border-white/30"
+                />
+              </div>
 
-            <div className="mt-3 flex gap-2">
-              <input
-                type="text"
-                value={customSubject}
-                onChange={(e) => setCustomSubject(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    addCustomSubject();
-                  }
-                }}
-                placeholder="Or type a custom course (e.g. Organic Chem)..."
-                className="h-9 flex-1 rounded-xl border border-white/12 bg-[#09090b] px-3 text-xs text-white outline-none focus:border-white/30"
-              />
-              <button
-                type="button"
-                onClick={addCustomSubject}
-                className="h-9 rounded-xl border border-white/15 bg-white/[0.05] px-3 text-xs font-semibold text-white hover:bg-white/10"
-              >
-                Add
-              </button>
+              {cleanUsername && (
+                <div className="flex items-center gap-2.5 rounded-xl border border-white/[0.08] bg-[#09090b] p-2.5">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-500/20 text-xs font-bold uppercase text-emerald-200">
+                    {cleanUsername[0]}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-semibold text-white">
+                      @{cleanUsername}
+                    </p>
+                    <p className="truncate text-[11px] text-white/45">
+                      {personalQuote.trim() || "Ready to start tracking"}
+                    </p>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="mt-6 flex justify-end">
               <button
                 type="button"
-                onClick={() => setStep(2)}
+                onClick={handleNextFromStep1}
                 className="h-10 rounded-xl bg-white px-5 text-xs font-semibold text-black transition hover:bg-white/90"
               >
-                Next: Goal &amp; Exam &rarr;
+                Next: Subjects &rarr;
               </button>
             </div>
           </div>
         )}
 
+        {/* STEP 2: SUBJECTS & COLORS */}
         {step === 2 && (
           <div className="mt-5">
             <h2 className="text-lg font-bold text-white sm:text-xl">
-              Daily goal &amp; next exam
+              Create your subjects
             </h2>
             <p className="mt-1 text-xs text-white/55">
-              We&apos;ll pace your daily target automatically if you add an exam.
+              Pick or add the courses you&apos;re studying. You can tie exams to them next.
             </p>
 
-            <div className="mt-4 grid grid-cols-2 gap-2">
-              {DAILY_GOAL_OPTIONS.map((opt) => {
-                const active = dailyGoalMinutes === opt.minutes;
+            <div className="mt-4 flex flex-wrap gap-2">
+              {PRESET_SUBJECTS.map((name) => {
+                const match = selectedSubjects.find((s) => s.name === name);
                 return (
                   <button
-                    key={opt.minutes}
+                    key={name}
                     type="button"
-                    onClick={() => {
-                      triggerHaptic("light");
-                      setDailyGoalMinutes(opt.minutes);
-                    }}
-                    className={`rounded-xl border p-3 text-left transition ${
-                      active
-                        ? "border-emerald-400/55 bg-emerald-500/15"
-                        : "border-white/10 bg-[#09090b] hover:border-white/25"
+                    onClick={() => togglePresetSubject(name)}
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                      match
+                        ? "border-emerald-400/55 bg-emerald-500/20 text-emerald-100"
+                        : "border-white/12 bg-[#09090b] text-white/70 hover:border-white/25 hover:text-white"
                     }`}
                   >
-                    <p className="text-sm font-bold text-white">{opt.label}</p>
-                    <p className="mt-0.5 text-[11px] text-white/50">{opt.sub}</p>
+                    {match && (
+                      <span
+                        className="h-2 w-2 rounded-full"
+                        style={{ backgroundColor: match.color }}
+                      />
+                    )}
+                    <span>{match ? "✓" : "+"}</span>
+                    <span>{name}</span>
                   </button>
                 );
               })}
             </div>
 
-            <div className="mt-4 rounded-xl border border-white/[0.08] bg-[#09090b] p-3">
-              <p className="text-xs font-semibold text-white/80">
-                Pin your next exam (optional)
-              </p>
-              <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            {selectedSubjects.some((s) => !PRESET_SUBJECTS.includes(s.name)) && (
+              <div className="mt-2.5 flex flex-wrap gap-2">
+                {selectedSubjects
+                  .filter((s) => !PRESET_SUBJECTS.includes(s.name))
+                  .map((custom) => (
+                    <button
+                      key={custom.name}
+                      type="button"
+                      onClick={() => togglePresetSubject(custom.name)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/55 bg-emerald-500/20 px-3 py-1.5 text-xs font-medium text-emerald-100"
+                    >
+                      <span
+                        className="h-2 w-2 rounded-full"
+                        style={{ backgroundColor: custom.color }}
+                      />
+                      <span>{custom.name}</span>
+                      <span className="text-white/60">×</span>
+                    </button>
+                  ))}
+              </div>
+            )}
+
+            <div className="mt-3 rounded-xl border border-white/[0.08] bg-[#09090b] p-3">
+              <div className="flex gap-2">
                 <input
                   type="text"
-                  value={examTitle}
-                  onChange={(e) => setExamTitle(e.target.value)}
-                  placeholder="e.g. Midterm Exam"
-                  maxLength={80}
-                  className="h-9 rounded-lg border border-white/12 bg-[#111113] px-3 text-xs text-white outline-none"
+                  value={customSubject}
+                  onChange={(e) => setCustomSubject(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      addCustomSubject();
+                    }
+                  }}
+                  placeholder="Custom subject (e.g. Organic Chem)..."
+                  className="h-9 min-w-0 flex-1 rounded-lg border border-white/12 bg-[#111113] px-3 text-xs text-white outline-none focus:border-white/30"
                 />
-                <input
-                  type="date"
-                  value={examDate}
-                  onChange={(e) => setExamDate(e.target.value)}
-                  className="h-9 rounded-lg border border-white/12 bg-[#111113] px-3 text-xs text-white outline-none"
-                />
+                <button
+                  type="button"
+                  onClick={addCustomSubject}
+                  className="h-9 shrink-0 rounded-lg border border-white/15 bg-white/[0.06] px-3 text-xs font-semibold text-white hover:bg-white/10"
+                >
+                  Add
+                </button>
+              </div>
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 text-[10px] text-white/45">Color:</span>
+                {SUBJECT_COLOR_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.hex}
+                    type="button"
+                    onClick={() => setActiveColorHex(opt.hex)}
+                    aria-label={opt.label}
+                    className={`h-5 w-5 rounded-full transition ${
+                      activeColorHex === opt.hex
+                        ? "ring-2 ring-white ring-offset-2 ring-offset-[#09090b]"
+                        : "opacity-75 hover:opacity-100"
+                    }`}
+                    style={{ backgroundColor: opt.hex }}
+                  />
+                ))}
               </div>
             </div>
 
@@ -356,22 +759,237 @@ function OnboardingWizardContent({
               </button>
               <button
                 type="button"
-                onClick={() => setStep(3)}
+                onClick={() => {
+                  if (selectedSubjects.length === 0) {
+                    setSelectedSubjects([
+                      { name: "Study", color: SUBJECT_COLOR_OPTIONS[0].hex },
+                    ]);
+                    setExamSubject("Study");
+                  } else {
+                    setExamSubject(selectedSubjects[0].name);
+                  }
+                  triggerHaptic("light");
+                  setStep(3);
+                }}
                 className="h-10 rounded-xl bg-white px-5 text-xs font-semibold text-black transition hover:bg-white/90"
               >
-                Next: Reminders &rarr;
+                Next: Exam &amp; Goal Sync &rarr;
               </button>
             </div>
           </div>
         )}
 
+        {/* STEP 3: EXAM + STUDY HOURS + LIVE DAILY GOAL SYNC */}
         {step === 3 && (
           <div className="mt-5">
             <h2 className="text-lg font-bold text-white sm:text-xl">
-              Stay consistent every day
+              Set exam &amp; sync your daily goal
             </h2>
             <p className="mt-1 text-xs text-white/55">
-              Enable study reminders to keep your streak alive and count down to exam day.
+              Tell us when your exam is and how many hours you want to put in — we&apos;ll pace your daily goal automatically.
+            </p>
+
+            <div className="mt-3 grid grid-cols-2 gap-1.5 rounded-xl border border-white/10 bg-[#09090b] p-1">
+              <button
+                type="button"
+                onClick={() => setGoalSetupMode("exam")}
+                className={`h-8 rounded-lg text-xs font-semibold transition ${
+                  goalSetupMode === "exam"
+                    ? "bg-emerald-400 text-black"
+                    : "text-white/60 hover:text-white"
+                }`}
+              >
+                Exam + Auto-Sync
+              </button>
+              <button
+                type="button"
+                onClick={() => setGoalSetupMode("manual")}
+                className={`h-8 rounded-lg text-xs font-semibold transition ${
+                  goalSetupMode === "manual"
+                    ? "bg-white text-black"
+                    : "text-white/60 hover:text-white"
+                }`}
+              >
+                Manual Daily Goal
+              </button>
+            </div>
+
+            {goalSetupMode === "exam" ? (
+              <div className="mt-3 space-y-3">
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <div>
+                    <label className="text-[11px] font-medium text-white/65">
+                      Subject
+                    </label>
+                    <select
+                      value={effectiveExamSubject}
+                      onChange={(e) => setExamSubject(e.target.value)}
+                      className="mt-1 h-9 w-full rounded-lg border border-white/12 bg-[#09090b] px-2.5 text-xs text-white outline-none"
+                    >
+                      {selectedSubjects.map((s) => (
+                        <option key={s.name} value={s.name} className="bg-[#111114]">
+                          {s.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-medium text-white/65">
+                      Exam Name
+                    </label>
+                    <input
+                      type="text"
+                      value={examTitle}
+                      onChange={(e) => setExamTitle(e.target.value)}
+                      placeholder="e.g. Midterm / Final"
+                      maxLength={80}
+                      className="mt-1 h-9 w-full rounded-lg border border-white/12 bg-[#09090b] px-3 text-xs text-white outline-none focus:border-white/30"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <div>
+                    <label className="text-[11px] font-medium text-white/65">
+                      Exam Date
+                    </label>
+                    <input
+                      type="date"
+                      min={getDateInputOffset(1)}
+                      value={examDate}
+                      onChange={(e) => setExamDate(e.target.value)}
+                      className="mt-1 h-9 w-full rounded-lg border border-white/12 bg-[#09090b] px-3 text-xs text-white outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-medium text-white/65">
+                      Total Target Study Hours
+                    </label>
+                    <div className="mt-1 flex items-center gap-1.5">
+                      {EXAM_HOURS_PRESETS.map((hrs) => (
+                        <button
+                          key={hrs}
+                          type="button"
+                          onClick={() => setExamTargetHours(hrs)}
+                          className={`h-9 flex-1 rounded-lg border text-xs font-semibold transition ${
+                            examTargetHours === hrs
+                              ? "border-emerald-400/55 bg-emerald-500/20 text-emerald-200"
+                              : "border-white/12 bg-[#09090b] text-white/65 hover:text-white"
+                          }`}
+                        >
+                          {hrs}h
+                        </button>
+                      ))}
+                      <input
+                        type="number"
+                        min={1}
+                        max={500}
+                        value={examTargetHours}
+                        onChange={(e) =>
+                          setExamTargetHours(
+                            Math.max(1, Math.min(500, Number(e.target.value) || 1))
+                          )
+                        }
+                        aria-label="Custom exam study hours"
+                        className="h-9 w-16 rounded-lg border border-white/12 bg-[#09090b] px-2 text-center text-xs font-semibold text-white outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="text-[11px] font-semibold text-emerald-200">
+                        Live Goal Sync Preview
+                      </p>
+                      <p className="mt-0.5 text-xs text-white/85">
+                        {daysUntilExam} {daysUntilExam === 1 ? "day" : "days"} left &middot;{" "}
+                        {safeTargetHours}h target &rarr;{" "}
+                        <span className="font-bold text-emerald-300">
+                          {formatCompactMinutes(syncedDailyMinutes)} / day
+                        </span>
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={autoSyncExamGoal}
+                      onClick={() => setAutoSyncExamGoal((prev) => !prev)}
+                      className={`shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                        autoSyncExamGoal
+                          ? "border-emerald-400/50 bg-emerald-400 text-black"
+                          : "border-white/15 bg-[#09090b] text-white/65"
+                      }`}
+                    >
+                      {autoSyncExamGoal ? "Auto-Sync On ✓" : "Auto-Sync Off"}
+                    </button>
+                  </div>
+                  {!cleanExamTitleInput && (
+                    <p className="mt-1.5 text-[11px] text-amber-200/80">
+                      Enter an exam name above to create &amp; sync this exam, or switch to Manual Daily Goal.
+                    </p>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="mt-3 space-y-3">
+                <div className="grid grid-cols-2 gap-2">
+                  {MANUAL_GOAL_OPTIONS.map((opt) => {
+                    const active = manualGoalMinutes === opt.minutes;
+                    return (
+                      <button
+                        key={opt.minutes}
+                        type="button"
+                        onClick={() => {
+                          triggerHaptic("light");
+                          setManualGoalMinutes(opt.minutes);
+                        }}
+                        className={`rounded-xl border p-3 text-left transition ${
+                          active
+                            ? "border-emerald-400/55 bg-emerald-500/15"
+                            : "border-white/10 bg-[#09090b] hover:border-white/25"
+                        }`}
+                      >
+                        <p className="text-sm font-bold text-white">{opt.label}</p>
+                        <p className="mt-0.5 text-[11px] text-white/50">{opt.sub}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="mt-6 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setStep(2)}
+                className="h-10 rounded-xl border border-white/15 px-4 text-xs font-medium text-white/75 hover:text-white"
+              >
+                &larr; Back
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic("light");
+                  setStep(4);
+                }}
+                className="h-10 rounded-xl bg-white px-5 text-xs font-semibold text-black transition hover:bg-white/90"
+              >
+                Next: Reminders &amp; Tour &rarr;
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* STEP 4: REMINDERS + LAUNCH TOUR */}
+        {step === 4 && (
+          <div className="mt-5">
+            <h2 className="text-lg font-bold text-white sm:text-xl">
+              Almost ready — stay consistent!
+            </h2>
+            <p className="mt-1 text-xs text-white/55">
+              Turn on daily reminders so you never miss your study target or exam countdown.
             </p>
 
             <div className="mt-4 rounded-2xl border border-white/[0.08] bg-[#09090b] p-4">
@@ -381,7 +999,7 @@ function OnboardingWizardContent({
                     Daily Study &amp; Exam Alerts
                   </p>
                   <p className="mt-0.5 text-[11px] text-white/50">
-                    Can be customized or turned off anytime in Settings.
+                    Customize or turn off anytime in Settings.
                   </p>
                 </div>
                 <button
@@ -405,22 +1023,48 @@ function OnboardingWizardContent({
               </div>
             </div>
 
-            <div className="mt-6 flex items-center justify-between gap-2">
+            <div className="mt-3 flex flex-wrap gap-1.5 text-[11px]">
+              {cleanUsername && (
+                <span className="rounded-full border border-white/12 bg-[#09090b] px-2.5 py-1 text-white/80">
+                  @{cleanUsername}
+                </span>
+              )}
+              <span className="rounded-full border border-white/12 bg-[#09090b] px-2.5 py-1 text-white/80">
+                {selectedSubjects.length}{" "}
+                {selectedSubjects.length === 1 ? "subject" : "subjects"}
+              </span>
+              <span className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1 font-semibold text-emerald-200">
+                Goal: {formatCompactMinutes(resolvedDailyGoalMinutes)}/day{" "}
+                {resolvedDailyGoalMode === "exam_plan" ? "(Exam Synced)" : ""}
+              </span>
+            </div>
+
+            <div className="mt-6 flex flex-wrap items-center justify-between gap-2">
               <button
                 type="button"
-                onClick={() => setStep(2)}
+                onClick={() => setStep(3)}
                 className="h-10 rounded-xl border border-white/15 px-4 text-xs font-medium text-white/75 hover:text-white"
               >
                 &larr; Back
               </button>
-              <button
-                type="button"
-                disabled={isSaving}
-                onClick={() => void handleFinish()}
-                className="h-10 rounded-xl bg-emerald-400 px-5 text-xs font-bold text-black transition hover:bg-emerald-300 disabled:opacity-50"
-              >
-                {isSaving ? "Saving..." : "Start Studying →"}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={() => void handleFinish({ startTour: false, openTimer: true })}
+                  className="h-10 rounded-xl border border-white/15 px-3.5 text-xs font-semibold text-white/85 transition hover:border-white/30 hover:text-white disabled:opacity-50"
+                >
+                  Start Studying
+                </button>
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={() => void handleFinish({ startTour: true })}
+                  className="h-10 rounded-xl bg-emerald-400 px-4 text-xs font-bold text-black transition hover:bg-emerald-300 disabled:opacity-50"
+                >
+                  {isSaving ? "Saving..." : "Take 30s App Tour →"}
+                </button>
+              </div>
             </div>
           </div>
         )}

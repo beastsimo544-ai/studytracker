@@ -81,6 +81,7 @@ import {
   getPhilosopherQuoteForSlot,
 } from "@/lib/philosopher-quotes";
 import { CURRENT_APP_VERSION } from "@/lib/app-version";
+import { startAppGuideTour } from "@/lib/app-guide";
 import { openWhatsNewModal } from "@/lib/changelog";
 import { SITE_URL } from "@/lib/site-config";
 import { supabase } from "@/lib/supabase";
@@ -1884,6 +1885,13 @@ export default function SettingsPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => startAppGuideTour(0)}
+                className="h-8 rounded-xl border border-emerald-400/35 bg-emerald-500/12 px-3 text-xs font-medium text-emerald-200 transition hover:bg-emerald-500/22"
+              >
+                Replay App Guide 🧭
+              </button>
               <button
                 type="button"
                 onClick={openWhatsNewModal}

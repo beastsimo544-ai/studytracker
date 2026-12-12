@@ -102,6 +102,27 @@ type PomodoroPhase = "focus" | "break";
 type TimerDirection = "count_up" | "count_down";
 
 const TIMER_DIRECTION_STORAGE_KEY = "studytracker_timer_direction_v1";
+const DAILY_GOAL_CACHE_PREFIX = "studytracker_daily_goal_cache_v1_";
+const DAILY_GOAL_CELEBRATED_KEY = "studytracker_daily_goal_celebrated_v1";
+const SUBJECT_GOAL_CELEBRATED_KEY = "studytracker_subject_goal_celebrated_v1";
+
+function readStoredString(key: string): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredString(key: string, value: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 function toLocalDayKey(date: Date): string {
   const year = date.getFullYear();
@@ -380,6 +401,7 @@ export default function TimerPage() {
   const [pomodoroDirection, setPomodoroDirection] =
     useState<TimerDirection>("count_down");
   const [dailyGoalMinutes, setDailyGoalMinutes] = useState(120);
+  const [hasLoadedGoalData, setHasLoadedGoalData] = useState(false);
   const [todayPriorSeconds, setTodayPriorSeconds] = useState(0);
   const [exams, setExams] = useState<ExamPlanInput[]>([]);
   const [examPlannerPrefs, setExamPlannerPrefs] = useState<ExamPlannerPrefs>(
@@ -1061,7 +1083,18 @@ export default function TimerPage() {
           setSelectedSubject(publicSubjects[0]);
         }
 
+        setHasLoadedGoalData(true);
         return;
+      }
+
+      const rawCachedGoal = readStoredString(
+        `${DAILY_GOAL_CACHE_PREFIX}${user.id}`
+      );
+      const cachedGoalMinutes = rawCachedGoal ? Number(rawCachedGoal) : NaN;
+      const hasValidCachedGoal =
+        Number.isFinite(cachedGoalMinutes) && cachedGoalMinutes > 0;
+      if (hasValidCachedGoal) {
+        setDailyGoalMinutes(cachedGoalMinutes);
       }
 
       setExamPlannerPrefs(loadExamPlannerPrefs(user.id));
@@ -1098,6 +1131,10 @@ export default function TimerPage() {
         profileGoalRes.data.daily_goal_minutes > 0
       ) {
         setDailyGoalMinutes(profileGoalRes.data.daily_goal_minutes);
+        writeStoredString(
+          `${DAILY_GOAL_CACHE_PREFIX}${user.id}`,
+          String(profileGoalRes.data.daily_goal_minutes)
+        );
       }
 
       if (!allSessRes.error && Array.isArray(allSessRes.data)) {
@@ -1188,6 +1225,10 @@ export default function TimerPage() {
         } catch {
           // Ignore malformed local exam cache
         }
+      }
+
+      if (!profileGoalRes.error || hasValidCachedGoal) {
+        setHasLoadedGoalData(true);
       }
 
       let subjectRows: { name: string; color?: string | null }[] = [];
@@ -1542,9 +1583,15 @@ export default function TimerPage() {
             });
 
             if (report) {
+              const resolvedGoalMinutes = Math.max(
+                1,
+                Math.round(report.dailyGoalSeconds / 60)
+              );
               setTodayPriorSeconds(report.todayStudySeconds);
-              setDailyGoalMinutes(
-                Math.max(1, Math.round(report.dailyGoalSeconds / 60))
+              setDailyGoalMinutes(resolvedGoalMinutes);
+              writeStoredString(
+                `${DAILY_GOAL_CACHE_PREFIX}${user.id}`,
+                String(resolvedGoalMinutes)
               );
               setSessionReport({
                 ...report,
@@ -2039,9 +2086,15 @@ export default function TimerPage() {
       });
 
       if (report) {
+        const resolvedGoalMinutes = Math.max(
+          1,
+          Math.round(report.dailyGoalSeconds / 60)
+        );
         setTodayPriorSeconds(report.todayStudySeconds);
-        setDailyGoalMinutes(
-          Math.max(1, Math.round(report.dailyGoalSeconds / 60))
+        setDailyGoalMinutes(resolvedGoalMinutes);
+        writeStoredString(
+          `${DAILY_GOAL_CACHE_PREFIX}${user.id}`,
+          String(resolvedGoalMinutes)
         );
         setSessionReport({
           ...report,
@@ -2121,18 +2174,22 @@ export default function TimerPage() {
   };
 
   useEffect(() => {
+    if (!hasHydrated || !hasLoadedGoalData) return;
     if (!isDailyGoalReached) {
       dailyGoalCelebratedRef.current = false;
       return;
     }
 
+    const celebrationKey = `${todayDayKey}:${dailyGoalSeconds}`;
     if (
       timerMode === "stopwatch" &&
       isRunning &&
       remainingDailyGoalBeforeSession > 0 &&
-      !dailyGoalCelebratedRef.current
+      !dailyGoalCelebratedRef.current &&
+      readStoredString(DAILY_GOAL_CELEBRATED_KEY) !== celebrationKey
     ) {
       dailyGoalCelebratedRef.current = true;
+      writeStoredString(DAILY_GOAL_CELEBRATED_KEY, celebrationKey);
       playCompletionChime();
       toast.success(
         "🎯 Daily study goal reached!",
@@ -2140,6 +2197,10 @@ export default function TimerPage() {
       );
     }
   }, [
+    hasHydrated,
+    hasLoadedGoalData,
+    todayDayKey,
+    dailyGoalSeconds,
     timerMode,
     isRunning,
     isDailyGoalReached,
@@ -2148,6 +2209,7 @@ export default function TimerPage() {
   ]);
 
   useEffect(() => {
+    if (!hasHydrated || !hasLoadedGoalData) return;
     if (!hasSubjectGoal || !isSubjectGoalReached) {
       if (!isSubjectGoalReached) {
         subjectGoalCelebratedRef.current = null;
@@ -2155,13 +2217,16 @@ export default function TimerPage() {
       return;
     }
 
+    const subjectCelebrationKey = `${todayDayKey}:${selectedSubject}:${subjectGoalSeconds}`;
     if (
       timerMode === "stopwatch" &&
       isRunning &&
       remainingSubjectGoalBeforeSession > 0 &&
-      subjectGoalCelebratedRef.current !== selectedSubject
+      subjectGoalCelebratedRef.current !== selectedSubject &&
+      readStoredString(SUBJECT_GOAL_CELEBRATED_KEY) !== subjectCelebrationKey
     ) {
       subjectGoalCelebratedRef.current = selectedSubject;
+      writeStoredString(SUBJECT_GOAL_CELEBRATED_KEY, subjectCelebrationKey);
       playCompletionChime();
       toast.success(
         `🎯 ${selectedSubject} goal reached!`,
@@ -2169,6 +2234,10 @@ export default function TimerPage() {
       );
     }
   }, [
+    hasHydrated,
+    hasLoadedGoalData,
+    todayDayKey,
+    subjectGoalSeconds,
     timerMode,
     isRunning,
     hasSubjectGoal,
@@ -3048,7 +3117,10 @@ export default function TimerPage() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div
+          data-tour="timer-controls"
+          className="flex flex-wrap items-center gap-2"
+        >
           {pipSupported && (
             <button
               type="button"
