@@ -53,6 +53,7 @@ const FriendsActivityFeed = dynamic(
 import { isProfileRowPro } from "@/lib/billing";
 import { evaluateAchievements, type Achievement } from "@/lib/achievements";
 import { notifyAvatarUpdated, resizeAvatarFile } from "@/lib/avatar";
+import { uploadImageDataUrlToStorage } from "@/lib/media-storage";
 import {
   encodeDailyChampionQuote,
   parseDailyChampionQuote,
@@ -1128,7 +1129,7 @@ export default function FriendsPage() {
       if (activeUserId && document.visibilityState !== "hidden") {
         void loadFriendsData(activeUserId);
       }
-    }, 60000);
+    }, 180000);
 
     const channel = supabase
       .channel(
@@ -1444,15 +1445,20 @@ export default function FriendsPage() {
       setIsSavingAvatar(true);
       setUsernameMessage("Uploading photo...");
       const dataUrl = await resizeAvatarFile(file);
+      const storedUrl = await uploadImageDataUrlToStorage(
+        currentUserId,
+        "avatar",
+        dataUrl
+      );
 
       const res = hasProfileRow
         ? await supabase
             .from("profiles")
-            .update({ avatar_url: dataUrl })
+            .update({ avatar_url: storedUrl })
             .eq("user_id", currentUserId)
         : await supabase.from("profiles").insert({
             user_id: currentUserId,
-            avatar_url: dataUrl,
+            avatar_url: storedUrl,
             daily_goal_minutes: dailyGoalMinutes,
           });
 
@@ -1470,8 +1476,8 @@ export default function FriendsPage() {
       }
 
       setHasProfileRow(true);
-      setMyAvatarUrl(dataUrl);
-      notifyAvatarUpdated(dataUrl);
+      setMyAvatarUrl(storedUrl);
+      notifyAvatarUpdated(storedUrl);
       setUsernameMessage("");
       toast.success("Profile picture updated!");
       await loadFriendsData(currentUserId);
@@ -1794,9 +1800,16 @@ export default function FriendsPage() {
     if (!currentUserId || isSavingQuote) return false;
     setIsSavingQuote(true);
 
+    const finalImageUrl = draftQuote.imageUrl
+      ? await uploadImageDataUrlToStorage(
+          currentUserId,
+          "quote",
+          draftQuote.imageUrl
+        )
+      : null;
     const payloadQuote = encodeDailyChampionQuote(
       draftQuote.text,
-      draftQuote.imageUrl
+      finalImageUrl
     );
     const { error } = await supabase
       .from("profiles")
@@ -1833,9 +1846,16 @@ export default function FriendsPage() {
     if (!currentUserId || isSavingQuote) return false;
     setIsSavingQuote(true);
 
+    const finalImageUrl = draftQuote.imageUrl
+      ? await uploadImageDataUrlToStorage(
+          currentUserId,
+          "quote",
+          draftQuote.imageUrl
+        )
+      : null;
     const payloadQuote = encodeDailyChampionQuote(
       draftQuote.text,
-      draftQuote.imageUrl
+      finalImageUrl
     );
     const { error } = await supabase
       .from("study_groups")

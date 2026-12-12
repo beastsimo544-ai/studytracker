@@ -120,10 +120,8 @@ import {
   loadSavedProTheme,
   saveAndApplyProTheme,
 } from "@/lib/pro-theme";
-import {
-  hydrateCloudPreferences,
-  scheduleCloudPreferencesPush,
-} from "@/lib/cloud-prefs-sync";
+import { hydrateCloudPreferences, scheduleCloudPreferencesPush } from "@/lib/cloud-prefs-sync";
+import { migrateOwnBase64MediaToStorage } from "@/lib/media-storage";
 import { LOCAL_PREF_CHANGED_EVENT } from "@/lib/pref-sync-signal";
 import { getUpcomingBlockWithinMinutes } from "@/lib/time-blocks";
 import { getFastSessionUser, supabase } from "@/lib/supabase";
@@ -2779,8 +2777,9 @@ export default function NotificationProvider({
       });
 
       void hydrateCloudPreferences(uid);
+      void migrateOwnBase64MediaToStorage(uid);
 
-      // Lightweight fallback check every 45s while app is open in foreground
+      // Lightweight fallback check every 3m while app is open in foreground (Realtime handles instant events)
       friendLivePollInterval = window.setInterval(() => {
         if (
           isUnmounted ||
@@ -2796,22 +2795,12 @@ export default function NotificationProvider({
         const friendIds = Array.from(acceptedFriendIdsRef.current);
 
         const pollProfiles = async () => {
-          const fullRes = await supabase
+          const resolvedRes = await supabase
             .from("profiles")
             .select(
-              "user_id, username, studying_subject, studying_started_at, champion_quote"
+              "user_id, username, studying_subject, studying_started_at"
             )
             .in("user_id", friendIds);
-
-          const resolvedRes =
-            fullRes.error && fullRes.error.message.includes("champion_quote")
-              ? await supabase
-                  .from("profiles")
-                  .select(
-                    "user_id, username, studying_subject, studying_started_at"
-                  )
-                  .in("user_id", friendIds)
-              : fullRes;
 
           if (!resolvedRes.data || isUnmounted || gen !== setupGeneration) {
             return;
@@ -2822,16 +2811,14 @@ export default function NotificationProvider({
             username?: string | null;
             studying_subject?: string | null;
             studying_started_at?: string | null;
-            champion_quote?: string | null;
           }>) {
             void notifyFriendStartedStudying(row);
-            void notifyFriendChampionQuote(row);
           }
         };
 
         void pollProfiles();
         void pollFriendsSessionsAndRank(friendIds);
-      }, 45000);
+      }, 180000);
     };
 
     const init = async () => {

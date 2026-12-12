@@ -83,9 +83,14 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
   const [nowMs, setNowMs] = useState(0);
 
   const friendIdsRef = useRef<Set<string>>(new Set());
+  const profileMetaCacheRef = useRef<
+    Map<string, { username: string; avatarUrl: string | null; isPro: boolean }>
+  >(new Map());
+  const lastFetchAtRef = useRef<number>(0);
 
   const loadLiveFriends = useCallback(async () => {
     if (!userId) return;
+    lastFetchAtRef.current = Date.now();
 
     try {
       const { data: friendshipRows, error: friendshipError } = await supabase
@@ -120,47 +125,67 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
         return;
       }
 
-      let profileRows: RawProfileRow[] | null = null;
-      const fullRes = await supabase
+      // Lightweight status query — excludes heavy avatar_url blobs on every poll
+      const statusRes = await supabase
         .from("profiles")
-        .select(
-          "user_id, username, avatar_url, studying_subject, studying_started_at, plan, is_comped, premium_expires_at"
-        )
+        .select("user_id, studying_subject, studying_started_at")
         .in("user_id", uniqueFriendIds)
         .not("studying_started_at", "is", null);
 
-      if (fullRes.error) {
-        const fallbackRes = await supabase
+      const now = Date.now();
+      const liveRows = (
+        (!statusRes.error && Array.isArray(statusRes.data)
+          ? (statusRes.data as RawProfileRow[])
+          : []) as RawProfileRow[]
+      ).filter((row) => {
+        const subject = (row.studying_subject || "").trim();
+        return Boolean(
+          subject && isActiveSession(row.studying_started_at, now)
+        );
+      });
+
+      const missingMetaIds = liveRows
+        .map((r) => r.user_id)
+        .filter((id) => !profileMetaCacheRef.current.has(id));
+
+      if (missingMetaIds.length > 0) {
+        const fullMetaRes = await supabase
           .from("profiles")
           .select(
-            "user_id, username, avatar_url, studying_subject, studying_started_at"
+            "user_id, username, avatar_url, plan, is_comped, premium_expires_at"
           )
-          .in("user_id", uniqueFriendIds)
-          .not("studying_started_at", "is", null);
+          .in("user_id", missingMetaIds);
 
-        if (!fallbackRes.error && Array.isArray(fallbackRes.data)) {
-          profileRows = fallbackRes.data as RawProfileRow[];
+        const resolvedMetaRes = fullMetaRes.error
+          ? await supabase
+              .from("profiles")
+              .select("user_id, username, avatar_url")
+              .in("user_id", missingMetaIds)
+          : fullMetaRes;
+
+        if (!resolvedMetaRes.error && Array.isArray(resolvedMetaRes.data)) {
+          for (const m of resolvedMetaRes.data as RawProfileRow[]) {
+            profileMetaCacheRef.current.set(m.user_id, {
+              username: (m.username || "").trim() || "student",
+              avatarUrl: m.avatar_url ?? null,
+              isPro: isProfileRowPro(m),
+            });
+          }
         }
-      } else if (Array.isArray(fullRes.data)) {
-        profileRows = fullRes.data as RawProfileRow[];
       }
 
-      const now = Date.now();
-      const activeList: LiveStudyingFriend[] = (profileRows ?? [])
-        .filter((row) => {
-          const subject = (row.studying_subject || "").trim();
-          return Boolean(
-            subject && isActiveSession(row.studying_started_at, now)
-          );
+      const activeList: LiveStudyingFriend[] = liveRows
+        .map((row) => {
+          const cachedMeta = profileMetaCacheRef.current.get(row.user_id);
+          return {
+            userId: row.user_id,
+            username: cachedMeta?.username || "student",
+            avatarUrl: cachedMeta?.avatarUrl ?? null,
+            subject: (row.studying_subject || "").trim(),
+            startedAtIso: row.studying_started_at as string,
+            isPro: cachedMeta?.isPro ?? false,
+          };
         })
-        .map((row) => ({
-          userId: row.user_id,
-          username: (row.username || "").trim() || "student",
-          avatarUrl: row.avatar_url ?? null,
-          subject: (row.studying_subject || "").trim(),
-          startedAtIso: row.studying_started_at as string,
-          isPro: isProfileRowPro(row),
-        }))
         .sort(
           (a, b) =>
             new Date(a.startedAtIso).getTime() -
@@ -185,10 +210,13 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
       if (document.visibilityState === "visible") {
         void loadLiveFriends();
       }
-    }, 30_000);
+    }, 120_000);
 
     const handleVisibility = () => {
-      if (document.visibilityState === "visible") {
+      if (
+        document.visibilityState === "visible" &&
+        Date.now() - lastFetchAtRef.current >= 30_000
+      ) {
         void loadLiveFriends();
       }
     };

@@ -1,8 +1,8 @@
 {
-  "version": "2.1.0",
-  "buildCode": 34,
+  "version": "2.1.1",
+  "buildCode": 35,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Cross-device cloud sync for local study preferences, faster lazy-loaded pages, offline-first Web PWA service worker, Dashboard Compact/Full toggle, persistent Friends Kudos, core study-math unit tests, and 53% smaller signed Android release APK.",
-  "releasedAt": "2026-12-12T14:48:00Z"
+  "notes": "Supabase Storage media hosting (1-year CDN/browser caching for avatars, quote photos & custom GIFs), automatic Base64-to-Storage migration, and ~95% lower background profile polling egress.",
+  "releasedAt": "2026-12-12T15:08:00Z"
 }

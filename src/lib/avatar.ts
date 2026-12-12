@@ -1,6 +1,6 @@
 const AVATAR_SIZE_PX = 160;
 const MAX_STATIC_BYTES = 20 * 1024 * 1024; // 20 MB (resized immediately on canvas)
-const MAX_GIF_BYTES = Math.round(1.5 * 1024 * 1024); // 1.5 MB for animated GIFs
+const MAX_GIF_BYTES = 750 * 1024; // 750 KB for animated GIFs
 const IMAGE_EXT_REGEX = /\.(png|jpe?g|webp|gif|bmp|avif|heic|heif)$/i;
 const GIF_BASE64_MAGIC = ";base64,R0lGOD";
 
@@ -49,7 +49,7 @@ export function resizeAvatarFile(file: File): Promise<string> {
 
     const declaredGif = isLikelyGifFile(file);
     if (declaredGif && file.size > MAX_GIF_BYTES) {
-      reject(new Error("Animated GIF profile picture must be under 1.5 MB."));
+      reject(new Error("Animated GIF profile picture must be under 750 KB."));
       return;
     }
 
@@ -74,7 +74,7 @@ export function resizeAvatarFile(file: File): Promise<string> {
       const hasGifMagic = raw.includes(GIF_BASE64_MAGIC);
       if (declaredGif || hasGifMagic) {
         if (file.size > MAX_GIF_BYTES) {
-          reject(new Error("Animated GIF profile picture must be under 1.5 MB."));
+          reject(new Error("Animated GIF profile picture must be under 750 KB."));
           return;
         }
         resolve(normalizeImageDataUrl(raw, true));

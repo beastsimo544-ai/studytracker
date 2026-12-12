@@ -107,7 +107,7 @@ export default function GlobalDailyLeaderboard({
       if (document.visibilityState === "visible") {
         void fetchLeaderboard(false);
       }
-    }, 60000);
+    }, 180000);
 
     const tickInterval = window.setInterval(() => {
       if (document.visibilityState === "visible") {

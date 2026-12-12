@@ -24,6 +24,7 @@ import {
   type ProfileEffectId,
   type ProfileEffectPreference,
 } from "@/lib/profile-effects";
+import { uploadImageDataUrlToStorage } from "@/lib/media-storage";
 import { supabase } from "@/lib/supabase";
 
 type ProfileEffectPickerProps = {
@@ -241,7 +242,10 @@ export default function ProfileEffectPicker({
     setIsProcessingCustom(true);
     try {
       const dataUrl = await processCustomGifFile(file);
-      await persistBundle(preference, dataUrl, "gif_saved");
+      const storedUrl = userId
+        ? await uploadImageDataUrlToStorage(userId, "effect", dataUrl)
+        : dataUrl;
+      await persistBundle(preference, storedUrl, "gif_saved");
     } catch (err) {
       setCustomError(
         err instanceof Error ? err.message : "Could not process selected GIF."

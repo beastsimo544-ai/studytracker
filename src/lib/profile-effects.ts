@@ -535,7 +535,7 @@ export const PROFILE_QUOTE_UPDATED_EVENT = "profile-quote-updated";
 export const MAX_PROFILE_QUOTE_CHARS = 160;
 export const EFFECTS_DISABLED_STORAGE_KEY = "studytracker_effects_disabled";
 const UNLOCKED_CHALLENGES_STORAGE_KEY = "studytracker_unlocked_challenge_effects";
-const MAX_CUSTOM_GIF_BYTES = Math.round(1.8 * 1024 * 1024); // 1.8 MB animated GIF
+const MAX_CUSTOM_GIF_BYTES = 900 * 1024; // 900 KB animated GIF
 const MAX_CUSTOM_STATIC_BYTES = 20 * 1024 * 1024;
 const MAX_CUSTOM_BG_DIM = 480;
 const IMAGE_EXT_REGEX = /\.(png|jpe?g|webp|gif|bmp|avif|heic|heif)$/i;
@@ -587,15 +587,19 @@ export function sanitizeProfileQuote(
   return cleaned.length > 0 ? cleaned : null;
 }
 
+function isSafeCustomGifUrl(val: unknown): val is string {
+  return (
+    typeof val === "string" &&
+    (val.startsWith("data:image/") || val.startsWith("https://"))
+  );
+}
+
 export function encodeProfileEffectBundle(
   effectPref: ProfileEffectPreference,
   customGifUrl: string | null,
   profileQuote: string | null = null
 ): string {
-  const safeGif =
-    typeof customGifUrl === "string" && customGifUrl.startsWith("data:image/")
-      ? customGifUrl
-      : null;
+  const safeGif = isSafeCustomGifUrl(customGifUrl) ? customGifUrl : null;
   const safeQuote = sanitizeProfileQuote(profileQuote);
 
   if (!safeGif && !safeQuote) {
@@ -632,10 +636,7 @@ export function parseProfileEffectBundle(
         typeof parsed?.e === "string"
           ? parseProfileEffectPreference(parsed.e)
           : "auto";
-      const customGifUrl =
-        typeof parsed?.g === "string" && parsed.g.startsWith("data:image/")
-          ? parsed.g
-          : null;
+      const customGifUrl = isSafeCustomGifUrl(parsed?.g) ? parsed.g : null;
       const profileQuote =
         typeof parsed?.q === "string"
           ? sanitizeProfileQuote(parsed.q)
@@ -789,7 +790,7 @@ export function processCustomGifFile(file: File): Promise<string> {
 
     const declaredGif = isLikelyGifFile(file);
     if (declaredGif && file.size > MAX_CUSTOM_GIF_BYTES) {
-      reject(new Error("Custom animated GIF must be under 1.8 MB."));
+      reject(new Error("Custom animated GIF must be under 900 KB."));
       return;
     }
 
@@ -812,7 +813,7 @@ export function processCustomGifFile(file: File): Promise<string> {
       const hasGifMagic = raw.includes(GIF_BASE64_MAGIC);
       if (declaredGif || hasGifMagic) {
         if (file.size > MAX_CUSTOM_GIF_BYTES) {
-          reject(new Error("Custom animated GIF must be under 1.8 MB."));
+          reject(new Error("Custom animated GIF must be under 900 KB."));
           return;
         }
         resolve(normalizeImageDataUrl(raw, true));

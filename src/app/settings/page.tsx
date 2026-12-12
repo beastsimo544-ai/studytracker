@@ -37,6 +37,7 @@ import {
   type SessionForAchievements,
 } from "@/lib/achievements";
 import { notifyAvatarUpdated, resizeAvatarFile } from "@/lib/avatar";
+import { uploadImageDataUrlToStorage } from "@/lib/media-storage";
 import { fetchUnlockedChallengeEffectsForUsers } from "@/lib/challenges";
 import {
   encodeProfileEffectBundle,
@@ -698,9 +699,12 @@ export default function SettingsPage() {
 
     try {
       setIsSavingAvatar(true);
-      setAvatarMessage("Processing image...");
+      setAvatarMessage("Uploading image...");
       const dataUrl = await resizeAvatarFile(file);
-      await saveAvatarToDb(dataUrl);
+      const storedUrl = userId
+        ? await uploadImageDataUrlToStorage(userId, "avatar", dataUrl)
+        : dataUrl;
+      await saveAvatarToDb(storedUrl);
       setAvatarMessage("");
     } catch (err) {
       setIsSavingAvatar(false);
