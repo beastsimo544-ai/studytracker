@@ -80,6 +80,15 @@ import {
 } from "@/lib/offline-session-queue";
 import type { TrackedAppEntry } from "@/lib/screen-time";
 import {
+  computeTodayActiveSeconds,
+  sanitizeStudySegments,
+  splitSessionByLocalDay,
+  toLocalDayKey,
+  trimStudySegmentsTail,
+  type DaySessionSlice,
+  type StudyTimeSegment,
+} from "@/lib/session-day-split";
+import {
   buildSessionReport,
   captureScreenTimeSnapshot,
   clearSessionBaseline,
@@ -139,56 +148,6 @@ function writeStoredString(key: string, value: string): void {
   } catch {
     // Ignore storage quota errors
   }
-}
-
-function toLocalDayKey(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function resolveLockedSessionCreatedAt(
-  sessionStartMs: number,
-  finishMs: number
-): {
-  createdAtIso: string;
-  isStartDayToday: boolean;
-  startDayLabel: string;
-} {
-  const startDate = new Date(sessionStartMs);
-  const finishDate = new Date(finishMs);
-  const startDayKey = toLocalDayKey(startDate);
-  const finishDayKey = toLocalDayKey(finishDate);
-  const startDayLabel = startDate.toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-  });
-
-  if (startDayKey === finishDayKey) {
-    return {
-      createdAtIso: finishDate.toISOString(),
-      isStartDayToday: true,
-      startDayLabel,
-    };
-  }
-
-  // Lock sessions that cross midnight to the end of the local day they started in
-  const lockedEndOfStartDay = new Date(
-    startDate.getFullYear(),
-    startDate.getMonth(),
-    startDate.getDate(),
-    23,
-    59,
-    59,
-    0
-  );
-
-  return {
-    createdAtIso: lockedEndOfStartDay.toISOString(),
-    isStartDayToday: false,
-    startDayLabel,
-  };
 }
 
 function getExamDaysRemaining(examDateStr: string): number {
@@ -407,6 +366,79 @@ async function insertSessionWithOptionalNote(payload: {
   };
 }
 
+async function persistSplitSessionSlices(params: {
+  userId: string;
+  subject: string;
+  note: string | null;
+  slices: DaySessionSlice[];
+}): Promise<{
+  primarySessionId: number | null;
+  savedOffline: boolean;
+  error: { message: string } | null;
+  todaySliceSeconds: number;
+  reportCreatedAtIso: string;
+}> {
+  let primarySessionId: number | null = null;
+  let savedOffline = false;
+
+  for (let i = 0; i < params.slices.length; i += 1) {
+    const slice = params.slices[i];
+    const { id, error } = await insertSessionWithOptionalNote({
+      user_id: params.userId,
+      subject: params.subject,
+      duration: slice.durationSeconds,
+      note: params.note,
+      created_at: slice.createdAtIso,
+    });
+
+    if (error && isLikelyNetworkError(error)) {
+      savedOffline = true;
+      for (let j = i; j < params.slices.length; j += 1) {
+        const offlineSlice = params.slices[j];
+        enqueueOfflineSession({
+          user_id: params.userId,
+          subject: params.subject,
+          duration: offlineSlice.durationSeconds,
+          note: params.note,
+          created_at: offlineSlice.createdAtIso,
+        });
+      }
+      break;
+    }
+
+    if (error) {
+      return {
+        primarySessionId,
+        savedOffline,
+        error,
+        todaySliceSeconds: 0,
+        reportCreatedAtIso:
+          params.slices[params.slices.length - 1]?.createdAtIso ??
+          new Date().toISOString(),
+      };
+    }
+
+    if (slice.isFinishDay || primarySessionId === null) {
+      primarySessionId = id;
+    }
+  }
+
+  const todaySliceSeconds = params.slices
+    .filter((slice) => slice.isFinishDay)
+    .reduce((sum, slice) => sum + slice.durationSeconds, 0);
+  const reportSlice =
+    params.slices.find((slice) => slice.isFinishDay) ??
+    params.slices[params.slices.length - 1];
+
+  return {
+    primarySessionId,
+    savedOffline,
+    error: null,
+    todaySliceSeconds,
+    reportCreatedAtIso: reportSlice?.createdAtIso ?? new Date().toISOString(),
+  };
+}
+
 const MICRO_BREAK_TIPS = [
   "Look at something 20ft away for 20 seconds (20-20-20 rule) to relax eye strain.",
   "Stand up, roll your shoulders back, and take 3 slow deep breaths.",
@@ -467,6 +499,7 @@ export default function TimerPage() {
   const [accumulatedMs, setAccumulatedMs] = useState(0);
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const [sessionStartedAt, setSessionStartedAt] = useState<number | null>(null);
+  const [studySegments, setStudySegments] = useState<StudyTimeSegment[]>([]);
   const [todayDayKey, setTodayDayKey] = useState<string>(() =>
     toLocalDayKey(new Date())
   );
@@ -518,6 +551,9 @@ export default function TimerPage() {
   const subjectTotalsRef = useRef<Record<string, number>>({});
   const liveExtAppsRef = useRef<TrackedAppEntry[]>([]);
   const sessionStartedAtRef = useRef<number | null>(null);
+  const startedAtRef = useRef<number | null>(null);
+  const studySegmentsRef = useRef<StudyTimeSegment[]>([]);
+  const prevTodayDayKeyRef = useRef<string>(todayDayKey);
   const sessionBaselineRef = useRef<ScreenTimeBaseline | null>(null);
 
   useEffect(() => {
@@ -595,27 +631,61 @@ export default function TimerPage() {
     sessionStartedAtRef.current = sessionStartedAt;
   }, [sessionStartedAt]);
 
+  useEffect(() => {
+    startedAtRef.current = startedAt;
+  }, [startedAt]);
+
+  useEffect(() => {
+    studySegmentsRef.current = studySegments;
+  }, [studySegments]);
+
+  useEffect(() => {
+    if (prevTodayDayKeyRef.current === todayDayKey) return;
+    prevTodayDayKeyRef.current = todayDayKey;
+    const timer = window.setTimeout(() => {
+      setTodayPriorSeconds(0);
+      setTodaySubjectTotals({});
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [todayDayKey]);
+
   const activeDirection: TimerDirection =
     timerMode === "pomodoro" ? pomodoroDirection : stopwatchDirection;
 
-  const isSessionLockedToPastDay = Boolean(
+  const hasPastDayStart = Boolean(
     hasSessionProgress &&
       sessionStartedAt !== null &&
       toLocalDayKey(new Date(sessionStartedAt)) !== todayDayKey
   );
-  const lockedStartDayLabel =
-    isSessionLockedToPastDay && sessionStartedAt !== null
+  const startDayLabel =
+    hasPastDayStart && sessionStartedAt !== null
       ? new Date(sessionStartedAt).toLocaleDateString(undefined, {
           month: "short",
           day: "numeric",
         })
       : "";
 
-  const activeStudySeconds =
-    (timerMode === "pomodoro" && pomodoroPhase === "break") ||
-    isSessionLockedToPastDay
-      ? 0
-      : seconds;
+  const liveNowMs =
+    startedAt !== null
+      ? startedAt + Math.max(0, seconds * 1000 - accumulatedMs)
+      : studySegments[studySegments.length - 1]?.endMs ??
+        sessionStartedAt ??
+        0;
+
+  const isFocusCounting = !(
+    timerMode === "pomodoro" && pomodoroPhase === "break"
+  );
+  const activeStudySeconds = isFocusCounting
+    ? computeTodayActiveSeconds({
+        segments: studySegments,
+        activeStartMs: startedAt,
+        nowMs: liveNowMs,
+        totalSeconds: seconds,
+        fallbackStartMs: sessionStartedAt,
+        todayDayKey,
+      })
+    : 0;
+  const isSplittingAcrossDays = hasPastDayStart && activeStudySeconds > 0;
 
   const dailyGoalSeconds = Math.max(60, dailyGoalMinutes * 60);
   useScreenWakeLock(isRunning);
@@ -1002,6 +1072,7 @@ export default function TimerPage() {
       let hasSavedProgress = false;
       let restoredIsRunning = false;
       let restoredElapsedMs = 0;
+      let restoredRunningStart: number | null = null;
 
       const savedTimer = localStorage.getItem("studyTimer");
 
@@ -1054,6 +1125,7 @@ export default function TimerPage() {
             if (restoredStart) {
               restoredIsRunning = true;
               restoredElapsedMs = totalMs;
+              restoredRunningStart = restoredStart;
             }
             const restoredSessionStart =
               typeof parsedTimer.sessionStartedAt === "number"
@@ -1061,8 +1133,24 @@ export default function TimerPage() {
                 : hasSavedProgress
                   ? (restoredStart ?? Date.now()) - restoredAcc
                   : null;
+            const parsedSegments = sanitizeStudySegments(
+              parsedTimer.studySegments
+            );
+            const restoredSegments =
+              parsedSegments.length > 0
+                ? parsedSegments
+                : restoredAcc > 0 && restoredSessionStart !== null
+                  ? [
+                      {
+                        startMs: restoredSessionStart,
+                        endMs: restoredSessionStart + restoredAcc,
+                      },
+                    ]
+                  : [];
             sessionStartedAtRef.current = restoredSessionStart;
             setSessionStartedAt(restoredSessionStart);
+            studySegmentsRef.current = restoredSegments;
+            setStudySegments(restoredSegments);
             setAccumulatedMs(restoredAcc);
             setStartedAt(restoredStart);
             setSeconds(Math.floor(totalMs / 1000));
@@ -1074,12 +1162,24 @@ export default function TimerPage() {
             if (restoredStart) {
               restoredIsRunning = true;
               restoredElapsedMs = legacyMs;
+              restoredRunningStart = restoredStart;
             }
             const restoredSessionStart = hasSavedProgress
               ? Date.now() - legacyMs
               : null;
+            const restoredSegments =
+              legacyMs > 0 && restoredSessionStart !== null
+                ? [
+                    {
+                      startMs: restoredSessionStart,
+                      endMs: restoredSessionStart + legacyMs,
+                    },
+                  ]
+                : [];
             sessionStartedAtRef.current = restoredSessionStart;
             setSessionStartedAt(restoredSessionStart);
+            studySegmentsRef.current = restoredSegments;
+            setStudySegments(restoredSegments);
             setAccumulatedMs(legacyMs);
             setStartedAt(restoredStart);
             setSeconds(Math.floor(legacyMs / 1000));
@@ -1151,11 +1251,19 @@ export default function TimerPage() {
           );
         }
       } else if (searchParams?.get("break") === "1") {
+        const nowBreak = Date.now();
         if (restoredIsRunning) {
+          if (restoredRunningStart !== null && nowBreak > restoredRunningStart) {
+            const nextSegs = [
+              ...studySegmentsRef.current,
+              { startMs: restoredRunningStart, endMs: nowBreak },
+            ];
+            studySegmentsRef.current = nextSegs;
+            setStudySegments(nextSegs);
+          }
           setAccumulatedMs(restoredElapsedMs);
           setStartedAt(null);
         }
-        const nowBreak = Date.now();
         setActiveBreakStartedAtMs(nowBreak);
         setActiveBreakAutoResume(restoredIsRunning);
         setActiveBreakElapsedSeconds(0);
@@ -1472,6 +1580,7 @@ export default function TimerPage() {
         accumulatedMs,
         startedAt,
         sessionStartedAt,
+        studySegments,
         isRunning: startedAt !== null,
         seconds: Math.floor(currentMs / 1000),
         selectedSubject,
@@ -1488,6 +1597,7 @@ export default function TimerPage() {
     accumulatedMs,
     startedAt,
     sessionStartedAt,
+    studySegments,
     selectedSubject,
     hasHydrated,
   ]);
@@ -1568,10 +1678,27 @@ export default function TimerPage() {
       const finishNow = Date.now();
       const effectiveStartMs =
         sessionStartedAtRef.current ?? finishNow - completedDurationSeconds * 1000;
-      const locked = resolveLockedSessionCreatedAt(effectiveStartMs, finishNow);
+      const runningStart = startedAtRef.current;
+      const combinedSegments = [...studySegmentsRef.current];
+      if (
+        pomodoroPhase === "focus" &&
+        runningStart !== null &&
+        finishNow > runningStart
+      ) {
+        combinedSegments.push({ startMs: runningStart, endMs: finishNow });
+      }
+      const daySlices = splitSessionByLocalDay({
+        segments: combinedSegments,
+        totalSeconds: completedDurationSeconds,
+        fallbackStartMs: effectiveStartMs,
+        finishMs: finishNow,
+      });
 
       sessionStartedAtRef.current = null;
       setSessionStartedAt(null);
+      studySegmentsRef.current = [];
+      setStudySegments([]);
+      startedAtRef.current = null;
       setStartedAt(null);
       setAccumulatedMs(0);
       setSeconds(0);
@@ -1591,25 +1718,18 @@ export default function TimerPage() {
         if (user && finishedSubject && completedDurationSeconds > 0) {
           const priorLongest = longestPriorSessionSecondsRef.current;
           const priorSubSecs = subjectTotalsRef.current[finishedSubject] || 0;
-          const { id: insertedSessionId, error } =
-            await insertSessionWithOptionalNote({
-              subject: finishedSubject,
-              duration: completedDurationSeconds,
-              user_id: user.id,
-              note: finishedNote,
-              created_at: locked.createdAtIso,
-            });
-
-          const savedOffline = Boolean(error && isLikelyNetworkError(error));
-          if (savedOffline) {
-            enqueueOfflineSession({
-              user_id: user.id,
-              subject: finishedSubject,
-              duration: completedDurationSeconds,
-              note: finishedNote,
-              created_at: locked.createdAtIso,
-            });
-          }
+          const {
+            primarySessionId: insertedSessionId,
+            savedOffline,
+            error,
+            todaySliceSeconds,
+            reportCreatedAtIso,
+          } = await persistSplitSessionSlices({
+            userId: user.id,
+            subject: finishedSubject,
+            note: finishedNote,
+            slices: daySlices,
+          });
 
           if (!error || savedOffline) {
             triggerHaptic("success");
@@ -1643,7 +1763,8 @@ export default function TimerPage() {
                   isPomodoroBreakNext: true,
                   breakMinutes,
                   trackDistractions: isProRef.current,
-                  sessionCreatedAtIso: locked.createdAtIso,
+                  sessionCreatedAtIso: reportCreatedAtIso,
+                  todayContributionSeconds: todaySliceSeconds,
                 });
               } catch (reportErr) {
                 console.warn("Could not build session report:", reportErr);
@@ -1653,11 +1774,29 @@ export default function TimerPage() {
             sessionBaselineRef.current = null;
             clearSessionBaseline();
 
+            const splitLabel =
+              daySlices.length > 1
+                ? daySlices
+                    .map(
+                      (s) =>
+                        `${formatReportDuration(s.durationSeconds)} → ${
+                          s.isFinishDay ? "Today" : s.dayLabel
+                        }`
+                    )
+                    .join(" · ")
+                : null;
+            const singlePastLabel =
+              daySlices.length === 1 && !daySlices[0].isFinishDay
+                ? daySlices[0].dayLabel
+                : null;
+
             const msg = savedOffline
               ? `Focus block (${focusMinutes}m) queued offline — will sync automatically.`
-              : locked.isStartDayToday
-                ? `Focus block complete (${focusMinutes}m saved)! Time for a ${breakMinutes}m break.`
-                : `Focus block complete (${focusMinutes}m saved to ${locked.startDayLabel})! Time for a ${breakMinutes}m break.`;
+              : splitLabel
+                ? `Focus split across midnight (${splitLabel})! Time for a ${breakMinutes}m break.`
+                : singlePastLabel
+                  ? `Focus block complete (${focusMinutes}m saved to ${singlePastLabel})! Time for a ${breakMinutes}m break.`
+                  : `Focus block complete (${focusMinutes}m saved)! Time for a ${breakMinutes}m break.`;
             setStatusBanner(msg);
 
             if (finishedSubject) {
@@ -1666,11 +1805,11 @@ export default function TimerPage() {
                 [finishedSubject]:
                   (prev[finishedSubject] || 0) + completedDurationSeconds,
               }));
-              if (locked.isStartDayToday) {
+              if (todaySliceSeconds > 0) {
                 setTodaySubjectTotals((prev) => ({
                   ...prev,
                   [finishedSubject]:
-                    (prev[finishedSubject] || 0) + completedDurationSeconds,
+                    (prev[finishedSubject] || 0) + todaySliceSeconds,
                 }));
               }
             }
@@ -1705,16 +1844,18 @@ export default function TimerPage() {
                 goalSeconds: report.dailyGoalSeconds,
               });
             } else {
-              if (locked.isStartDayToday) {
-                setTodayPriorSeconds((prev) => prev + completedDurationSeconds);
+              if (todaySliceSeconds > 0) {
+                setTodayPriorSeconds((prev) => prev + todaySliceSeconds);
               }
               toast.success(
                 savedOffline ? "🍅 Focus Saved Offline!" : "🍅 Focus Block Saved!",
                 savedOffline
                   ? "Will sync automatically when back online."
-                  : locked.isStartDayToday
-                    ? `Take a ${breakMinutes}m break.`
-                    : `Saved to ${locked.startDayLabel} · Take a ${breakMinutes}m break.`
+                  : splitLabel
+                    ? `${splitLabel} · Take a ${breakMinutes}m break.`
+                    : singlePastLabel
+                      ? `Saved to ${singlePastLabel} · Take a ${breakMinutes}m break.`
+                      : `Take a ${breakMinutes}m break.`
               );
             }
 
@@ -1965,8 +2106,21 @@ export default function TimerPage() {
     if (startedAt === null) return;
     triggerHaptic("light");
     playSubtleCue("pause");
-    const totalMs = accumulatedMs + Math.max(0, Date.now() - startedAt);
+    const now = Date.now();
+    if (
+      (timerMode === "stopwatch" || pomodoroPhase === "focus") &&
+      now > startedAt
+    ) {
+      const nextSegs = [
+        ...studySegmentsRef.current,
+        { startMs: startedAt, endMs: now },
+      ];
+      studySegmentsRef.current = nextSegs;
+      setStudySegments(nextSegs);
+    }
+    const totalMs = accumulatedMs + Math.max(0, now - startedAt);
     setAccumulatedMs(totalMs);
+    startedAtRef.current = null;
     setStartedAt(null);
     setSeconds(Math.floor(totalMs / 1000));
     clearOngoingTimerNotification();
@@ -1983,6 +2137,9 @@ export default function TimerPage() {
   const resetTimer = () => {
     sessionStartedAtRef.current = null;
     setSessionStartedAt(null);
+    studySegmentsRef.current = [];
+    setStudySegments([]);
+    startedAtRef.current = null;
     setStartedAt(null);
     setAccumulatedMs(0);
     setSeconds(0);
@@ -2017,6 +2174,9 @@ export default function TimerPage() {
     }
     sessionStartedAtRef.current = null;
     setSessionStartedAt(null);
+    studySegmentsRef.current = [];
+    setStudySegments([]);
+    startedAtRef.current = null;
     setStartedAt(null);
     setAccumulatedMs(0);
     setSeconds(0);
@@ -2133,9 +2293,10 @@ export default function TimerPage() {
   };
 
   const finishSession = async () => {
+    const finishNowSnapshot = Date.now();
     const totalMs =
       accumulatedMs +
-      (startedAt !== null ? Math.max(0, Date.now() - startedAt) : 0);
+      (startedAt !== null ? Math.max(0, finishNowSnapshot - startedAt) : 0);
     const finalSeconds = Math.floor(totalMs / 1000);
 
     if (finalSeconds === 0 || !selectedSubject) return;
@@ -2154,9 +2315,17 @@ export default function TimerPage() {
     const finishedPomodoroMinutes =
       timerMode === "pomodoro" ? focusMinutes : undefined;
 
+    const combinedSegments = [...studySegmentsRef.current];
+    if (startedAt !== null && finishNowSnapshot > startedAt) {
+      combinedSegments.push({ startMs: startedAt, endMs: finishNowSnapshot });
+    }
+
     setAccumulatedMs(totalMs);
+    startedAtRef.current = null;
     setStartedAt(null);
     setSeconds(finalSeconds);
+    studySegmentsRef.current = combinedSegments;
+    setStudySegments(combinedSegments);
     await clearOngoingTimerNotification();
     await cancelPomodoroFinishNotification();
     await broadcastLiveStatus(null);
@@ -2177,10 +2346,14 @@ export default function TimerPage() {
         return;
       }
 
-      const finishNow = Date.now();
       const effectiveStartMs =
-        sessionStartedAtRef.current ?? finishNow - totalMs;
-      const locked = resolveLockedSessionCreatedAt(effectiveStartMs, finishNow);
+        sessionStartedAtRef.current ?? finishNowSnapshot - totalMs;
+      const daySlices = splitSessionByLocalDay({
+        segments: combinedSegments,
+        totalSeconds: finalSeconds,
+        fallbackStartMs: effectiveStartMs,
+        finishMs: finishNowSnapshot,
+      });
 
       const cleanedSubject = sanitizeText(finishedSubject, 80);
       const cleanedNote = activeTask
@@ -2193,30 +2366,26 @@ export default function TimerPage() {
         100,
         Math.round((todayPriorSeconds / goalSecs) * 100)
       );
+
+      const {
+        primarySessionId: insertedSessionId,
+        savedOffline,
+        error,
+        todaySliceSeconds,
+        reportCreatedAtIso,
+      } = await persistSplitSessionSlices({
+        userId: user.id,
+        subject: cleanedSubject,
+        note: cleanedNote,
+        slices: daySlices,
+      });
+
       const goalPctAfter = Math.min(
         100,
-        Math.round(((todayPriorSeconds + finalSeconds) / goalSecs) * 100)
+        Math.round(((todayPriorSeconds + todaySliceSeconds) / goalSecs) * 100)
       );
 
-      const { id: insertedSessionId, error } =
-        await insertSessionWithOptionalNote({
-          subject: cleanedSubject,
-          duration: finalSeconds,
-          user_id: user.id,
-          note: cleanedNote,
-          created_at: locked.createdAtIso,
-        });
-
-      const savedOffline = Boolean(error && isLikelyNetworkError(error));
-      if (savedOffline) {
-        enqueueOfflineSession({
-          user_id: user.id,
-          subject: cleanedSubject,
-          duration: finalSeconds,
-          note: cleanedNote,
-          created_at: locked.createdAtIso,
-        });
-      } else if (error) {
+      if (error) {
         console.error(error);
         triggerHaptic("warning");
         toast.error(
@@ -2244,6 +2413,9 @@ export default function TimerPage() {
 
       sessionStartedAtRef.current = null;
       setSessionStartedAt(null);
+      studySegmentsRef.current = [];
+      setStudySegments([]);
+      startedAtRef.current = null;
       setStartedAt(null);
       setAccumulatedMs(0);
       setSeconds(0);
@@ -2252,12 +2424,30 @@ export default function TimerPage() {
         window.dispatchEvent(new CustomEvent(STUDY_TIMER_UPDATED_EVENT));
       }
 
+      const splitLabel =
+        daySlices.length > 1
+          ? daySlices
+              .map(
+                (s) =>
+                  `${formatReportDuration(s.durationSeconds)} → ${
+                    s.isFinishDay ? "Today" : s.dayLabel
+                  }`
+              )
+              .join(" · ")
+          : null;
+      const singlePastLabel =
+        daySlices.length === 1 && !daySlices[0].isFinishDay
+          ? daySlices[0].dayLabel
+          : null;
+
       setStatusBanner(
         savedOffline
           ? "Saved offline! Will sync automatically when connected."
-          : locked.isStartDayToday
-            ? "Study session saved!"
-            : `Study session saved to ${locked.startDayLabel}!`
+          : splitLabel
+            ? `Session split at midnight: ${splitLabel}`
+            : singlePastLabel
+              ? `Study session saved to ${singlePastLabel}!`
+              : "Study session saved!"
       );
 
       let report: SessionReportData | null = null;
@@ -2274,7 +2464,8 @@ export default function TimerPage() {
             baseline: sessionBaselineRef.current,
             liveExtApps: liveExtAppsRef.current,
             trackDistractions: isProRef.current,
-            sessionCreatedAtIso: locked.createdAtIso,
+            sessionCreatedAtIso: reportCreatedAtIso,
+            todayContributionSeconds: todaySliceSeconds,
           });
         } catch (reportErr) {
           console.warn("Could not build session report:", reportErr);
@@ -2293,10 +2484,10 @@ export default function TimerPage() {
           ...prev,
           [finishedSubject]: (prev[finishedSubject] || 0) + finalSeconds,
         }));
-        if (locked.isStartDayToday) {
+        if (todaySliceSeconds > 0) {
           setTodaySubjectTotals((prev) => ({
             ...prev,
-            [finishedSubject]: (prev[finishedSubject] || 0) + finalSeconds,
+            [finishedSubject]: (prev[finishedSubject] || 0) + todaySliceSeconds,
           }));
         }
       }
@@ -2331,16 +2522,18 @@ export default function TimerPage() {
           goalSeconds: report.dailyGoalSeconds,
         });
       } else {
-        if (locked.isStartDayToday) {
-          setTodayPriorSeconds((prev) => prev + finalSeconds);
+        if (todaySliceSeconds > 0) {
+          setTodayPriorSeconds((prev) => prev + todaySliceSeconds);
         }
         toast.success(
           savedOffline
             ? "Saved offline — auto-sync pending"
-            : locked.isStartDayToday
-              ? "Study session saved!"
-              : `Study session locked to ${locked.startDayLabel}!`,
-          `${finishedSubject} · ${formatTime(finalSeconds)}`
+            : splitLabel
+              ? "🌙 Session split at midnight!"
+              : singlePastLabel
+                ? `Study session saved to ${singlePastLabel}!`
+                : "Study session saved!",
+          splitLabel || `${finishedSubject} · ${formatTime(finalSeconds)}`
         );
         if (savedOffline) {
           setSessionReport({
@@ -2350,9 +2543,9 @@ export default function TimerPage() {
             mode: finishedMode,
             pomodoroMinutes: finishedPomodoroMinutes,
             note: cleanedNote,
-            completedAtIso: locked.createdAtIso,
+            completedAtIso: reportCreatedAtIso,
             sessionsTodayCount: 1,
-            todayStudySeconds: todayPriorSeconds + finalSeconds,
+            todayStudySeconds: todayPriorSeconds + todaySliceSeconds,
             beforeSessionStudySeconds: todayPriorSeconds,
             dailyGoalSeconds: goalSecs,
             goalPercentBefore: goalPctBefore,
@@ -2360,11 +2553,11 @@ export default function TimerPage() {
             goalDeltaPercent: Math.max(0, goalPctAfter - goalPctBefore),
             remainingGoalSeconds: Math.max(
               0,
-              goalSecs - (todayPriorSeconds + finalSeconds)
+              goalSecs - (todayPriorSeconds + todaySliceSeconds)
             ),
             overGoalSeconds: Math.max(
               0,
-              todayPriorSeconds + finalSeconds - goalSecs
+              todayPriorSeconds + todaySliceSeconds - goalSecs
             ),
             distractionTracked: false,
             sessionDistractingSeconds: 0,
@@ -2790,6 +2983,13 @@ export default function TimerPage() {
       Math.max(0, currentTotalMs - 60000)
     );
     const trimmedTotal = Math.max(0, currentTotalMs - trimMs);
+    const workingSegs = [...studySegmentsRef.current];
+    if (startedAt !== null && now > startedAt) {
+      workingSegs.push({ startMs: startedAt, endMs: now });
+    }
+    const nextSegs = trimStudySegmentsTail(workingSegs, trimMs);
+    studySegmentsRef.current = nextSegs;
+    setStudySegments(nextSegs);
     setAccumulatedMs(trimmedTotal);
     setStartedAt(startedAt !== null ? now : null);
     setSeconds(Math.floor(trimmedTotal / 1000));
@@ -4315,9 +4515,11 @@ export default function TimerPage() {
         ) : (
           <>
             <div className="py-8 text-center sm:py-10">
-          {isSessionLockedToPastDay && (
+          {hasPastDayStart && (
             <p className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-sky-400/35 bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-medium text-sky-200">
-              📅 Session locked to {lockedStartDayLabel}
+              {isSplittingAcrossDays
+                ? `🌙 Splitting at midnight · past time → ${startDayLabel}, new time → Today`
+                : `📅 Started on ${startDayLabel} · will save to ${startDayLabel}`}
             </p>
           )}
           {isBreakPhase ? (

@@ -24,6 +24,11 @@ import {
   pruneBreakMap,
   toBreakDateKey,
 } from "../src/lib/break-tracker.ts";
+import {
+  computeTodayActiveSeconds,
+  splitSessionByLocalDay,
+  trimStudySegmentsTail,
+} from "../src/lib/session-day-split.ts";
 
 function isoDaysAgo(reference: Date, daysAgo: number, hour = 14): string {
   const d = new Date(reference);
@@ -285,4 +290,95 @@ test("getBreakSummary and pruneBreakMap compute today, week, and month break tot
   assert.equal(isLiveBreakStatus(LIVE_BREAK_STATUS_TOKEN), true);
   assert.equal(isLiveBreakStatus("Math"), false);
   assert.equal(isLiveBreakStatus(null), false);
+});
+
+test("splitSessionByLocalDay splits sessions accurately across local midnight and paused days", () => {
+  // 1. Continuous 90-minute session crossing midnight: Dec 12 23:15 -> Dec 13 00:45
+  const start1 = new Date(2026, 11, 12, 23, 15, 0, 0).getTime();
+  const end1 = new Date(2026, 11, 13, 0, 45, 0, 0).getTime();
+  const split1 = splitSessionByLocalDay({
+    segments: [{ startMs: start1, endMs: end1 }],
+    totalSeconds: 5400,
+    fallbackStartMs: start1,
+    finishMs: end1,
+  });
+
+  assert.equal(split1.length, 2);
+  assert.equal(split1[0].dayKey, "2026-12-12");
+  assert.equal(split1[0].durationSeconds, 2700);
+  assert.equal(split1[0].isFinishDay, false);
+  assert.equal(split1[1].dayKey, "2026-12-13");
+  assert.equal(split1[1].durationSeconds, 2700);
+  assert.equal(split1[1].isFinishDay, true);
+  assert.equal(split1[1].createdAtIso, new Date(end1).toISOString());
+
+  // 2. Paused before midnight (60m on Dec 12) + resumed after midnight (30m on Dec 13)
+  const segAStart = new Date(2026, 11, 12, 22, 0, 0, 0).getTime();
+  const segAEnd = new Date(2026, 11, 12, 23, 0, 0, 0).getTime();
+  const segBStart = new Date(2026, 11, 13, 0, 30, 0, 0).getTime();
+  const segBEnd = new Date(2026, 11, 13, 1, 0, 0, 0).getTime();
+  const split2 = splitSessionByLocalDay({
+    segments: [
+      { startMs: segAStart, endMs: segAEnd },
+      { startMs: segBStart, endMs: segBEnd },
+    ],
+    totalSeconds: 5400,
+    fallbackStartMs: segAStart,
+    finishMs: segBEnd,
+  });
+
+  assert.equal(split2.length, 2);
+  assert.equal(split2[0].dayKey, "2026-12-12");
+  assert.equal(split2[0].durationSeconds, 3600);
+  assert.equal(split2[1].dayKey, "2026-12-13");
+  assert.equal(split2[1].durationSeconds, 1800);
+
+  // 3. Paused before midnight and finished next morning without resuming -> 100% on Dec 12
+  const morningFinish = new Date(2026, 11, 13, 9, 0, 0, 0).getTime();
+  const splitPausedOnly = splitSessionByLocalDay({
+    segments: [{ startMs: segAStart, endMs: segAEnd }],
+    totalSeconds: 3600,
+    fallbackStartMs: segAStart,
+    finishMs: morningFinish,
+  });
+
+  assert.equal(splitPausedOnly.length, 1);
+  assert.equal(splitPausedOnly[0].dayKey, "2026-12-12");
+  assert.equal(splitPausedOnly[0].durationSeconds, 3600);
+  assert.equal(splitPausedOnly[0].isFinishDay, false);
+
+  // 4. Tail trim removes idle time from the end across segments
+  const trimmed = trimStudySegmentsTail(
+    [
+      { startMs: segAStart, endMs: segAEnd }, // 60m
+      { startMs: segBStart, endMs: segBEnd }, // 30m
+    ],
+    45 * 60 * 1000
+  );
+  assert.equal(trimmed.length, 1);
+  assert.equal(trimmed[0].endMs - trimmed[0].startMs, 45 * 60 * 1000);
+
+  // 5. computeTodayActiveSeconds counts only post-midnight active seconds
+  assert.equal(
+    computeTodayActiveSeconds({
+      segments: [{ startMs: segAStart, endMs: segAEnd }],
+      activeStartMs: segBStart,
+      nowMs: segBEnd,
+      totalSeconds: 5400,
+      fallbackStartMs: segAStart,
+      todayDayKey: "2026-12-13",
+    }),
+    1800
+  );
+  assert.equal(
+    computeTodayActiveSeconds({
+      segments: [{ startMs: segAStart, endMs: segAEnd }],
+      activeStartMs: null,
+      nowMs: morningFinish,
+      totalSeconds: 3600,
+      fallbackStartMs: segAStart,
+      todayDayKey: "2026-12-13",
+    }),
+    0
+  );
 });

@@ -389,6 +389,7 @@ export async function buildSessionReport({
   breakMinutes = 5,
   trackDistractions = true,
   sessionCreatedAtIso,
+  todayContributionSeconds,
 }: {
   userId: string;
   subject: string;
@@ -403,6 +404,7 @@ export async function buildSessionReport({
   breakMinutes?: number;
   trackDistractions?: boolean;
   sessionCreatedAtIso?: string;
+  todayContributionSeconds?: number;
 }): Promise<SessionReportData> {
   const safeDuration = Math.max(1, Math.floor(durationSeconds));
   const now = new Date();
@@ -451,14 +453,17 @@ export async function buildSessionReport({
     0
   );
 
+  const effectiveTodayContribution = isSessionForToday
+    ? Math.max(0, Math.floor(todayContributionSeconds ?? safeDuration))
+    : 0;
   const todayStudySeconds = isSessionForToday
-    ? Math.max(safeDuration, rawTodaySeconds)
+    ? Math.max(effectiveTodayContribution, rawTodaySeconds)
     : rawTodaySeconds;
   const sessionsTodayCount = isSessionForToday
     ? Math.max(1, todayRows.length)
     : todayRows.length;
   const beforeSessionStudySeconds = isSessionForToday
-    ? Math.max(0, todayStudySeconds - safeDuration)
+    ? Math.max(0, todayStudySeconds - effectiveTodayContribution)
     : todayStudySeconds;
 
   const goalPercentBefore = Math.min(
