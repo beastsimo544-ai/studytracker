@@ -1447,6 +1447,14 @@ function ProfilePageContent() {
                   >
                     Settings
                   </Link>
+                  {profile.username && (
+                    <Link
+                      href={`/u/${encodeURIComponent(profile.username)}`}
+                      className="inline-flex h-8 items-center rounded-xl border border-emerald-400/35 bg-emerald-500/12 px-3 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/20"
+                    >
+                      🔗 Public Card
+                    </Link>
+                  )}
                 </>
               ) : (
                 <>

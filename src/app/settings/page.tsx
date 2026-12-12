@@ -22,10 +22,13 @@ import {
 } from "@/lib/calendar-export";
 import {
   PRO_ACCENT_THEMES,
+  loadOledMode,
   loadSavedProTheme,
+  saveAndApplyOledMode,
   saveAndApplyProTheme,
   type ProAccentThemeId,
 } from "@/lib/pro-theme";
+import { trackFunnelEvent } from "@/lib/funnel-analytics";
 import { useEffectsDisabled } from "@/components/use-effects-disabled";
 import UserAvatar from "@/components/user-avatar";
 import {
@@ -151,6 +154,9 @@ export default function SettingsPage() {
   const [isPro, setIsPro] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [accentTheme, setAccentTheme] = useState<ProAccentThemeId>("emerald");
+  const [oledMode, setOledMode] = useState(false);
+  const [isPublicProfile, setIsPublicProfile] = useState(false);
+  const [isSavingPublicProfile, setIsSavingPublicProfile] = useState(false);
   const [hapticsEnabled, setHapticsEnabled] = useState(true);
   const [soundCuesEnabled, setSoundCuesEnabled] = useState(true);
 
@@ -335,7 +341,7 @@ export default function SettingsPage() {
       const [initialProfileRes, sessionsRes] = await Promise.all([
         supabase
           .from("profiles")
-          .select("username, avatar_url, profile_effect, profile_quote")
+          .select("username, avatar_url, profile_effect, profile_quote, is_public_profile")
           .eq("user_id", user.id)
           .maybeSingle(),
         supabase
@@ -350,6 +356,7 @@ export default function SettingsPage() {
           avatar_url?: string | null;
           profile_effect?: string | null;
           profile_quote?: string | null;
+          is_public_profile?: boolean | null;
         } | null;
         error: { message: string } | null;
       } = initialProfileRes as {
@@ -358,9 +365,21 @@ export default function SettingsPage() {
           avatar_url?: string | null;
           profile_effect?: string | null;
           profile_quote?: string | null;
+          is_public_profile?: boolean | null;
         } | null;
         error: { message: string } | null;
       };
+
+      if (
+        fullRes.error &&
+        fullRes.error.message.includes("is_public_profile")
+      ) {
+        fullRes = (await supabase
+          .from("profiles")
+          .select("username, avatar_url, profile_effect, profile_quote")
+          .eq("user_id", user.id)
+          .maybeSingle()) as typeof fullRes;
+      }
 
       if (
         fullRes.error &&
@@ -429,6 +448,7 @@ export default function SettingsPage() {
         profileAvatar = fullRes.data.avatar_url ?? null;
         profileEffectRaw = fullRes.data.profile_effect ?? null;
         profileQuoteRaw = fullRes.data.profile_quote ?? null;
+        setIsPublicProfile(Boolean(fullRes.data.is_public_profile));
       }
 
       if (foundProfile) {
@@ -478,6 +498,7 @@ export default function SettingsPage() {
     loadAccount();
     void Promise.resolve().then(() => {
       setAccentTheme(loadSavedProTheme());
+      setOledMode(loadOledMode());
     });
 
     const handleBillingUpdated = async () => {
@@ -1548,6 +1569,108 @@ export default function SettingsPage() {
             );
           })}
         </div>
+
+        {/* PURE OLED BLACK & PUBLIC PROFILE SHARING */}
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.07] bg-[#09090b] p-3.5">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-white">Pure OLED Black Mode</p>
+              <p className="mt-0.5 text-[11px] text-white/45">
+                True #000000 AMOLED canvas to save battery at night
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={oledMode}
+              onClick={() => {
+                const next = !oledMode;
+                setOledMode(next);
+                saveAndApplyOledMode(next);
+                triggerHaptic("light");
+                toast.success(
+                  next ? "Pure OLED Mode enabled" : "Classic Dark restored"
+                );
+              }}
+              className={`inline-flex h-8 shrink-0 items-center rounded-xl border px-3 text-xs font-semibold transition ${
+                oledMode
+                  ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                  : "border-white/15 bg-[#111113] text-white/60 hover:text-white"
+              }`}
+            >
+              {oledMode ? "On" : "Off"}
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.07] bg-[#09090b] p-3.5">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-white">
+                Public Shareable Profile
+              </p>
+              <p className="mt-0.5 truncate text-[11px] text-white/45">
+                {username
+                  ? `/u/${username} bio & exam card`
+                  : "Set a @username to enable your public link"}
+              </p>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {isPublicProfile && username && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const url = `${SITE_URL}/u/${encodeURIComponent(username)}`;
+                    if (typeof window !== "undefined" && navigator.clipboard) {
+                      void navigator.clipboard.writeText(url);
+                      toast.success("Public profile link copied!", url);
+                    }
+                  }}
+                  className="h-8 rounded-xl border border-white/15 px-2.5 text-[11px] font-medium text-white/80 hover:border-white/30 hover:text-white"
+                >
+                  Copy
+                </button>
+              )}
+              <button
+                type="button"
+                role="switch"
+                disabled={isSavingPublicProfile || !userId || !username}
+                aria-checked={isPublicProfile}
+                onClick={async () => {
+                  if (!userId || !username || isSavingPublicProfile) return;
+                  const next = !isPublicProfile;
+                  setIsSavingPublicProfile(true);
+                  const { error } = await supabase
+                    .from("profiles")
+                    .update({ is_public_profile: next })
+                    .eq("user_id", userId);
+                  setIsSavingPublicProfile(false);
+                  if (error) {
+                    toast.error(
+                      "Could not update public profile",
+                      error.message.includes("is_public_profile")
+                        ? "Run the latest SQL migration in Supabase SQL Editor first."
+                        : error.message
+                    );
+                    return;
+                  }
+                  setIsPublicProfile(next);
+                  if (next) {
+                    trackFunnelEvent(userId, "public_profile_enabled");
+                  }
+                  toast.success(
+                    next ? "Public profile enabled!" : "Profile set to private"
+                  );
+                }}
+                className={`inline-flex h-8 shrink-0 items-center rounded-xl border px-3 text-xs font-semibold transition disabled:opacity-45 ${
+                  isPublicProfile
+                    ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                    : "border-white/15 bg-[#111113] text-white/60 hover:text-white"
+                }`}
+              >
+                {isPublicProfile ? "Public" : "Private"}
+              </button>
+            </div>
+          </div>
+        </div>
       </section>
 
       {/* TOUCH & SOUND FEEDBACK */}
@@ -1868,6 +1991,34 @@ export default function SettingsPage() {
               }`}
             >
               {notifPrefs.friendLiveAlertsEnabled ? "On" : "Off"}
+            </button>
+          </div>
+
+          {/* Weekly Sunday Recap */}
+          <div className="flex items-center justify-between gap-3 border-b border-white/[0.08] pb-3.5">
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium">
+                Sunday Weekly Study Recap
+              </p>
+              <p className="text-xs text-white/50">
+                Receive a weekly Sunday evening reminder to review your study hours and upcoming exams.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() =>
+                updatePref({
+                  weeklyRecapEnabled: !notifPrefs.weeklyRecapEnabled,
+                })
+              }
+              className={`h-8 min-w-[52px] shrink-0 rounded-full px-3 text-xs font-semibold transition ${
+                notifPrefs.weeklyRecapEnabled
+                  ? "bg-emerald-400 text-black"
+                  : "border border-white/15 bg-[#09090b] text-white/60"
+              }`}
+            >
+              {notifPrefs.weeklyRecapEnabled ? "On" : "Off"}
             </button>
           </div>
 

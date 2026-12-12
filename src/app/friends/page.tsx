@@ -38,6 +38,10 @@ const StudyRoomsPanel = dynamic(() => import("@/components/study-rooms-panel"), 
 const StudyDuosCard = dynamic(() => import("@/components/study-duos-card"), {
   ssr: false,
 });
+const SquadWeeklyGoalCard = dynamic(
+  () => import("@/components/squad-weekly-goal-card"),
+  { ssr: false }
+);
 import { isProfileRowPro } from "@/lib/billing";
 import { evaluateAchievements, type Achievement } from "@/lib/achievements";
 import { notifyAvatarUpdated, resizeAvatarFile } from "@/lib/avatar";
@@ -101,6 +105,7 @@ type StudyGroupRow = {
   champion_quote: string | null;
   champion_quote_author_id: string | null;
   champion_quote_updated_at?: string | null;
+  weekly_goal_hours?: number | null;
   created_at: string;
 };
 
@@ -756,19 +761,31 @@ export default function FriendsPage() {
         );
 
         if (myGroupIds.length > 0) {
-          const [groupsRes, allGroupMembersRes] = await Promise.all([
-            supabase
+          let groupsRes = await supabase
+            .from("study_groups")
+            .select(
+              "id, name, invite_code, created_by, champion_quote, champion_quote_author_id, champion_quote_updated_at, weekly_goal_hours, created_at"
+            )
+            .in("id", myGroupIds)
+            .order("created_at", { ascending: false });
+
+          if (
+            groupsRes.error &&
+            groupsRes.error.message.includes("weekly_goal_hours")
+          ) {
+            groupsRes = (await supabase
               .from("study_groups")
               .select(
                 "id, name, invite_code, created_by, champion_quote, champion_quote_author_id, champion_quote_updated_at, created_at"
               )
               .in("id", myGroupIds)
-              .order("created_at", { ascending: false }),
-            supabase
-              .from("study_group_members")
-              .select("group_id, user_id, joined_at")
-              .in("group_id", myGroupIds),
-          ]);
+              .order("created_at", { ascending: false })) as typeof groupsRes;
+          }
+
+          const allGroupMembersRes = await supabase
+            .from("study_group_members")
+            .select("group_id, user_id, joined_at")
+            .in("group_id", myGroupIds);
 
           if (!groupsRes.error && groupsRes.data) {
             loadedGroups = groupsRes.data as StudyGroupRow[];
@@ -3043,6 +3060,29 @@ export default function FriendsPage() {
                         </div>
                       </div>
                     </div>
+
+                    {/* COOPERATIVE SQUAD WEEKLY TARGET */}
+                    <SquadWeeklyGoalCard
+                      key={selectedGroup.id}
+                      groupId={selectedGroup.id}
+                      groupName={selectedGroup.name}
+                      initialGoalHours={selectedGroup.weekly_goal_hours}
+                      members={groupLeaderboard.map((entry) => ({
+                        user_id: entry.user_id,
+                        username: entry.username,
+                        week_seconds: entry.week_seconds,
+                      }))}
+                      isCreator={selectedGroup.created_by === currentUserId}
+                      onGoalUpdated={(nextHours) => {
+                        setMyGroups((prev) =>
+                          prev.map((g) =>
+                            g.id === selectedGroup.id
+                              ? { ...g, weekly_goal_hours: nextHours }
+                              : g
+                          )
+                        );
+                      }}
+                    />
 
                     {/* GROUP #1 DAILY CHAMPION QUOTE */}
                     <ChampionQuoteBanner

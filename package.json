@@ -12,6 +12,7 @@
     "mobile:sync": "node scripts/mobile-build.mjs && cap sync android",
     "mobile:release-apk": "node scripts/android-release.mjs apk",
     "mobile:release-aab": "node scripts/android-release.mjs aab",
+    "mobile:init-keystore": "node scripts/generate-android-keystore.mjs",
     "mobile:open": "cap open android",
     "test:smoke": "node scripts/smoke-test.mjs"
   },

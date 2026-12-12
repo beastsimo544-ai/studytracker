@@ -109,10 +109,13 @@ import {
 } from "@/lib/referrals";
 import { BILLING_UPDATED_EVENT, loadUserBillingProfile } from "@/lib/billing";
 import {
+  applyOledModeToDocument,
   applyProThemeToDocument,
+  loadOledMode,
   loadSavedProTheme,
   saveAndApplyProTheme,
 } from "@/lib/pro-theme";
+import { getUpcomingBlockWithinMinutes } from "@/lib/time-blocks";
 import { getFastSessionUser, supabase } from "@/lib/supabase";
 
 type CompletedReferralNotificationRow = {
@@ -1482,6 +1485,45 @@ export default function NotificationProvider({
 
       const uid = userIdRef.current;
       if (uid) {
+        const upcomingBlock = getUpcomingBlockWithinMinutes(uid, 5, now);
+        if (upcomingBlock) {
+          const tbKey = `studytracker_tb_reminded_v1_${todayKey}_${upcomingBlock.id}`;
+          try {
+            if (!sessionStorage.getItem(tbKey)) {
+              sessionStorage.setItem(tbKey, "1");
+              pushToast(
+                "info",
+                `🗓️ Starting soon: ${upcomingBlock.subject}`,
+                `Scheduled for ${upcomingBlock.startTime} (${upcomingBlock.durationMinutes}m)`,
+                `/timer?subject=${encodeURIComponent(upcomingBlock.subject)}`
+              );
+              sendInstantSystemNotification({
+                title: `Starting soon: ${upcomingBlock.subject} 🗓️`,
+                body: `Your ${upcomingBlock.durationMinutes}m study block begins at ${upcomingBlock.startTime}.`,
+              });
+            }
+          } catch {
+            // Ignore storage errors
+          }
+        }
+
+        if (
+          prefs.weeklyRecapEnabled &&
+          now.getDay() === 0 &&
+          now.getHours() >= 19
+        ) {
+          const recapKey = `studytracker_weekly_recap_v1_${uid}_${todayKey}`;
+          if (!localStorage.getItem(recapKey)) {
+            localStorage.setItem(recapKey, "1");
+            pushToast(
+              "info",
+              "📊 Sunday Weekly Study Recap",
+              "Review your weekly study hours & upcoming exam pace on Dashboard.",
+              "/dashboard"
+            );
+          }
+        }
+
         maybeTriggerWebDailyExamCountdown(
           uid,
           upcomingExamsRef.current,
@@ -1545,6 +1587,7 @@ export default function NotificationProvider({
     const syncTheme = async () => {
       await Promise.resolve();
       applyProThemeToDocument(loadSavedProTheme());
+      applyOledModeToDocument(loadOledMode());
       if (userIdRef.current) {
         const billing = await loadUserBillingProfile(userIdRef.current);
         if (!billing.isPro && loadSavedProTheme() !== "emerald") {

@@ -64,7 +64,41 @@ export const PRO_ACCENT_THEMES: ProAccentTheme[] = [
 ];
 
 const THEME_STORAGE_KEY = "studytracker_pro_accent_theme_v1";
+const OLED_STORAGE_KEY = "studytracker_oled_mode_v1";
 export const THEME_UPDATED_EVENT = "studytracker:theme-updated";
+
+export function loadOledMode(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(OLED_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function applyOledModeToDocument(enabled: boolean): void {
+  if (typeof document === "undefined") return;
+  if (enabled) {
+    document.documentElement.dataset.oled = "1";
+  } else {
+    delete document.documentElement.dataset.oled;
+  }
+}
+
+export function saveAndApplyOledMode(enabled: boolean): void {
+  if (typeof window !== "undefined") {
+    try {
+      if (enabled) {
+        window.localStorage.setItem(OLED_STORAGE_KEY, "1");
+      } else {
+        window.localStorage.removeItem(OLED_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+    applyOledModeToDocument(enabled);
+  }
+}
 
 export function isValidProThemeId(val: unknown): val is ProAccentThemeId {
   return (

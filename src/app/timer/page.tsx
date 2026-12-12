@@ -12,6 +12,10 @@ const FocusSoundscapeMixer = dynamic(
   () => import("@/components/focus-soundscape-mixer"),
   { ssr: false }
 );
+const FocusSoundscapeBar = dynamic(
+  () => import("@/components/focus-soundscape-bar"),
+  { ssr: false }
+);
 const SessionReportModal = dynamic(
   () => import("@/components/session-report-modal"),
   { ssr: false }
@@ -35,6 +39,7 @@ import {
   syncAndroidWidgetData,
 } from "@/lib/android-screen-time";
 import { playSubtleCue, triggerHaptic } from "@/lib/haptics-audio";
+import { trackFunnelEvent } from "@/lib/funnel-analytics";
 import { setLiveTabFavicon } from "@/lib/live-tab-indicator";
 import {
   EXAM_SYLLABUS_UPDATED_EVENT,
@@ -2062,6 +2067,10 @@ export default function TimerPage() {
 
       sessionBaselineRef.current = null;
       clearSessionBaseline();
+      trackFunnelEvent(user.id, "session_saved", {
+        mode: finishedMode,
+        duration: finalSeconds,
+      });
 
       if (finishedSubject) {
         setSubjectTotals((prev) => ({
@@ -3049,6 +3058,9 @@ export default function TimerPage() {
           </div>
         </div>
         <LiveStudyingFriendsCard userId={currentUserId} variant="minimal" />
+        <div className="mx-auto mt-3 w-full max-w-md">
+          <FocusSoundscapeBar userId={currentUserId} compact />
+        </div>
         {resetConfirmModal}
       {idlePrompt && (
         <div
@@ -4046,6 +4058,9 @@ export default function TimerPage() {
         </p>
       </div>
       <LiveStudyingFriendsCard userId={currentUserId} />
+      <div className="mt-4">
+        <FocusSoundscapeBar userId={currentUserId} />
+      </div>
       <FocusSoundscapeMixer isPro={isPro} />
       {resetConfirmModal}
       {idlePrompt && (

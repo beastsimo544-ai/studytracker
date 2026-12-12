@@ -1,8 +1,8 @@
 {
-  "version": "1.8.1",
-  "buildCode": 29,
+  "version": "1.9.0",
+  "buildCode": 30,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Interactive 4-step new-user onboarding (username, colored subjects, exam hours & live goal sync), 4-stop Spotlight App Tour, First-Day Getting-Started Checklist, Settings guide replay, and fix for premature timer daily goal chime/notification.",
-  "releasedAt": "2026-12-12T10:42:00Z"
+  "notes": "Offline Procedural Focus Soundscapes, Public Shareable Profiles (/u/username), Exam Pace Burn-Up & Mock Score Tracker, Cooperative Squad Weekly Goals, Daily Time-Blocking Schedule, Sunday Weekly Recap alerts & cron, Pure OLED Black Mode, funnel analytics, and Play Store keystore/AAB tooling.",
+  "releasedAt": "2026-12-12T11:10:00Z"
 }

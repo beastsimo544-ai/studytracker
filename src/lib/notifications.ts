@@ -18,6 +18,7 @@ export type NotificationPrefs = {
   examRemindersEnabled: boolean;
   friendLiveAlertsEnabled: boolean;
   appUpdateAlertsEnabled: boolean;
+  weeklyRecapEnabled: boolean;
 };
 
 export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
@@ -30,6 +31,7 @@ export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
   examRemindersEnabled: true,
   friendLiveAlertsEnabled: true,
   appUpdateAlertsEnabled: true,
+  weeklyRecapEnabled: true,
 };
 
 const PREFS_STORAGE_KEY = "studyNotificationPrefs";
@@ -42,6 +44,7 @@ const ID_BREAK_ALARM = 1003;
 const ID_DAILY_REMINDER = 2001;
 const ID_STREAK_SAVER = 2002;
 const ID_APP_UPDATE = 2003;
+const ID_WEEKLY_RECAP = 2004;
 const ID_HOURLY_START_BASE = 2100;
 const ID_HOURLY_START_MAX = 2199;
 const ID_QUOTE_BASE = 2200;
@@ -107,6 +110,10 @@ export function loadNotificationPrefs(): NotificationPrefs {
         typeof parsed.appUpdateAlertsEnabled === "boolean"
           ? parsed.appUpdateAlertsEnabled
           : DEFAULT_NOTIFICATION_PREFS.appUpdateAlertsEnabled,
+      weeklyRecapEnabled:
+        typeof parsed.weeklyRecapEnabled === "boolean"
+          ? parsed.weeklyRecapEnabled
+          : DEFAULT_NOTIFICATION_PREFS.weeklyRecapEnabled,
     };
   } catch {
     return DEFAULT_NOTIFICATION_PREFS;
@@ -629,8 +636,12 @@ export async function syncDailyAndStreakSchedules(options: {
     await ensureStudyRemindersChannel();
     const canExact = (await getExactAlarmPermissionState()) === "granted";
 
-    // Cancel existing daily + streak + hourly start-studying + quote schedules first
-    const cancelIds = [{ id: ID_DAILY_REMINDER }, { id: ID_STREAK_SAVER }];
+    // Cancel existing daily + streak + hourly start-studying + quote + weekly recap schedules first
+    const cancelIds = [
+      { id: ID_DAILY_REMINDER },
+      { id: ID_STREAK_SAVER },
+      { id: ID_WEEKLY_RECAP },
+    ];
     for (let id = ID_HOURLY_START_BASE; id <= ID_HOURLY_START_MAX; id += 1) {
       cancelIds.push({ id });
     }
@@ -777,6 +788,34 @@ export async function syncDailyAndStreakSchedules(options: {
           at: target,
           allowWhileIdle: true,
         },
+      });
+    }
+
+    if (options.prefs.weeklyRecapEnabled) {
+      const now = new Date();
+      const sunday = new Date(now);
+      const dayOfWeek = sunday.getDay(); // 0 = Sunday
+      const daysUntilSunday = dayOfWeek === 0 ? 0 : 7 - dayOfWeek;
+      sunday.setDate(sunday.getDate() + daysUntilSunday);
+      sunday.setHours(19, 0, 0, 0);
+      if (sunday.getTime() <= now.getTime()) {
+        sunday.setDate(sunday.getDate() + 7);
+      }
+
+      toSchedule.push({
+        id: ID_WEEKLY_RECAP,
+        channelId: STUDY_REMINDERS_CHANNEL_ID,
+        title: "Sunday Weekly Study Recap 📊",
+        body: "Review your weekly study hours, top subject, and upcoming exams for the week ahead.",
+        largeBody:
+          "Review your weekly study hours, top subject, and upcoming exams for the week ahead on StudyTracker.",
+        foreground: true,
+        isExactNotification: canExact,
+        schedule: {
+          at: sunday,
+          allowWhileIdle: true,
+        },
+        extra: { route: "/dashboard" },
       });
     }
 

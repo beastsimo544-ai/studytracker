@@ -27,6 +27,7 @@ import {
   SUPPORT_EMAIL,
 } from "@/lib/site-config";
 import { supabase } from "@/lib/supabase";
+import { trackFunnelEvent } from "@/lib/funnel-analytics";
 
 interface PaddleCheckoutOptions {
   items: Array<{ priceId: string; quantity: number }>;
@@ -156,6 +157,7 @@ export default function PricingPlans({
         if (!mounted || !data.user) return;
         setUserId(data.user.id);
         setUserEmail(data.user.email ?? null);
+        trackFunnelEvent(data.user.id, "pricing_viewed", { compact });
         const profile = await loadUserBillingProfile(data.user.id);
         if (mounted) {
           setBillingProfile(profile);
@@ -165,7 +167,7 @@ export default function PricingPlans({
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [compact]);
 
   const isDiscountApplied = appliedDiscountCode !== null;
   const effectivePaddleDiscountCode = isDiscountApplied

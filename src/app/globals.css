@@ -33,6 +33,22 @@
   --st-accent-border: rgba(244, 63, 94, 0.38);
 }
 
+html[data-oled="1"] {
+  --background: #000000;
+}
+
+html[data-oled="1"] body {
+  background-color: #000000;
+}
+
+html[data-oled="1"] .bg-\[\#09090b\] {
+  background-color: #000000 !important;
+}
+
+html[data-oled="1"] .bg-\[\#111113\] {
+  background-color: #050507 !important;
+}
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);

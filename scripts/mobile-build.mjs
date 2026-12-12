@@ -49,6 +49,10 @@ const stashTargets = [
     src: path.resolve("src/app/invite"),
     stash: path.resolve(".stashed-invite"),
   },
+  {
+    src: path.resolve("src/app/u"),
+    stash: path.resolve(".stashed-u"),
+  },
 ];
 
 // Temporarily stash large downloadable archives and Next.js server API routes

@@ -24,6 +24,14 @@ const GettingStartedChecklist = dynamic(
   () => import("@/components/getting-started-checklist"),
   { ssr: false }
 );
+const DailyScheduleCard = dynamic(
+  () => import("@/components/daily-schedule-card"),
+  { ssr: false }
+);
+const ExamInsightsDrawer = dynamic(
+  () => import("@/components/exam-insights-drawer"),
+  { ssr: false }
+);
 import {
   ProBadge,
   ProChartGate,
@@ -244,6 +252,7 @@ export default function Dashboard() {
   >(null);
   const [newChapterTitle, setNewChapterTitle] = useState("");
   const [dueReviews, setDueReviews] = useState<ScheduledReviewItem[]>([]);
+  const [insightExam, setInsightExam] = useState<ExamItem | null>(null);
   const lastAutoSyncedGoalRef = useRef<number | null>(null);
 
   const router = useRouter();
@@ -2620,6 +2629,13 @@ export default function Dashboard() {
                         </span>
 
                         <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setInsightExam(exam)}
+                            className="text-[11px] font-medium text-sky-300 hover:underline"
+                          >
+                            📈 Pace &amp; Scores
+                          </button>
                           {isPro && (
                             <a
                               href={buildGoogleCalendarExamUrl(exam)}
@@ -2925,6 +2941,19 @@ export default function Dashboard() {
           )}
         </div>
       </section>
+
+      {/* DAILY TIME-BLOCKING SCHEDULE */}
+      {currentUserId && (
+        <DailyScheduleCard
+          userId={currentUserId}
+          subjects={availableSubjects}
+          colorBySubject={colorBySubject}
+          examPlanItems={examDailyPlan.includedItems.map((i) => ({
+            subject: i.exam.subject,
+            todayTargetMinutes: i.todayTargetMinutes,
+          }))}
+        />
+      )}
 
       {/* WEEKLY CHART & MONTHLY CALENDAR */}
       <section className="mt-6 grid grid-cols-1 gap-5 sm:mt-8 lg:grid-cols-2">
@@ -3542,6 +3571,17 @@ export default function Dashboard() {
               router.push("/timer");
             }
           }}
+        />
+      )}
+
+      {insightExam && currentUserId && (
+        <ExamInsightsDrawer
+          key={insightExam.id}
+          open={Boolean(insightExam)}
+          userId={currentUserId}
+          exam={insightExam}
+          sessions={sessions}
+          onClose={() => setInsightExam(null)}
         />
       )}
 

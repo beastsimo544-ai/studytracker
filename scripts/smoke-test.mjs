@@ -53,10 +53,20 @@ for (const routeFile of [
   "src/app/subject/page.tsx",
   "src/app/settings/page.tsx",
   "src/app/pricing/page.tsx",
+  "src/app/u/[username]/page.tsx",
+  "src/app/api/cron/weekly-recap/route.ts",
   "src/app/error.tsx",
   "src/app/global-error.tsx",
 ]) {
   assert.ok(fs.existsSync(path.join(root, routeFile)), `Missing route: ${routeFile}`);
+}
+
+for (const scriptFile of [
+  "scripts/mobile-build.mjs",
+  "scripts/android-release.mjs",
+  "scripts/generate-android-keystore.mjs",
+]) {
+  assert.ok(fs.existsSync(path.join(root, scriptFile)), `Missing script: ${scriptFile}`);
 }
 
 // 4. Validate Android native service & plugin exist

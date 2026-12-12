@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
+import { trackFunnelEvent } from "@/lib/funnel-analytics";
 import { saveDailyGoalMode, type DailyGoalMode } from "@/lib/exam-planner";
 import { triggerHaptic } from "@/lib/haptics-audio";
 import { requestNotificationPermissions } from "@/lib/notifications";
@@ -484,6 +485,11 @@ function OnboardingWizardContent({
 
       saveDailyGoalMode(userId, resolvedDailyGoalMode);
       markOnboardingCompleted(userId);
+      trackFunnelEvent(userId, "onboarding_completed", {
+        subjects: subjectsToSave.length,
+        goalMinutes: resolvedDailyGoalMinutes,
+        goalMode: resolvedDailyGoalMode,
+      });
       refreshSchedules();
       triggerHaptic("success");
       toast.success(
