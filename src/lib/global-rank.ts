@@ -19,6 +19,7 @@ export interface GlobalRankEntry {
 
 export interface GlobalDailyLeaderboardData {
   day_start_utc: string;
+  day_offset?: number;
   total_users: number;
   active_today_count: number;
   total_global_seconds: number;
@@ -33,25 +34,36 @@ export function isGlobalRankSchemaMissing(message: string): boolean {
     (lower.includes("could not find") ||
       lower.includes("does not exist") ||
       lower.includes("schema cache") ||
+      lower.includes("pgrst202") ||
       lower.includes("42883"))
   );
 }
 
-export async function loadGlobalDailyLeaderboard(limit = 100): Promise<{
+export async function loadGlobalDailyLeaderboard(
+  limit = 100,
+  dayOffset = 0
+): Promise<{
   data: GlobalDailyLeaderboardData | null;
   schemaMissing?: boolean;
+  pastDaysMigrationPending?: boolean;
   error?: string;
 }> {
+  const safeOffset = Math.max(0, Math.min(89, Math.floor(dayOffset) || 0));
+
   try {
     const { data, error } = await supabase.rpc(
       "get_global_daily_leaderboard",
-      { p_limit: limit }
+      safeOffset === 0
+        ? { p_limit: limit }
+        : { p_limit: limit, p_day_offset: safeOffset }
     );
 
     if (error) {
+      const missingFn = isGlobalRankSchemaMissing(error.message);
       return {
         data: null,
-        schemaMissing: isGlobalRankSchemaMissing(error.message),
+        schemaMissing: safeOffset === 0 ? missingFn : false,
+        pastDaysMigrationPending: safeOffset > 0 && missingFn,
         error: error.message,
       };
     }
@@ -73,6 +85,10 @@ export async function loadGlobalDailyLeaderboard(limit = 100): Promise<{
           typeof payload.day_start_utc === "string"
             ? payload.day_start_utc
             : new Date().toISOString(),
+        day_offset:
+          typeof payload.day_offset === "number"
+            ? payload.day_offset
+            : safeOffset,
         total_users: Number(payload.total_users) || 0,
         active_today_count: Number(payload.active_today_count) || 0,
         total_global_seconds: Number(payload.total_global_seconds) || 0,

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ProfileEffectOverlay, {
   ProfileEffectPill,
 } from "@/components/profile-effect-overlay";
@@ -41,6 +41,50 @@ function formatLiveElapsed(startedAtIso: string, nowMs: number): string {
   return `${minutes}m`;
 }
 
+const MAX_GLOBAL_PAST_DAYS = 89;
+
+function getUtcOffsetDate(daysAgo: number): Date {
+  const now = new Date();
+  return new Date(
+    Date.UTC(
+      now.getUTCFullYear(),
+      now.getUTCMonth(),
+      now.getUTCDate() - Math.max(0, Math.floor(daysAgo)),
+      12,
+      0,
+      0,
+      0
+    )
+  );
+}
+
+function getUtcDateKey(daysAgo: number): string {
+  return getUtcOffsetDate(daysAgo).toISOString().slice(0, 10);
+}
+
+function formatUtcDayShort(daysAgo: number): string {
+  if (daysAgo === 0) return "Today";
+  if (daysAgo === 1) return "Yesterday";
+  return getUtcOffsetDate(daysAgo).toLocaleDateString("en-US", {
+    timeZone: "UTC",
+    month: "short",
+    day: "numeric",
+  });
+}
+
+function formatUtcDayFull(daysAgo: number): string {
+  const dateObj = getUtcOffsetDate(daysAgo);
+  const formatted = dateObj.toLocaleDateString("en-US", {
+    timeZone: "UTC",
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  });
+  if (daysAgo === 0) return "Today";
+  if (daysAgo === 1) return `Yesterday · ${formatted} UTC`;
+  return `${formatted} UTC`;
+}
+
 function resolveExplicitEffectId(
   rawProfileEffect: string | null
 ): ProfileEffectId | null {
@@ -65,32 +109,92 @@ export default function GlobalDailyLeaderboard({
 }) {
   const effectsDisabled = useEffectsDisabled();
   const [data, setData] = useState<GlobalDailyLeaderboardData | null>(null);
+  const [selectedDayOffset, setSelectedDayOffset] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [schemaMissing, setSchemaMissing] = useState(false);
+  const [pastDaysMigrationPending, setPastDaysMigrationPending] =
+    useState(false);
   const [loadError, setLoadError] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [filterMode, setFilterMode] = useState<"all" | "active">("all");
   const [sendingFriendId, setSendingFriendId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const dayCacheRef = useRef<Map<number, GlobalDailyLeaderboardData>>(new Map());
+  const selectedDayOffsetRef = useRef(0);
 
-  const fetchLeaderboard = useCallback(async (manual = false) => {
-    if (manual) {
-      setIsRefreshing(true);
-    }
-    const res = await loadGlobalDailyLeaderboard(100);
-    setNowMs(Date.now());
-    if (res.data) {
-      setData(res.data);
-      setSchemaMissing(false);
-      setLoadError("");
-    } else {
-      setSchemaMissing(Boolean(res.schemaMissing));
-      setLoadError(res.error || "");
-    }
-    setIsLoading(false);
-    setIsRefreshing(false);
-  }, []);
+  const fetchLeaderboard = useCallback(
+    async (dayOffset = 0, manual = false) => {
+      if (manual) {
+        setIsRefreshing(true);
+      }
+      const res = await loadGlobalDailyLeaderboard(100, dayOffset);
+      if (selectedDayOffsetRef.current !== dayOffset) {
+        if (res.data) {
+          dayCacheRef.current.set(dayOffset, res.data);
+        }
+        return;
+      }
+      setNowMs(Date.now());
+      if (res.data) {
+        dayCacheRef.current.set(dayOffset, res.data);
+        setData(res.data);
+        setSchemaMissing(false);
+        setPastDaysMigrationPending(false);
+        setLoadError("");
+      } else {
+        setSchemaMissing(Boolean(res.schemaMissing));
+        setPastDaysMigrationPending(Boolean(res.pastDaysMigrationPending));
+        setLoadError(res.error || "");
+      }
+      setIsLoading(false);
+      setIsRefreshing(false);
+    },
+    []
+  );
+
+  const handleSelectDay = useCallback(
+    (nextOffset: number) => {
+      const clamped = Math.max(
+        0,
+        Math.min(MAX_GLOBAL_PAST_DAYS, Math.floor(nextOffset) || 0)
+      );
+      selectedDayOffsetRef.current = clamped;
+      setSelectedDayOffset(clamped);
+      setPastDaysMigrationPending(false);
+      const cached = dayCacheRef.current.get(clamped);
+      if (cached) {
+        setData(cached);
+        if (clamped === 0) {
+          void fetchLeaderboard(0, true);
+        }
+        return;
+      }
+      void fetchLeaderboard(clamped, true);
+    },
+    [fetchLeaderboard]
+  );
+
+  const handlePickUtcDate = useCallback(
+    (dateValue: string) => {
+      const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateValue.trim());
+      if (!match) return;
+      const todayNoonMs = getUtcOffsetDate(0).getTime();
+      const pickedNoonMs = Date.UTC(
+        Number(match[1]),
+        Number(match[2]) - 1,
+        Number(match[3]),
+        12,
+        0,
+        0,
+        0
+      );
+      if (Number.isNaN(pickedNoonMs)) return;
+      const diffDays = Math.round((todayNoonMs - pickedNoonMs) / 86_400_000);
+      handleSelectDay(diffDays);
+    },
+    [handleSelectDay]
+  );
 
   useEffect(() => {
     if (!currentUserId) return;
@@ -99,19 +203,25 @@ export default function GlobalDailyLeaderboard({
     const init = async () => {
       await Promise.resolve();
       if (!active) return;
-      await fetchLeaderboard(false);
+      await fetchLeaderboard(0, false);
     };
 
     void init();
 
     const refreshInterval = window.setInterval(() => {
-      if (document.visibilityState === "visible") {
-        void fetchLeaderboard(false);
+      if (
+        document.visibilityState === "visible" &&
+        selectedDayOffsetRef.current === 0
+      ) {
+        void fetchLeaderboard(0, false);
       }
     }, 180000);
 
     const tickInterval = window.setInterval(() => {
-      if (document.visibilityState === "visible") {
+      if (
+        document.visibilityState === "visible" &&
+        selectedDayOffsetRef.current === 0
+      ) {
         setNowMs(Date.now());
       }
     }, 30000);
@@ -181,7 +291,7 @@ export default function GlobalDailyLeaderboard({
         </p>
         <button
           type="button"
-          onClick={() => void fetchLeaderboard(true)}
+          onClick={() => void fetchLeaderboard(selectedDayOffset, true)}
           className="mt-3 h-9 rounded-xl bg-white px-4 text-xs font-semibold text-black transition hover:bg-white/90"
         >
           Refresh
@@ -198,7 +308,7 @@ export default function GlobalDailyLeaderboard({
         </p>
         <button
           type="button"
-          onClick={() => void fetchLeaderboard(true)}
+          onClick={() => void fetchLeaderboard(selectedDayOffset, true)}
           className="mt-3 h-9 rounded-xl border border-white/15 bg-[#09090b] px-4 text-xs font-semibold text-white/85 transition hover:border-white/30"
         >
           Try Again
@@ -206,6 +316,13 @@ export default function GlobalDailyLeaderboard({
       </section>
     );
   }
+
+  const isViewingPastDay = selectedDayOffset > 0;
+  const selectedDateKey = getUtcDateKey(selectedDayOffset);
+  const todayUtcDateKey = getUtcDateKey(0);
+  const minUtcDateKey = getUtcDateKey(MAX_GLOBAL_PAST_DAYS);
+  const selectedDayShortLabel = formatUtcDayShort(selectedDayOffset);
+  const selectedDayFullLabel = formatUtcDayFull(selectedDayOffset);
 
   const myRank = data.my_rank;
   const secondsBehindNext =
@@ -230,23 +347,116 @@ export default function GlobalDailyLeaderboard({
               </span>
             </div>
             <p className="mt-1 text-xs text-white/55 sm:text-sm">
-              Every StudyTracker student ranked by total tracked study time today.
+              {isViewingPastDay
+                ? `Global rankings for ${selectedDayFullLabel}.`
+                : "Every StudyTracker student ranked by total tracked study time today."}
             </p>
           </div>
 
           <button
             type="button"
             disabled={isRefreshing}
-            onClick={() => void fetchLeaderboard(true)}
+            onClick={() => void fetchLeaderboard(selectedDayOffset, true)}
             className="h-9 shrink-0 rounded-xl border border-white/15 bg-[#09090b] px-3.5 text-xs font-medium text-white/85 transition hover:border-white/30 hover:text-white disabled:opacity-50"
           >
-            {isRefreshing ? "Refreshing..." : "Refresh"}
+            {isRefreshing ? "Loading..." : "Refresh"}
           </button>
         </div>
 
+        {/* UTC DAY SWITCHER FOR PAST DAYS */}
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-[#09090b] px-3 py-2">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={selectedDayOffset >= MAX_GLOBAL_PAST_DAYS || isRefreshing}
+              onClick={() => handleSelectDay(selectedDayOffset + 1)}
+              aria-label="Previous day"
+              title="Previous UTC day"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 bg-[#111113] text-xs font-semibold text-white/80 transition hover:border-white/25 hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+            >
+              &larr;
+            </button>
+
+            <input
+              type="date"
+              aria-label="Global leaderboard UTC date"
+              value={selectedDateKey}
+              min={minUtcDateKey}
+              max={todayUtcDateKey}
+              disabled={isRefreshing}
+              onChange={(e) => handlePickUtcDate(e.target.value)}
+              className="h-7 rounded-lg border border-white/10 bg-[#111113] px-2 text-xs font-medium text-white outline-none transition [color-scheme:dark] focus:border-white/30"
+            />
+
+            <button
+              type="button"
+              disabled={selectedDayOffset === 0 || isRefreshing}
+              onClick={() => handleSelectDay(selectedDayOffset - 1)}
+              aria-label="Next day"
+              title="Next UTC day"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 bg-[#111113] text-xs font-semibold text-white/80 transition hover:border-white/25 hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+            >
+              &rarr;
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              disabled={isRefreshing}
+              onClick={() => handleSelectDay(0)}
+              className={`h-7 rounded-lg px-2.5 text-xs font-semibold transition ${
+                selectedDayOffset === 0
+                  ? "bg-white text-black"
+                  : "border border-white/10 bg-[#111113] text-white/65 hover:text-white"
+              }`}
+            >
+              Today
+            </button>
+            <button
+              type="button"
+              disabled={isRefreshing}
+              onClick={() => handleSelectDay(1)}
+              className={`h-7 rounded-lg px-2.5 text-xs font-semibold transition ${
+                selectedDayOffset === 1
+                  ? "bg-white text-black"
+                  : "border border-white/10 bg-[#111113] text-white/65 hover:text-white"
+              }`}
+            >
+              Yesterday
+            </button>
+            {selectedDayOffset > 1 && (
+              <span className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-200">
+                {selectedDayShortLabel} UTC
+              </span>
+            )}
+          </div>
+        </div>
+
+        {pastDaysMigrationPending && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-100">
+            <span>
+              Run{" "}
+              <code className="font-mono text-[11px]">
+                supabase/migrations/20261212_global_rank_past_days.sql
+              </code>{" "}
+              in Supabase SQL Editor to enable past-day Global rankings.
+            </span>
+            <button
+              type="button"
+              onClick={() => handleSelectDay(0)}
+              className="rounded-lg bg-amber-300 px-2.5 py-1 text-[11px] font-semibold text-black hover:bg-amber-200"
+            >
+              Back to Today
+            </button>
+          </div>
+        )}
+
         <div className="mt-4 grid grid-cols-3 gap-2.5 sm:gap-3">
           <div className="rounded-xl border border-white/[0.08] bg-[#09090b] p-3">
-            <p className="text-[11px] text-white/45">Studying Today</p>
+            <p className="text-[11px] text-white/45">
+              {isViewingPastDay ? `Active (${selectedDayShortLabel})` : "Studying Today"}
+            </p>
             <p className="mt-1 font-mono text-base font-bold text-emerald-300 tabular-nums sm:text-lg">
               {data.active_today_count}
             </p>
@@ -258,7 +468,11 @@ export default function GlobalDailyLeaderboard({
             </p>
           </div>
           <div className="rounded-xl border border-white/[0.08] bg-[#09090b] p-3">
-            <p className="text-[11px] text-white/45">Global Time Today</p>
+            <p className="text-[11px] text-white/45">
+              {isViewingPastDay
+                ? `Global (${selectedDayShortLabel})`
+                : "Global Time Today"}
+            </p>
             <p className="mt-1 font-mono text-base font-bold tabular-nums sm:text-lg">
               {formatDuration(data.total_global_seconds)}
             </p>
@@ -283,16 +497,24 @@ export default function GlobalDailyLeaderboard({
               <div>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <p className="text-xs font-semibold text-emerald-200 sm:text-sm">
-                    Your Global Rank: #{myRank.rank} of {data.total_users}
+                    Your Global Rank
+                    {isViewingPastDay ? ` (${selectedDayShortLabel})` : ""}: #
+                    {myRank.rank} of {data.total_users}
                   </p>
                   {myRank.is_pro && <ProBadge size="xs" />}
                 </div>
                 <p className="mt-0.5 text-xs text-white/65">
                   {myRank.rank === 1 && myRank.today_seconds > 0
-                    ? "👑 You are #1 in the world on StudyTracker today!"
+                    ? isViewingPastDay
+                      ? `👑 You finished #1 in the world on ${selectedDayShortLabel}!`
+                      : "👑 You are #1 in the world on StudyTracker today!"
                     : secondsBehindNext
-                      ? `Study ${formatDuration(secondsBehindNext)} more today to pass #${myRank.rank - 1}.`
-                      : "Start a session today to climb the global leaderboard."}
+                      ? isViewingPastDay
+                        ? `${formatDuration(secondsBehindNext)} behind #${myRank.rank - 1} on ${selectedDayShortLabel}.`
+                        : `Study ${formatDuration(secondsBehindNext)} more today to pass #${myRank.rank - 1}.`
+                      : isViewingPastDay
+                        ? `No sessions logged on ${selectedDayShortLabel}.`
+                        : "Start a session today to climb the global leaderboard."}
                 </p>
               </div>
             </div>
@@ -300,13 +522,13 @@ export default function GlobalDailyLeaderboard({
             <div className="flex items-center gap-2.5">
               <div className="rounded-xl border border-white/15 bg-[#09090b] px-3 py-1.5 text-right">
                 <p className="text-[10px] uppercase tracking-wide text-white/45">
-                  Your Today
+                  {isViewingPastDay ? `Your ${selectedDayShortLabel}` : "Your Today"}
                 </p>
                 <p className="font-mono text-sm font-bold text-white tabular-nums sm:text-base">
                   {formatDuration(myRank.today_seconds)}
                 </p>
               </div>
-              {myRank.today_seconds === 0 && (
+              {!isViewingPastDay && myRank.today_seconds === 0 && (
                 <Link
                   href="/timer"
                   className="inline-flex h-9 items-center rounded-xl bg-white px-3.5 text-xs font-semibold text-black transition hover:bg-white/90"
@@ -351,7 +573,7 @@ export default function GlobalDailyLeaderboard({
                 : "text-white/60 hover:text-white"
             }`}
           >
-            Studied Today ({data.active_today_count})
+            Studied {isViewingPastDay ? selectedDayShortLabel : "Today"} ({data.active_today_count})
           </button>
         </div>
       </div>
@@ -386,9 +608,9 @@ export default function GlobalDailyLeaderboard({
                 : 0;
             const isFriend = Boolean(friendUserIds?.has(entry.user_id));
             const isPending = Boolean(pendingUserIds?.has(entry.user_id));
-            const isLive = Boolean(
-              entry.studying_subject && entry.studying_started_at
-            );
+            const isLive =
+              !isViewingPastDay &&
+              Boolean(entry.studying_subject && entry.studying_started_at);
 
             return (
               <div
@@ -495,7 +717,7 @@ export default function GlobalDailyLeaderboard({
                     <div className="flex items-center justify-between gap-2.5 sm:justify-end">
                       <div className="rounded-xl border border-white/15 bg-[#09090b] px-3 py-1.5 text-left sm:min-w-28 sm:text-right">
                         <p className="text-[10px] font-medium uppercase tracking-wide text-white/45">
-                          Today
+                          {isViewingPastDay ? selectedDayShortLabel : "Today"}
                         </p>
                         <p className="font-mono text-sm font-bold text-white tabular-nums sm:text-base">
                           {formatDuration(entry.today_seconds)}

@@ -1,4 +1,4 @@
-const CACHE_NAME = "studytracker-shell-v2";
+const CACHE_NAME = "studytracker-shell-v3";
 
 const SHELL_ASSETS = [
   "/",

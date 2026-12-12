@@ -2946,13 +2946,6 @@ export default function TimerPage() {
   };
 
   const enterMinimalFocus = () => {
-    if (timerMode === "pomodoro" && pomodoroPhase === "break") {
-      setStartedAt(null);
-      setAccumulatedMs(0);
-      setSeconds(0);
-    }
-    setTimerMode("stopwatch");
-    setPomodoroPhase("focus");
     setStatusBanner("");
     setIsMinimalFocus(true);
   };
@@ -3266,7 +3259,24 @@ export default function TimerPage() {
             </div>
           ) : (
             <>
-              <p className="mt-10 font-mono text-5xl font-bold tracking-tight tabular-nums sm:mt-14 sm:text-7xl">
+              {timerMode === "pomodoro" && (
+                <p
+                  className={`mt-8 text-xs font-semibold uppercase tracking-widest ${
+                    isBreakPhase ? "text-blue-400" : "text-white/50"
+                  }`}
+                >
+                  {isBreakPhase
+                    ? `Pomodoro Break · ${breakMinutes}m`
+                    : `Pomodoro · ${focusMinutes}m${
+                        completedPomodoros > 0 ? ` · ${completedPomodoros} 🍅` : ""
+                      }`}
+                </p>
+              )}
+              <p
+                className={`${
+                  timerMode === "pomodoro" ? "mt-3" : "mt-10 sm:mt-14"
+                } font-mono text-5xl font-bold tracking-tight tabular-nums sm:text-7xl`}
+              >
                 {formatTime(displaySeconds)}
               </p>
 
@@ -3405,10 +3415,18 @@ export default function TimerPage() {
             {!isRunning ? (
               <button
                 onClick={startTimer}
-                disabled={!selectedSubject}
-                className="h-11 rounded-xl bg-white text-sm font-semibold text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-40"
+                disabled={!isBreakPhase && !selectedSubject}
+                className={`h-11 rounded-xl text-sm font-semibold text-black transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                  isBreakPhase
+                    ? "bg-blue-400 hover:bg-blue-300"
+                    : "bg-white hover:bg-white/90"
+                }`}
               >
-                {seconds > 0 ? "Resume" : "Start"}
+                {seconds > 0
+                  ? "Resume"
+                  : isBreakPhase
+                    ? "Start Break"
+                    : "Start"}
               </button>
             ) : (
               <button
@@ -3419,22 +3437,33 @@ export default function TimerPage() {
               </button>
             )}
 
-              <button
-                onClick={finishSession}
-                disabled={seconds === 0 || !selectedSubject || isSaving}
-                className="h-11 rounded-xl border border-white/15 text-xs font-semibold text-white/90 transition hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-30 sm:text-sm"
-              >
-                {isSaving ? "..." : "Finish"}
-              </button>
+              {isBreakPhase ? (
+                <button
+                  onClick={skipBreak}
+                  className="h-11 rounded-xl border border-white/15 text-xs font-semibold text-white/85 transition hover:bg-white/5 sm:text-sm"
+                >
+                  Skip
+                </button>
+              ) : (
+                <button
+                  onClick={finishSession}
+                  disabled={seconds === 0 || !selectedSubject || isSaving}
+                  className="h-11 rounded-xl border border-white/15 text-xs font-semibold text-white/90 transition hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-30 sm:text-sm"
+                >
+                  {isSaving ? "..." : "Finish"}
+                </button>
+              )}
             </div>
             <div className="mx-auto mt-3 flex max-w-sm flex-wrap items-center justify-between gap-2 text-[11px] text-white/55 tabular-nums">
-              <button
-                type="button"
-                onClick={startTrackedBreak}
-                className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-blue-400/30 bg-blue-500/10 px-3 font-medium text-blue-200 transition hover:bg-blue-500/20"
-              >
-                <span>☕ Take a Break</span>
-              </button>
+              {!isBreakPhase && (
+                <button
+                  type="button"
+                  onClick={startTrackedBreak}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-blue-400/30 bg-blue-500/10 px-3 font-medium text-blue-200 transition hover:bg-blue-500/20"
+                >
+                  <span>☕ Take a Break</span>
+                </button>
+              )}
               <span>
                 Breaks today:{" "}
                 <span className="font-mono font-semibold text-blue-300">
