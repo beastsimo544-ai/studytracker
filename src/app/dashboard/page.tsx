@@ -32,6 +32,10 @@ const ExamInsightsDrawer = dynamic(
   () => import("@/components/exam-insights-drawer"),
   { ssr: false }
 );
+const MilestoneCelebrationModal = dynamic(
+  () => import("@/components/milestone-celebration-modal"),
+  { ssr: false }
+);
 import {
   ProBadge,
   ProChartGate,
@@ -46,6 +50,7 @@ import { startAppGuideTour } from "@/lib/app-guide";
 import { triggerHaptic } from "@/lib/haptics-audio";
 import {
   addExamChapter,
+  bulkAddExamChapters,
   deleteExamChapter,
   EXAM_SYLLABUS_UPDATED_EVENT,
   getExamSyllabusStats,
@@ -53,6 +58,26 @@ import {
   toggleExamChapter,
   type ExamChapterItem,
 } from "@/lib/exam-syllabus";
+import {
+  archiveExamRecord,
+  deleteArchivedExam,
+  loadArchivedExams,
+  type ArchivedExamRecord,
+} from "@/lib/exam-archive";
+import { loadAllMockScores } from "@/lib/mock-scores";
+import { computeStudyPriorityAdvice } from "@/lib/priority-advisor";
+import {
+  checkUnseenMilestone,
+  markMilestoneCelebrated,
+  type StudyMilestone,
+} from "@/lib/milestones";
+import {
+  DEFAULT_WEEKDAY_GOAL_SCHEDULE,
+  loadWeekdayGoalSchedule,
+  resolveDailyGoalForDate,
+  WEEKDAY_GOALS_UPDATED_EVENT,
+  type WeekdayGoalSchedule,
+} from "@/lib/weekday-goals";
 import {
   completeReviewItem,
   getDueReviewItems,
@@ -262,6 +287,17 @@ export default function Dashboard() {
   const [newChapterTitle, setNewChapterTitle] = useState("");
   const [dueReviews, setDueReviews] = useState<ScheduledReviewItem[]>([]);
   const [insightExam, setInsightExam] = useState<ExamItem | null>(null);
+  const [archivedExams, setArchivedExams] = useState<ArchivedExamRecord[]>([]);
+  const [archivingExamId, setArchivingExamId] = useState<number | null>(null);
+  const [archiveGradeDraft, setArchiveGradeDraft] = useState("");
+  const [bulkSyllabusExamId, setBulkSyllabusExamId] = useState<number | null>(null);
+  const [bulkSyllabusText, setBulkSyllabusText] = useState("");
+  const [weekdaySchedule, setWeekdaySchedule] = useState<WeekdayGoalSchedule>(
+    DEFAULT_WEEKDAY_GOAL_SCHEDULE
+  );
+  const [activeMilestone, setActiveMilestone] = useState<StudyMilestone | null>(
+    null
+  );
   const lastAutoSyncedGoalRef = useRef<number | null>(null);
 
   const router = useRouter();
@@ -536,6 +572,8 @@ export default function Dashboard() {
       setExamPlannerPrefs(loadExamPlannerPrefs(user.id));
       setExamSyllabi(loadAllExamSyllabi(user.id));
       setDueReviews(getDueReviewItems(user.id));
+      setArchivedExams(loadArchivedExams(user.id));
+      setWeekdaySchedule(loadWeekdayGoalSchedule(user.id));
       if (
         (!resolvedProfile?.username || subjectNames.length === 0) &&
         loadedSessions.length === 0 &&
@@ -594,9 +632,11 @@ export default function Dashboard() {
     const syncLocalDashQueues = () => {
       setExamSyllabi(loadAllExamSyllabi(currentUserId));
       setDueReviews(getDueReviewItems(currentUserId));
+      setWeekdaySchedule(loadWeekdayGoalSchedule(currentUserId));
     };
     window.addEventListener(EXAM_SYLLABUS_UPDATED_EVENT, syncLocalDashQueues);
     window.addEventListener(REVIEW_QUEUE_UPDATED_EVENT, syncLocalDashQueues);
+    window.addEventListener(WEEKDAY_GOALS_UPDATED_EVENT, syncLocalDashQueues);
     return () => {
       window.removeEventListener(
         EXAM_SYLLABUS_UPDATED_EVENT,
@@ -604,6 +644,10 @@ export default function Dashboard() {
       );
       window.removeEventListener(
         REVIEW_QUEUE_UPDATED_EVENT,
+        syncLocalDashQueues
+      );
+      window.removeEventListener(
+        WEEKDAY_GOALS_UPDATED_EVENT,
         syncLocalDashQueues
       );
     };
@@ -1081,7 +1125,11 @@ export default function Dashboard() {
     return `${totalSeconds}s`;
   };
 
-  const dailyGoalSeconds = dailyGoalMinutes * 60;
+  const effectiveDailyGoalMinutes =
+    dailyGoalMode === "exam_plan"
+      ? dailyGoalMinutes
+      : resolveDailyGoalForDate(today, dailyGoalMinutes, weekdaySchedule);
+  const dailyGoalSeconds = effectiveDailyGoalMinutes * 60;
   const dailyGoalProgress =
     dailyGoalSeconds > 0
       ? Math.min((todaySeconds / dailyGoalSeconds) * 100, 100)
@@ -1629,6 +1677,57 @@ export default function Dashboard() {
     exams,
   ]);
 
+  const priorityAdvice = useMemo(() => {
+    const scores = currentUserId ? loadAllMockScores(currentUserId) : [];
+    return computeStudyPriorityAdvice({
+      exams,
+      subjectTotals,
+      mockScores: scores,
+      getDaysRemaining: getExamDaysRemaining,
+    });
+  }, [currentUserId, exams, subjectTotals]);
+
+  useEffect(() => {
+    if (isLoading || !currentUserId || sessions.length === 0) return;
+    let cancelled = false;
+    const checkMilestone = async () => {
+      await Promise.resolve();
+      if (cancelled) return;
+      const unseen = checkUnseenMilestone(
+        currentUserId,
+        totalAllTimeSeconds / 3600,
+        currentStreak
+      );
+      if (unseen) {
+        setActiveMilestone(unseen);
+      }
+    };
+    void checkMilestone();
+    return () => {
+      cancelled = true;
+    };
+  }, [isLoading, currentUserId, sessions.length, totalAllTimeSeconds, currentStreak]);
+
+  const handleArchiveExam = async (exam: ExamItem, loggedHours: number) => {
+    if (!currentUserId) return;
+    const saved = archiveExamRecord(currentUserId, {
+      id: exam.id,
+      title: exam.title,
+      subject: exam.subject,
+      exam_date: exam.exam_date,
+      target_hours: exam.target_hours ?? null,
+      logged_hours: Number(loggedHours.toFixed(1)),
+      final_grade: archiveGradeDraft.trim() || null,
+      archived_at: new Date().toISOString(),
+    });
+    setArchivedExams(saved);
+    setArchivingExamId(null);
+    setArchiveGradeDraft("");
+    await handleDeleteExam(exam.id);
+    triggerHaptic("success");
+    toast.success("Exam archived!", `${exam.title} moved to Completed Trophy Case.`);
+  };
+
   if (isLoading) {
     return <DashboardSkeleton />;
   }
@@ -1702,6 +1801,17 @@ export default function Dashboard() {
             <span>Wrapped</span>
           </button>
 
+          <button
+            type="button"
+            onClick={() => {
+              if (typeof window !== "undefined") window.print();
+            }}
+            className="no-print inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-white/15 bg-[#111113] px-3 text-xs font-semibold text-white/85 transition hover:border-white/30 hover:bg-white/[0.06] sm:h-11 sm:px-3.5 sm:text-sm"
+          >
+            <span aria-hidden="true">🖨️</span>
+            <span className="hidden sm:inline">Print PDF</span>
+          </button>
+
           <Link
             href="/timer"
             className="flex h-10 shrink-0 items-center rounded-xl bg-white px-4 text-xs font-semibold text-black transition hover:bg-white/90 sm:h-11 sm:px-5 sm:text-sm"
@@ -1710,6 +1820,26 @@ export default function Dashboard() {
           </Link>
         </div>
       </section>
+
+      {priorityAdvice && (
+        <section className="no-print mt-4 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-sky-400/25 bg-gradient-to-r from-sky-500/[0.08] via-[#111113] to-[#111113] px-4 py-3">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-sky-200">
+              🎯 Smart Priority Advisor: Study{" "}
+              <span className="text-white">{priorityAdvice.subject}</span> next
+            </p>
+            <p className="mt-0.5 text-[11px] text-white/60">
+              {priorityAdvice.examTitle} &middot; {priorityAdvice.reason}
+            </p>
+          </div>
+          <Link
+            href={`/timer?subject=${encodeURIComponent(priorityAdvice.subject)}`}
+            className="inline-flex h-8 shrink-0 items-center rounded-xl border border-sky-400/40 bg-sky-500/15 px-3 text-xs font-semibold text-sky-100 transition hover:bg-sky-500/25"
+          >
+            ▶ Start Focus
+          </Link>
+        </section>
+      )}
 
       {currentUserId && (
         <GettingStartedChecklist
@@ -2718,13 +2848,25 @@ export default function Dashboard() {
                           {badgeText}
                         </span>
 
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center justify-end gap-2">
                           <button
                             type="button"
                             onClick={() => setInsightExam(exam)}
                             className="text-[11px] font-medium text-sky-300 hover:underline"
                           >
                             📈 Pace &amp; Scores
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setArchiveGradeDraft("");
+                              setArchivingExamId((prev) =>
+                                prev === exam.id ? null : exam.id
+                              );
+                            }}
+                            className="text-[11px] font-medium text-amber-200/80 hover:text-amber-200 hover:underline"
+                          >
+                            🎓 Archive
                           </button>
                           {isPro && (
                             <a
@@ -2746,6 +2888,26 @@ export default function Dashboard() {
                         </div>
                       </div>
                     </div>
+
+                    {archivingExamId === exam.id && (
+                      <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-amber-400/30 bg-amber-500/10 p-2 text-[11px]">
+                        <input
+                          type="text"
+                          value={archiveGradeDraft}
+                          onChange={(e) => setArchiveGradeDraft(e.target.value)}
+                          placeholder="Optional grade (e.g. A or 17/20)"
+                          maxLength={32}
+                          className="h-7 min-w-0 flex-1 rounded border border-white/15 bg-[#09090b] px-2 text-xs text-white outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void handleArchiveExam(exam, loggedHours)}
+                          className="h-7 rounded bg-amber-300 px-2.5 font-semibold text-black hover:bg-amber-200"
+                        >
+                          Save &amp; Archive
+                        </button>
+                      </div>
+                    )}
 
                     {/* Adaptive Exam Study Planner Bar */}
                     <div className="border-t border-white/[0.07] pt-2">
@@ -3027,7 +3189,62 @@ export default function Dashboard() {
                                 >
                                   Add
                                 </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setBulkSyllabusText("");
+                                    setBulkSyllabusExamId((prev) =>
+                                      prev === exam.id ? null : exam.id
+                                    );
+                                  }}
+                                  className="h-7 shrink-0 rounded-md border border-white/15 px-2 text-[11px] text-white/75 hover:text-white"
+                                >
+                                  📋 Paste
+                                </button>
                               </form>
+
+                              {bulkSyllabusExamId === exam.id && (
+                                <div className="space-y-1.5 border-t border-white/[0.07] pt-2">
+                                  <textarea
+                                    rows={3}
+                                    value={bulkSyllabusText}
+                                    onChange={(e) =>
+                                      setBulkSyllabusText(e.target.value)
+                                    }
+                                    placeholder={"Paste syllabus chapters (one per line):\n1. Introduction\n2. Search Algorithms"}
+                                    className="w-full rounded-md border border-white/12 bg-[#09090b] p-2 text-[11px] text-white outline-none"
+                                  />
+                                  <div className="flex justify-end gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => setBulkSyllabusExamId(null)}
+                                      className="h-7 rounded border border-white/12 px-2 text-[11px] text-white/60"
+                                    >
+                                      Cancel
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (!bulkSyllabusText.trim()) return;
+                                        setExamSyllabi(
+                                          bulkAddExamChapters(
+                                            currentUserId,
+                                            exam.id,
+                                            bulkSyllabusText
+                                          )
+                                        );
+                                        setBulkSyllabusText("");
+                                        setBulkSyllabusExamId(null);
+                                        triggerHaptic("success");
+                                        toast.success("Syllabus topics imported!");
+                                      }}
+                                      className="h-7 rounded bg-sky-400 px-2.5 text-[11px] font-semibold text-black"
+                                    >
+                                      Import Chapters
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
                             </div>
                           )}
                         </div>
@@ -3036,6 +3253,41 @@ export default function Dashboard() {
                   </div>
                 );
               })}
+              </div>
+            </div>
+          )}
+          {archivedExams.length > 0 && (
+            <div className="mt-4 border-t border-white/[0.07] pt-3">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-white/50">
+                🏆 Completed Exams Trophy Case ({archivedExams.length})
+              </p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {archivedExams.slice(0, 8).map((arch) => (
+                  <div
+                    key={arch.id}
+                    className="inline-flex items-center gap-2 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-1.5 text-xs"
+                  >
+                    <span className="font-semibold text-white">{arch.title}</span>
+                    <span className="text-white/55">{arch.logged_hours}h</span>
+                    {arch.final_grade && (
+                      <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-200">
+                        {arch.final_grade}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setArchivedExams(
+                          deleteArchivedExam(currentUserId, arch.id)
+                        )
+                      }
+                      aria-label={`Remove ${arch.title} from archive`}
+                      className="text-white/40 hover:text-rose-300"
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
               </div>
             </div>
           )}
@@ -3682,6 +3934,16 @@ export default function Dashboard() {
           exam={insightExam}
           sessions={sessions}
           onClose={() => setInsightExam(null)}
+        />
+      )}
+
+      {activeMilestone && currentUserId && (
+        <MilestoneCelebrationModal
+          milestone={activeMilestone}
+          onClose={() => {
+            markMilestoneCelebrated(currentUserId, activeMilestone.id);
+            setActiveMilestone(null);
+          }}
         />
       )}
 

@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { openFeedbackModal } from "@/components/feedback-modal";
+import { openShortcutsModal } from "@/components/keyboard-shortcuts-modal";
 import { triggerHaptic } from "@/lib/haptics-audio";
 import { getFastSessionUser, supabase } from "@/lib/supabase";
 
@@ -174,6 +175,17 @@ function CommandPaletteContent({ onClose }: { onClose: () => void }) {
         icon: "✨",
         keywords: "pricing pro upgrade trial",
         action: () => go("/pricing"),
+      },
+      {
+        id: "action_shortcuts",
+        label: "Keyboard Shortcuts (?)",
+        subtitle: "View navigation & timer hotkeys",
+        icon: "⌨️",
+        keywords: "shortcuts keys hotkeys vim navigation help",
+        action: () => {
+          onClose();
+          openShortcutsModal();
+        },
       },
       {
         id: "action_feedback",

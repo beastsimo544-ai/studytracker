@@ -7,6 +7,7 @@ import { useNotifications } from "@/components/notification-provider";
 import { ProBadge } from "@/components/pro-gate-badge";
 import { formatBreakDurationLabel } from "@/lib/notifications";
 import {
+  computeSessionFocusScore,
   formatCompactTime,
   formatReportDuration,
   type SessionReportData,
@@ -253,6 +254,17 @@ function SessionReportModalContent({
               <div className="mt-1.5 flex flex-wrap items-center gap-2">
                 <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11px] font-medium text-white/65">
                   {modeLabel}
+                </span>
+                <span className="rounded-md border border-emerald-400/35 bg-emerald-500/12 px-2 py-0.5 text-[11px] font-semibold text-emerald-200 tabular-nums">
+                  ⚡ Focus{" "}
+                  {typeof report.focusScore === "number"
+                    ? report.focusScore
+                    : computeSessionFocusScore({
+                        durationSeconds: report.durationSeconds,
+                        distractingSeconds: report.sessionDistractingSeconds,
+                        distractionTracked: report.distractionTracked,
+                      }).score}
+                  /100
                 </span>
                 {report.queuedOffline && (
                   <span className="rounded-md border border-amber-500/35 bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-amber-200">

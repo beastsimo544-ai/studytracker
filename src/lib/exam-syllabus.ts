@@ -93,6 +93,53 @@ export function addExamChapter(
   return nextMap;
 }
 
+export function bulkAddExamChapters(
+  userId: string | null,
+  examId: number,
+  multilineText: string
+): Record<string, ExamChapterItem[]> {
+  const current = loadAllExamSyllabi(userId);
+  const key = String(examId);
+  const existing = current[key] ?? [];
+  const slotsLeft = Math.max(0, 50 - existing.length);
+  if (slotsLeft === 0) return current;
+
+  const parsedTitles = multilineText
+    .split(/\r?\n/)
+    .map((line) =>
+      line
+        .trim()
+        .replace(/^[-*•]+\s*/, "")
+        .replace(/^\[[ xX]?\]\s*/, "")
+        .replace(/^\d+[.)]\s+/, "")
+        .trim()
+        .slice(0, 100)
+    )
+    .filter((t) => t.length > 0);
+
+  const existingLower = new Set(existing.map((c) => c.title.toLowerCase()));
+  const additions: ExamChapterItem[] = [];
+  for (const title of parsedTitles) {
+    if (additions.length >= slotsLeft) break;
+    if (existingLower.has(title.toLowerCase())) continue;
+    existingLower.add(title.toLowerCase());
+    additions.push({
+      id: `ch_${Date.now()}_${additions.length}_${Math.random().toString(36).slice(2, 5)}`,
+      title,
+      done: false,
+    });
+  }
+
+  if (additions.length === 0) return current;
+
+  const nextMap: Record<string, ExamChapterItem[]> = {
+    ...current,
+    [key]: [...existing, ...additions],
+  };
+  saveAllExamSyllabi(userId, nextMap);
+  return nextMap;
+}
+
 export function toggleExamChapter(
   userId: string | null,
   examId: number,

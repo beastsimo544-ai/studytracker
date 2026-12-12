@@ -618,3 +618,38 @@ textarea {
     animation: none;
   }
 }
+
+/* Printable Study Transcript (@media print) */
+@media print {
+  header,
+  nav,
+  button,
+  .no-print,
+  [role="dialog"] {
+    display: none !important;
+  }
+  html,
+  body {
+    background: #ffffff !important;
+    color: #111827 !important;
+    padding: 0 !important;
+  }
+  main {
+    max-width: 100% !important;
+    padding: 12px !important;
+  }
+  section,
+  article {
+    background: #ffffff !important;
+    color: #111827 !important;
+    border-color: #d1d5db !important;
+    break-inside: avoid;
+  }
+  p,
+  h1,
+  h2,
+  h3,
+  span {
+    color: #111827 !important;
+  }
+}

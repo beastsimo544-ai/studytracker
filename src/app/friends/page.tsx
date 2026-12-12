@@ -42,6 +42,14 @@ const SquadWeeklyGoalCard = dynamic(
   () => import("@/components/squad-weekly-goal-card"),
   { ssr: false }
 );
+const WeeklyPledgeCard = dynamic(
+  () => import("@/components/weekly-pledge-card"),
+  { ssr: false }
+);
+const FriendsActivityFeed = dynamic(
+  () => import("@/components/friends-activity-feed"),
+  { ssr: false }
+);
 import { isProfileRowPro } from "@/lib/billing";
 import { evaluateAchievements, type Achievement } from "@/lib/achievements";
 import { notifyAvatarUpdated, resizeAvatarFile } from "@/lib/avatar";
@@ -2877,6 +2885,41 @@ export default function FriendsPage() {
               }))}
               sessions={cachedSessions}
               onCheerNudge={handleDuoCheerNudge}
+            />
+          )}
+
+          {/* WEEKLY ACCOUNTABILITY PLEDGE */}
+          {currentUserId && (
+            <WeeklyPledgeCard
+              userId={currentUserId}
+              myWeekSeconds={
+                leaderboard.find((e) => e.is_self)?.week_seconds ?? 0
+              }
+            />
+          )}
+
+          {/* STRAVA-STYLE FRIENDS ACTIVITY FEED */}
+          {currentUserId && (
+            <FriendsActivityFeed
+              currentUserId={currentUserId}
+              sessions={cachedSessions}
+              profileLookup={cachedProfileLookup}
+              onSendKudos={async (friendId, friendUsername, subject) => {
+                const res = await sendFriendCheer({
+                  senderId: currentUserId,
+                  recipientId: friendId,
+                  emoji: "🔥",
+                  message: `Awesome ${subject} session!`,
+                  subject,
+                });
+                if (!res.ok) {
+                  toast.info("Could not send kudos", res.error);
+                  return;
+                }
+                triggerHaptic("success");
+                playSubtleCue("cheer");
+                toast.success(`🔥 Sent kudos to @${friendUsername}!`);
+              }}
             />
           )}
 

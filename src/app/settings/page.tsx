@@ -60,6 +60,16 @@ import {
 } from "@/lib/profile-effects";
 import { exportSessionsToCsv, type CsvSessionRow } from "@/lib/csv-export";
 import {
+  exportLocalStudyBackup,
+  importLocalStudyBackup,
+} from "@/lib/local-backup";
+import {
+  DEFAULT_WEEKDAY_GOAL_SCHEDULE,
+  loadWeekdayGoalSchedule,
+  saveWeekdayGoalSchedule,
+  type WeekdayGoalSchedule,
+} from "@/lib/weekday-goals";
+import {
   loadHapticsEnabled,
   loadSoundCuesEnabled,
   playSubtleCue,
@@ -157,6 +167,9 @@ export default function SettingsPage() {
   const [oledMode, setOledMode] = useState(false);
   const [isPublicProfile, setIsPublicProfile] = useState(false);
   const [isSavingPublicProfile, setIsSavingPublicProfile] = useState(false);
+  const [weekdaySchedule, setWeekdaySchedule] = useState<WeekdayGoalSchedule>(
+    DEFAULT_WEEKDAY_GOAL_SCHEDULE
+  );
   const [hapticsEnabled, setHapticsEnabled] = useState(true);
   const [soundCuesEnabled, setSoundCuesEnabled] = useState(true);
 
@@ -329,6 +342,7 @@ export default function SettingsPage() {
         toast.success("Email updated!", user.email ?? "");
       }
       setNotifPrefs(loadNotificationPrefs());
+      setWeekdaySchedule(loadWeekdayGoalSchedule(user.id));
       setHapticsEnabled(loadHapticsEnabled());
       setSoundCuesEnabled(loadSoundCuesEnabled());
       setNotifPermission(await getNotificationPermissionState());
@@ -1669,6 +1683,155 @@ export default function SettingsPage() {
                 {isPublicProfile ? "Public" : "Private"}
               </button>
             </div>
+          </div>
+        </div>
+      </section>
+
+      {/* WEEKDAY VS WEEKEND GOALS & LOCAL BACKUP */}
+      <section className="mt-4 rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold">
+              Weekday vs. Weekend Study Goals
+            </h2>
+            <p className="mt-0.5 text-xs text-white/50">
+              Set lighter weekday study goals and heavier weekend blocks without breaking your streak.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={weekdaySchedule.enabled}
+            onClick={() => {
+              const next = {
+                ...weekdaySchedule,
+                enabled: !weekdaySchedule.enabled,
+              };
+              setWeekdaySchedule(next);
+              saveWeekdayGoalSchedule(userId, next);
+              toast.success(
+                next.enabled
+                  ? "Weekday/Weekend goal schedule enabled!"
+                  : "Using single daily goal"
+              );
+            }}
+            className={`inline-flex h-8 shrink-0 items-center rounded-xl border px-3 text-xs font-semibold transition ${
+              weekdaySchedule.enabled
+                ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                : "border-white/15 bg-[#09090b] text-white/60 hover:text-white"
+            }`}
+          >
+            {weekdaySchedule.enabled ? "Enabled" : "Off"}
+          </button>
+        </div>
+
+        {weekdaySchedule.enabled && (
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            <div className="rounded-xl border border-white/[0.07] bg-[#09090b] p-3">
+              <label className="block text-xs font-medium text-white/75">
+                Mon–Fri Target (hours / day)
+              </label>
+              <input
+                type="number"
+                min={0.5}
+                max={16}
+                step={0.5}
+                value={Number((weekdaySchedule.weekdayMinutes / 60).toFixed(1))}
+                onChange={(e) => {
+                  const hrs = Math.max(0.5, Math.min(16, Number(e.target.value) || 1));
+                  const next = {
+                    ...weekdaySchedule,
+                    weekdayMinutes: Math.round(hrs * 60),
+                  };
+                  setWeekdaySchedule(next);
+                  saveWeekdayGoalSchedule(userId, next);
+                }}
+                className="mt-1.5 h-9 w-full rounded-lg border border-white/12 bg-[#111113] px-3 text-xs text-white outline-none"
+              />
+            </div>
+
+            <div className="rounded-xl border border-white/[0.07] bg-[#09090b] p-3">
+              <label className="block text-xs font-medium text-white/75">
+                Sat–Sun Target (hours / day)
+              </label>
+              <input
+                type="number"
+                min={0.5}
+                max={16}
+                step={0.5}
+                value={Number((weekdaySchedule.weekendMinutes / 60).toFixed(1))}
+                onChange={(e) => {
+                  const hrs = Math.max(0.5, Math.min(16, Number(e.target.value) || 1));
+                  const next = {
+                    ...weekdaySchedule,
+                    weekendMinutes: Math.round(hrs * 60),
+                  };
+                  setWeekdaySchedule(next);
+                  saveWeekdayGoalSchedule(userId, next);
+                }}
+                className="mt-1.5 h-9 w-full rounded-lg border border-white/12 bg-[#111113] px-3 text-xs text-white outline-none"
+              />
+            </div>
+          </div>
+        )}
+
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.08] pt-4">
+          <div>
+            <p className="text-sm font-medium text-white">
+              Local Study Data Backup (.json)
+            </p>
+            <p className="text-xs text-white/50">
+              Export or restore your syllabi, mock scores, spaced reviews, time blocks &amp; presets.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const backup = exportLocalStudyBackup(userId);
+                const blob = new Blob([JSON.stringify(backup, null, 2)], {
+                  type: "application/json",
+                });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = `studytracker-backup-${new Date().toISOString().slice(0, 10)}.json`;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                URL.revokeObjectURL(url);
+                toast.success(
+                  "Backup downloaded!",
+                  `${Object.keys(backup.entries).length} local items saved.`
+                );
+              }}
+              className="h-9 rounded-xl border border-white/15 bg-[#09090b] px-3 text-xs font-semibold text-white/85 transition hover:border-white/30"
+            >
+              Export Backup
+            </button>
+            <label className="inline-flex h-9 cursor-pointer items-center rounded-xl border border-emerald-400/35 bg-emerald-500/12 px-3 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/20">
+              Restore Backup
+              <input
+                type="file"
+                accept="application/json,.json"
+                className="sr-only"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (!file) return;
+                  const text = await file.text();
+                  const res = importLocalStudyBackup(text);
+                  if (!res.ok) {
+                    toast.error("Restore failed", res.error);
+                    return;
+                  }
+                  toast.success(
+                    "Backup restored!",
+                    `Restored ${res.restoredCount} study settings/items.`
+                  );
+                }}
+              />
+            </label>
           </div>
         </div>
       </section>

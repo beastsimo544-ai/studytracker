@@ -36,6 +36,7 @@ import {
 } from "@/lib/android-screen-time";
 import { playSubtleCue, triggerHaptic } from "@/lib/haptics-audio";
 import { trackFunnelEvent } from "@/lib/funnel-analytics";
+import { useScreenWakeLock } from "@/lib/wake-lock";
 import { setLiveTabFavicon } from "@/lib/live-tab-indicator";
 import {
   EXAM_SYLLABUS_UPDATED_EVENT,
@@ -391,6 +392,13 @@ async function insertSessionWithOptionalNote(payload: {
   };
 }
 
+const MICRO_BREAK_TIPS = [
+  "Look at something 20ft away for 20 seconds (20-20-20 rule) to relax eye strain.",
+  "Stand up, roll your shoulders back, and take 3 slow deep breaths.",
+  "Drink a glass of water before starting your next focus block.",
+  "Keep your phone face-down — real rest happens away from feeds.",
+];
+
 export default function TimerPage() {
   const router = useRouter();
   const { toast, checkNewAchievements } = useNotifications();
@@ -425,6 +433,7 @@ export default function TimerPage() {
     "idle" | "syncing" | "synced" | "error"
   >("idle");
   const [isMinimalFocus, setIsMinimalFocus] = useState(false);
+  const [deskClockMode, setDeskClockMode] = useState(false);
 
   const [accumulatedMs, setAccumulatedMs] = useState(0);
   const [startedAt, setStartedAt] = useState<number | null>(null);
@@ -580,6 +589,17 @@ export default function TimerPage() {
       : seconds;
 
   const dailyGoalSeconds = Math.max(60, dailyGoalMinutes * 60);
+  useScreenWakeLock(isRunning);
+
+  const extendPomodoroFlow = (extraMinutes: number) => {
+    setFocusMinutes((prev) => Math.min(180, prev + extraMinutes));
+    triggerHaptic("light");
+    toast.success(
+      `+${extraMinutes}m Flow added`,
+      "Pomodoro block extended seamlessly."
+    );
+  };
+
   const remainingDailyGoalBeforeSession = Math.max(
     0,
     dailyGoalSeconds - todayPriorSeconds
@@ -2805,15 +2825,62 @@ export default function TimerPage() {
 
   // Distraction-free Minimal Focus Mode
   if (isMinimalFocus) {
+    if (deskClockMode) {
+      return (
+        <main className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#000000] px-5 text-center">
+          <button
+            type="button"
+            onClick={() => setDeskClockMode(false)}
+            className="fixed right-5 top-[max(1.25rem,env(safe-area-inset-top))] rounded-full border border-white/15 px-3.5 py-1.5 text-xs font-medium text-white/60 transition hover:border-white/30 hover:text-white"
+          >
+            Show Controls
+          </button>
+          <p className="text-xs font-medium uppercase tracking-[0.22em] text-white/40">
+            {selectedSubject || "Deep Focus"}
+          </p>
+          <p className="mt-4 font-mono text-6xl font-bold tracking-tight text-white tabular-nums sm:text-8xl">
+            {formatTime(displaySeconds)}
+          </p>
+          <div className="mt-6 h-1.5 w-full max-w-sm overflow-hidden rounded-full bg-white/[0.08]">
+            <div
+              className="h-full rounded-full transition-all duration-500"
+              style={{
+                width: `${
+                  timerMode === "pomodoro"
+                    ? pomodoroProgressPercent
+                    : hasSubjectGoal
+                      ? subjectGoalProgressPercent
+                      : dailyGoalProgressPercent
+                }%`,
+                backgroundColor: selectedColor,
+              }}
+            />
+          </div>
+          <p className="mt-4 text-[11px] text-white/35">
+            {isRunning ? "Screen Wake Lock active · Studying" : "Paused"}
+          </p>
+        </main>
+      );
+    }
+
     return (
       <main className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#09090b] px-5">
-        <button
-          type="button"
-          onClick={() => setIsMinimalFocus(false)}
-          className="fixed right-5 top-[max(1.25rem,env(safe-area-inset-top))] rounded-full border border-white/15 px-3.5 py-1.5 text-xs font-medium text-white/60 transition hover:border-white/30 hover:text-white"
-        >
-          Exit Focus
-        </button>
+        <div className="fixed right-5 top-[max(1.25rem,env(safe-area-inset-top))] flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setDeskClockMode(true)}
+            className="rounded-full border border-white/15 px-3.5 py-1.5 text-xs font-medium text-white/70 transition hover:border-white/30 hover:text-white"
+          >
+            🕰 Zen Clock
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsMinimalFocus(false)}
+            className="rounded-full border border-white/15 px-3.5 py-1.5 text-xs font-medium text-white/60 transition hover:border-white/30 hover:text-white"
+          >
+            Exit Focus
+          </button>
+        </div>
 
         <div className="w-full max-w-md text-center">
           {hasSessionProgress ? (
@@ -3391,6 +3458,33 @@ export default function TimerPage() {
                   {completedPomodoros} 🍅
                 </span>
               </p>
+            )}
+
+            {pomodoroPhase === "focus" && seconds > 0 && focusMinutes < 180 && (
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1 text-[11px]">
+                <span className="text-white/45">In the zone?</span>
+                <button
+                  type="button"
+                  onClick={() => extendPomodoroFlow(5)}
+                  className="rounded-lg border border-emerald-400/35 bg-emerald-500/12 px-2.5 py-1 font-semibold text-emerald-200 transition hover:bg-emerald-500/20"
+                >
+                  +5m Flow
+                </button>
+                <button
+                  type="button"
+                  onClick={() => extendPomodoroFlow(10)}
+                  className="rounded-lg border border-white/15 bg-[#09090b] px-2.5 py-1 font-medium text-white/75 transition hover:text-white"
+                >
+                  +10m
+                </button>
+              </div>
+            )}
+
+            {pomodoroPhase === "break" && (
+              <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-center text-[11px] text-emerald-200">
+                🌿 Micro-Break Reset:{" "}
+                {MICRO_BREAK_TIPS[completedPomodoros % MICRO_BREAK_TIPS.length]}
+              </div>
             )}
           </div>
         )}

@@ -1,8 +1,8 @@
 {
-  "version": "1.9.2",
-  "buildCode": 32,
+  "version": "2.0.0",
+  "buildCode": 33,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Zero-flash OLED/accent theme boot, unified Focus Audio bar + Pro Mixer, smoother low-CPU timer ticker, instant Friends tab cache with 90-day query window, and collapsible Dashboard planning cards.",
-  "releasedAt": "2026-12-12T11:52:00Z"
+  "notes": "Screen Wake Lock & Zen Desk Clock, Weekday/Weekend daily goals, Pomodoro +5m/+10m Flow & break tips, Focus Score & Deep Work ratio, Syllabus bulk import & Exam Trophy Case, Friends Activity Feed + Kudos, Smart Priority Advisor, dynamic OG profile cards, global keyboard shortcuts, printable transcripts, JSON backup/restore, Weekly Pledge, Android Quick Settings Tile, Study Wrapped story deck & Milestone celebrations.",
+  "releasedAt": "2026-12-12T12:18:00Z"
 }

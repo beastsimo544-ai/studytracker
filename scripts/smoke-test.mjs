@@ -54,6 +54,7 @@ for (const routeFile of [
   "src/app/settings/page.tsx",
   "src/app/pricing/page.tsx",
   "src/app/u/[username]/page.tsx",
+  "src/app/u/[username]/opengraph-image.tsx",
   "src/app/api/cron/weekly-recap/route.ts",
   "src/app/error.tsx",
   "src/app/global-error.tsx",
@@ -75,6 +76,7 @@ for (const androidFile of [
   "android/app/src/main/java/com/studytracker/app/ScreenTimePlugin.java",
   "android/app/src/main/java/com/studytracker/app/FocusBlockerService.java",
   "android/app/src/main/java/com/studytracker/app/StudyTrackerWidgetProvider.java",
+  "android/app/src/main/java/com/studytracker/app/StudyTileService.java",
 ]) {
   assert.ok(fs.existsSync(path.join(root, androidFile)), `Missing Android file: ${androidFile}`);
 }

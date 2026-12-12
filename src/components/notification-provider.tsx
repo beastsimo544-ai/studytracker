@@ -41,6 +41,11 @@ const WhatsNewModal = dynamic(
 const AppGuideTour = dynamic(() => import("@/components/app-guide-tour"), {
   ssr: false,
 });
+const KeyboardShortcutsModal = dynamic(
+  () => import("@/components/keyboard-shortcuts-modal"),
+  { ssr: false }
+);
+import { OPEN_SHORTCUTS_MODAL_EVENT } from "@/components/keyboard-shortcuts-modal";
 import { evaluateAchievements } from "@/lib/achievements";
 import {
   consumeAndroidWidgetRoute,
@@ -501,6 +506,7 @@ export default function NotificationProvider({
     useState<AppVersionManifest | null>(null);
   const [whatsNewOpen, setWhatsNewOpen] = useState(false);
   const [guideTourStep, setGuideTourStep] = useState<number | null>(null);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
   const handleCloseWhatsNew = useCallback(() => {
     markWhatsNewSeen(CURRENT_APP_VERSION);
@@ -612,6 +618,74 @@ export default function NotificationProvider({
       window.removeEventListener(START_APP_GUIDE_TOUR_EVENT, handleStartTour);
     };
   }, []);
+
+  // Global keyboard shortcuts (?, and Vim-style G + key navigation)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    let gPending = false;
+    let gTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const handleOpenShortcuts = () => setShortcutsOpen(true);
+    window.addEventListener(OPEN_SHORTCUTS_MODAL_EVENT, handleOpenShortcuts);
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (e.key === "?") {
+        e.preventDefault();
+        setShortcutsOpen((prev) => !prev);
+        return;
+      }
+
+      const lower = e.key.toLowerCase();
+      if (gPending) {
+        gPending = false;
+        if (gTimer) {
+          clearTimeout(gTimer);
+          gTimer = null;
+        }
+        const routeMap: Record<string, string> = {
+          d: "/dashboard",
+          t: "/timer",
+          f: "/friends",
+          h: "/history",
+          p: "/profile",
+          s: "/settings",
+        };
+        const dest = routeMap[lower];
+        if (dest) {
+          e.preventDefault();
+          router.push(dest);
+        }
+        return;
+      }
+
+      if (lower === "g") {
+        gPending = true;
+        if (gTimer) clearTimeout(gTimer);
+        gTimer = setTimeout(() => {
+          gPending = false;
+        }, 900);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      if (gTimer) clearTimeout(gTimer);
+      window.removeEventListener(OPEN_SHORTCUTS_MODAL_EVENT, handleOpenShortcuts);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [router]);
 
   useEffect(() => {
     if (!userId) return;
@@ -2946,6 +3020,13 @@ export default function NotificationProvider({
             setActiveGuideTourStep(null);
             setGuideTourStep(null);
           }}
+        />
+      )}
+
+      {shortcutsOpen && (
+        <KeyboardShortcutsModal
+          open={shortcutsOpen}
+          onClose={() => setShortcutsOpen(false)}
         />
       )}
 

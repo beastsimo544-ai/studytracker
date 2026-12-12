@@ -723,6 +723,7 @@ export default function StudyCardModal({
   const [theme, setTheme] = useState<CardTheme>("emerald");
   const [previewUrl, setPreviewUrl] = useState<string>("");
   const [isRendering, setIsRendering] = useState(false);
+  const [storySlide, setStorySlide] = useState<number | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -926,9 +927,143 @@ export default function StudyCardModal({
               />
             ))}
           </div>
+
+          {period === "month" && data.monthWrapped && (
+            <button
+              type="button"
+              onClick={() =>
+                setStorySlide((prev) => (prev === null ? 0 : null))
+              }
+              className="h-7 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-2.5 text-[11px] font-semibold text-emerald-200 transition hover:bg-emerald-500/25"
+            >
+              {storySlide === null ? "▶ Interactive Story" : "View Card PNG"}
+            </button>
+          )}
         </div>
 
-        {/* Live Canvas Preview */}
+        {/* Interactive 4-Slide Wrapped Deck OR Live Canvas Preview */}
+        {period === "month" && data.monthWrapped && storySlide !== null ? (
+          <div className="bg-[#09090b] p-5">
+            <div className="mx-auto flex max-w-xs flex-col justify-between rounded-3xl border border-emerald-400/35 bg-gradient-to-br from-emerald-500/20 via-[#111113] to-[#09090b] p-5 text-left shadow-2xl min-h-[300px]">
+              <div>
+                <div className="flex gap-1.5">
+                  {[0, 1, 2, 3].map((idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => setStorySlide(idx)}
+                      aria-label={`Slide ${idx + 1}`}
+                      className={`h-1 flex-1 rounded-full transition ${
+                        idx <= storySlide ? "bg-emerald-400" : "bg-white/20"
+                      }`}
+                    />
+                  ))}
+                </div>
+                <p className="mt-4 text-[10px] font-semibold uppercase tracking-widest text-emerald-300">
+                  {data.monthWrapped.monthLabel} Wrapped &middot; {storySlide + 1}/4
+                </p>
+
+                {storySlide === 0 && (
+                  <div className="mt-4">
+                    <h3 className="text-lg font-bold text-white">
+                      Total Focus Put In
+                    </h3>
+                    <p className="mt-3 font-mono text-4xl font-extrabold text-emerald-300">
+                      {formatDuration(data.monthWrapped.monthSeconds)}
+                    </p>
+                    <p className="mt-2 text-xs text-white/65">
+                      {data.monthWrapped.activeDaysInMonth} of{" "}
+                      {data.monthWrapped.totalDaysInMonth} days studied
+                      {data.monthWrapped.bestDaySeconds > 0
+                        ? ` · Best day ${formatDuration(data.monthWrapped.bestDaySeconds)}`
+                        : "."}
+                    </p>
+                  </div>
+                )}
+
+                {storySlide === 1 && (
+                  <div className="mt-4">
+                    <h3 className="text-lg font-bold text-white">
+                      Top Subjects
+                    </h3>
+                    <div className="mt-3 space-y-2">
+                      {data.monthWrapped.topSubjects.slice(0, 3).map((s, idx) => (
+                        <div
+                          key={s.subject}
+                          className="flex items-center justify-between rounded-xl border border-white/10 bg-black/35 px-3 py-2 text-xs"
+                        >
+                          <span className="truncate font-semibold text-white">
+                            #{idx + 1} {s.subject}
+                          </span>
+                          <span className="font-mono text-emerald-300">
+                            {formatDuration(s.seconds)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {storySlide === 2 && (
+                  <div className="mt-4">
+                    <h3 className="text-lg font-bold text-white">
+                      Streak &amp; Peak Hour
+                    </h3>
+                    <p className="mt-3 text-2xl font-bold text-white">
+                      {data.currentStreak}d 🔥 Current Streak
+                    </p>
+                    <p className="mt-2 text-xs text-white/70">
+                      Peak focus window:{" "}
+                      <span className="font-semibold text-emerald-200">
+                        {data.monthWrapped.peakFocusLabel || "Evening Focus"}
+                      </span>
+                    </p>
+                  </div>
+                )}
+
+                {storySlide === 3 && (
+                  <div className="mt-4">
+                    <h3 className="text-lg font-bold text-white">
+                      Ready to Share!
+                    </h3>
+                    <p className="mt-2 text-xs leading-relaxed text-white/70">
+                      Switch back to the 9:16 PNG Card below to download, copy, or post your monthly Wrapped recap.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setStorySlide(null)}
+                      className="mt-4 h-9 w-full rounded-xl bg-emerald-400 text-xs font-bold text-black hover:bg-emerald-300"
+                    >
+                      Open 9:16 Share Card &rarr;
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="mt-5 flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  disabled={storySlide === 0}
+                  onClick={() => setStorySlide((prev) => Math.max(0, (prev ?? 0) - 1))}
+                  className="h-8 rounded-lg border border-white/15 px-3 text-xs text-white/75 disabled:opacity-35"
+                >
+                  &larr; Prev
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    storySlide < 3
+                      ? setStorySlide(storySlide + 1)
+                      : setStorySlide(null)
+                  }
+                  className="h-8 rounded-lg bg-white px-3.5 text-xs font-semibold text-black"
+                >
+                  {storySlide < 3 ? "Next →" : "Finish"}
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
         <div className="flex items-center justify-center bg-[#09090b] px-5 py-4">
           {previewUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
@@ -945,6 +1080,7 @@ export default function StudyCardModal({
             </div>
           )}
         </div>
+        )}
 
         {/* Action Buttons */}
         <div className="grid grid-cols-3 gap-2 border-t border-white/[0.08] px-5 py-3.5">

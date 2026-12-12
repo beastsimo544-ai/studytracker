@@ -15,6 +15,7 @@ import {
 } from "@/lib/calendar-export";
 import { exportSessionsToCsv } from "@/lib/csv-export";
 import { sanitizeMultilineText, sanitizeText } from "@/lib/sanitize";
+import { computeSessionFocusScore } from "@/lib/session-report";
 import {
   encodeSessionNoteWithTags,
   getReflectionTagMeta,
@@ -498,6 +499,23 @@ export default function HistoryPage() {
     (total, session) => total + session.duration,
     0
   );
+  const deepWorkCount = filteredSessions.filter(
+    (s) => s.duration >= 25 * 60
+  ).length;
+  const deepWorkRatioPct =
+    filteredSessions.length > 0
+      ? Math.round((deepWorkCount / filteredSessions.length) * 100)
+      : 0;
+  const avgFocusScore =
+    filteredSessions.length > 0
+      ? Math.round(
+          filteredSessions.reduce(
+            (sum, s) =>
+              sum + computeSessionFocusScore({ durationSeconds: s.duration }).score,
+            0
+          ) / filteredSessions.length
+        )
+      : 0;
 
   return (
     <main className="mx-auto w-full max-w-5xl px-4 py-5 sm:px-6 sm:py-10">
@@ -512,6 +530,16 @@ export default function HistoryPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              if (typeof window !== "undefined") window.print();
+            }}
+            className="no-print inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/15 bg-[#111113] px-3.5 text-xs font-medium text-white/85 transition hover:bg-white/5 sm:h-10 sm:px-4 sm:text-sm"
+          >
+            <span>🖨️ Print PDF</span>
+          </button>
+
           <button
             type="button"
             disabled={isPro && filteredSessions.length === 0}
@@ -767,10 +795,18 @@ export default function HistoryPage() {
           className="h-10 w-full rounded-xl border border-white/[0.08] bg-[#111113] px-3.5 text-xs text-white placeholder-white/40 outline-none focus:border-white/25 sm:text-sm"
         />
 
-        <div className="flex h-10 items-center justify-between rounded-xl border border-white/[0.08] bg-[#111113] px-3.5 sm:justify-self-end sm:gap-4 sm:px-4">
-          <span className="text-xs text-white/50">
-            Total ({filteredSessions.length})
-          </span>
+        <div className="flex h-10 items-center justify-between rounded-xl border border-white/[0.08] bg-[#111113] px-3.5 sm:justify-self-end sm:gap-3 sm:px-4">
+          <div className="flex items-center gap-2 text-xs text-white/55">
+            <span>Total ({filteredSessions.length})</span>
+            {filteredSessions.length > 0 && (
+              <>
+                <span className="text-white/25">&middot;</span>
+                <span className="hidden text-emerald-300/90 sm:inline">
+                  ⚡ {avgFocusScore}/100 ({deepWorkRatioPct}% Deep)
+                </span>
+              </>
+            )}
+          </div>
           <span className="font-mono text-sm font-bold tabular-nums text-white sm:text-base">
             {formatDuration(filteredTotalSeconds)}
           </span>
