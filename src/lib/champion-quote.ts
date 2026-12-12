@@ -50,10 +50,24 @@ export function encodeDailyChampionQuote(
   })}`;
 }
 
+function isQuoteDateCurrent(
+  dateStr: string,
+  acceptUtcToday: boolean
+): boolean {
+  const now = new Date();
+  if (dateStr === toLocalDateKey(now)) return true;
+  if (acceptUtcToday && dateStr === now.toISOString().slice(0, 10)) {
+    return true;
+  }
+  return false;
+}
+
 export function parseDailyChampionQuote(
   raw: string | null | undefined,
-  requireToday: boolean = true
+  requireToday: boolean = true,
+  options?: { acceptUtcToday?: boolean }
 ): ChampionQuoteContent {
+  const acceptUtcToday = Boolean(options?.acceptUtcToday);
   if (!raw) {
     return { text: null, imageUrl: null };
   }
@@ -82,7 +96,7 @@ export function parseDailyChampionQuote(
       if (
         requireToday &&
         typeof parsed.d === "string" &&
-        parsed.d !== toLocalDateKey(new Date())
+        !isQuoteDateCurrent(parsed.d, acceptUtcToday)
       ) {
         return { text: null, imageUrl: null };
       }
@@ -102,7 +116,10 @@ export function parseDailyChampionQuote(
 
   const legacyMatch = trimmed.match(/^(\d{4}-\d{2}-\d{2})\|([\s\S]*)$/);
   if (legacyMatch) {
-    if (requireToday && legacyMatch[1] !== toLocalDateKey(new Date())) {
+    if (
+      requireToday &&
+      !isQuoteDateCurrent(legacyMatch[1], acceptUtcToday)
+    ) {
       return { text: null, imageUrl: null };
     }
     return {

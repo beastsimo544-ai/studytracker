@@ -2,6 +2,10 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import ChampionQuoteBanner, {
+  type ChampionQuoteInfo,
+} from "@/components/champion-quote-banner";
+import { useNotifications } from "@/components/notification-provider";
 import ProfileEffectOverlay, {
   ProfileEffectPill,
 } from "@/components/profile-effect-overlay";
@@ -10,15 +14,22 @@ import { useEffectsDisabled } from "@/components/use-effects-disabled";
 import UserAvatar from "@/components/user-avatar";
 import { isLiveBreakStatus } from "@/lib/break-tracker";
 import {
+  encodeDailyChampionQuote,
+  parseDailyChampionQuote,
+  type ChampionQuoteDraft,
+} from "@/lib/champion-quote";
+import {
   loadGlobalDailyLeaderboard,
   type GlobalDailyLeaderboardData,
   type GlobalRankEntry,
 } from "@/lib/global-rank";
+import { uploadImageDataUrlToStorage } from "@/lib/media-storage";
 import {
   getProfileEffectById,
   parseProfileEffectBundle,
   type ProfileEffectId,
 } from "@/lib/profile-effects";
+import { supabase } from "@/lib/supabase";
 
 function formatDuration(totalSeconds: number): string {
   const safe = Math.max(0, Math.floor(Number(totalSeconds) || 0));
@@ -107,6 +118,7 @@ export default function GlobalDailyLeaderboard({
   pendingUserIds?: Set<string>;
   onSendFriendRequest?: (targetUserId: string, username: string) => Promise<void>;
 }) {
+  const { toast } = useNotifications();
   const effectsDisabled = useEffectsDisabled();
   const [data, setData] = useState<GlobalDailyLeaderboardData | null>(null);
   const [selectedDayOffset, setSelectedDayOffset] = useState(0);
@@ -119,6 +131,11 @@ export default function GlobalDailyLeaderboard({
   const [searchQuery, setSearchQuery] = useState("");
   const [filterMode, setFilterMode] = useState<"all" | "active">("all");
   const [sendingFriendId, setSendingFriendId] = useState<string | null>(null);
+  const [isSavingQuote, setIsSavingQuote] = useState(false);
+  const [fetchedChampionQuote, setFetchedChampionQuote] = useState<{
+    userId: string;
+    raw: string | null;
+  } | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const dayCacheRef = useRef<Map<number, GlobalDailyLeaderboardData>>(new Map());
   const selectedDayOffsetRef = useRef(0);
@@ -260,6 +277,120 @@ export default function GlobalDailyLeaderboard({
     } finally {
       setSendingFriendId(null);
     }
+  };
+
+  const globalChampion =
+    selectedDayOffset === 0
+      ? (data?.entries.find((e) => e.rank === 1 && e.today_seconds > 0) ?? null)
+      : null;
+
+  useEffect(() => {
+    const championId = globalChampion?.user_id ?? null;
+    if (!championId || globalChampion?.champion_quote !== undefined) return;
+    let active = true;
+
+    const loadQuoteFallback = async () => {
+      const { data: quoteRow, error } = await supabase
+        .from("profiles")
+        .select("champion_quote")
+        .eq("user_id", championId)
+        .maybeSingle();
+
+      if (!active || error) return;
+      setFetchedChampionQuote({
+        userId: championId,
+        raw:
+          typeof quoteRow?.champion_quote === "string"
+            ? quoteRow.champion_quote
+            : null,
+      });
+    };
+
+    void loadQuoteFallback();
+    return () => {
+      active = false;
+    };
+  }, [globalChampion?.user_id, globalChampion?.champion_quote]);
+
+  const handleSaveGlobalQuote = async (
+    draftQuote: ChampionQuoteDraft
+  ): Promise<boolean> => {
+    if (!currentUserId || !globalChampion?.is_self || isSavingQuote) {
+      return false;
+    }
+    setIsSavingQuote(true);
+
+    const finalImageUrl = draftQuote.imageUrl
+      ? await uploadImageDataUrlToStorage(
+          currentUserId,
+          "quote",
+          draftQuote.imageUrl
+        )
+      : null;
+    const payloadQuote = encodeDailyChampionQuote(
+      draftQuote.text,
+      finalImageUrl
+    );
+
+    const { error } = await supabase
+      .from("profiles")
+      .update({ champion_quote: payloadQuote })
+      .eq("user_id", currentUserId);
+
+    setIsSavingQuote(false);
+
+    if (error) {
+      if (error.message.includes("champion_quote") || error.code === "42703") {
+        toast.error(
+          "SQL setup required",
+          "Run supabase-groups-setup.sql in Supabase SQL Editor first."
+        );
+      } else {
+        toast.error("Could not save champion quote", error.message);
+      }
+      return false;
+    }
+
+    setFetchedChampionQuote({
+      userId: currentUserId,
+      raw: payloadQuote,
+    });
+    setData((prev) => {
+      if (!prev) return prev;
+      const updatedEntries = prev.entries.map((entry) =>
+        entry.user_id === currentUserId
+          ? { ...entry, champion_quote: payloadQuote }
+          : entry
+      );
+      const updatedMyRank =
+        prev.my_rank && prev.my_rank.user_id === currentUserId
+          ? { ...prev.my_rank, champion_quote: payloadQuote }
+          : prev.my_rank;
+      const next = {
+        ...prev,
+        entries: updatedEntries,
+        my_rank: updatedMyRank,
+      };
+      dayCacheRef.current.set(0, next);
+      return next;
+    });
+
+    if (typeof window !== "undefined") {
+      try {
+        window.sessionStorage.removeItem(
+          `studytracker_friends_cache_v1_${currentUserId}`
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
+    }
+
+    toast.success(
+      payloadQuote
+        ? "Global #1 champion quote updated! 👑"
+        : "Champion quote & photo cleared"
+    );
+    return true;
   };
 
   if (isLoading) {
@@ -479,6 +610,35 @@ export default function GlobalDailyLeaderboard({
           </div>
         </div>
       </div>
+
+      {/* GLOBAL #1 DAILY CHAMPION QUOTE BANNER */}
+      {!isViewingPastDay && (
+        <ChampionQuoteBanner
+          scopeLabel="Global #1"
+          champion={(() => {
+            if (!globalChampion) return null;
+            const rawQuote =
+              fetchedChampionQuote?.userId === globalChampion.user_id
+                ? fetchedChampionQuote.raw
+                : (globalChampion.champion_quote ?? null);
+            const parsedQuote = parseDailyChampionQuote(rawQuote, true, {
+              acceptUtcToday: true,
+            });
+            const info: ChampionQuoteInfo = {
+              username: globalChampion.username,
+              avatarUrl: globalChampion.avatar_url,
+              effectId: resolveExplicitEffectId(globalChampion.profile_effect),
+              isSelf: globalChampion.is_self,
+              scoreLabel: `${formatDuration(globalChampion.today_seconds)} today`,
+              quote: parsedQuote.text,
+              imageUrl: parsedQuote.imageUrl,
+            };
+            return info;
+          })()}
+          onSaveQuote={handleSaveGlobalQuote}
+          isSaving={isSavingQuote}
+        />
+      )}
 
       {/* YOUR PINNED GLOBAL RANK BANNER */}
       {myRank && (

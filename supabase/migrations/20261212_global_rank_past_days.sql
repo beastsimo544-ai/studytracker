@@ -60,6 +60,7 @@ BEGIN
       p.username,
       p.avatar_url,
       p.profile_effect,
+      p.champion_quote,
       p.studying_subject,
       p.studying_started_at,
       p.plan,
@@ -76,6 +77,7 @@ BEGIN
       (NULLIF(btrim(p.username), '') IS NOT NULL) AS has_custom_username,
       p.avatar_url,
       p.profile_effect,
+      p.champion_quote,
       (
         p.plan = 'pro'
         OR COALESCE(p.is_comped, false)
@@ -148,6 +150,7 @@ BEGIN
         'has_custom_username', ar.has_custom_username,
         'avatar_url', ar.avatar_url,
         'profile_effect', ar.profile_effect,
+        'champion_quote', ar.champion_quote,
         'is_pro', ar.is_pro,
         'today_seconds', ar.today_seconds,
         'sessions_count', ar.sessions_count,
@@ -172,6 +175,7 @@ BEGIN
             'has_custom_username', ar.has_custom_username,
             'avatar_url', ar.avatar_url,
             'profile_effect', ar.profile_effect,
+            'champion_quote', ar.champion_quote,
             'is_pro', ar.is_pro,
             'today_seconds', ar.today_seconds,
             'sessions_count', ar.sessions_count,
