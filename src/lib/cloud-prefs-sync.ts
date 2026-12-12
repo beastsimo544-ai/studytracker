@@ -1,3 +1,4 @@
+import { BREAK_LOGS_UPDATED_EVENT } from "@/lib/break-tracker";
 import { EXAM_ARCHIVE_UPDATED_EVENT } from "@/lib/exam-archive";
 import { EXAM_SYLLABUS_UPDATED_EVENT } from "@/lib/exam-syllabus";
 import { MOCK_SCORES_UPDATED_EVENT } from "@/lib/mock-scores";
@@ -26,6 +27,7 @@ const PER_USER_PREFIXES = [
   "studytracker_friend_kudos_v1_",
   "studytracker_dashboard_density_v1_",
   "studytracker_milestones_seen_v1_",
+  "studytracker_break_logs_v1_",
   "studyDailyGoalMode_",
   "studyExamPlannerPrefs_",
 ] as const;
@@ -132,6 +134,7 @@ function dispatchPreferenceHydratedEvents() {
   window.dispatchEvent(new CustomEvent(REVIEW_QUEUE_UPDATED_EVENT));
   window.dispatchEvent(new CustomEvent(TIME_BLOCKS_UPDATED_EVENT));
   window.dispatchEvent(new CustomEvent(MOCK_SCORES_UPDATED_EVENT));
+  window.dispatchEvent(new CustomEvent(BREAK_LOGS_UPDATED_EVENT));
 
   const savedOled = window.localStorage.getItem("studytracker_oled_mode_v1");
   applyOledModeToDocument(savedOled === "1");

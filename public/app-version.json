@@ -1,8 +1,8 @@
 {
-  "version": "2.1.1",
-  "buildCode": 35,
+  "version": "2.2.0",
+  "buildCode": 36,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Supabase Storage media hosting (1-year CDN/browser caching for avatars, quote photos & custom GIFs), automatic Base64-to-Storage migration, and ~95% lower background profile polling egress.",
-  "releasedAt": "2026-12-12T15:08:00Z"
+  "notes": "Tracked Break mode in Timer & Focus Mode with 1-tap Take a Break, optional 5m/10m/15m break alarms, automatic Pomodoro break logging, live Study vs. Break split, and Dashboard Break Time stats synced across Web & Android.",
+  "releasedAt": "2026-12-12T15:53:00Z"
 }

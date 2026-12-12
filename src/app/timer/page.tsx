@@ -41,6 +41,16 @@ import {
 import { playSubtleCue, triggerHaptic } from "@/lib/haptics-audio";
 import { trackFunnelEvent } from "@/lib/funnel-analytics";
 import { useScreenWakeLock } from "@/lib/wake-lock";
+import {
+  BREAK_LOGS_UPDATED_EVENT,
+  getBreakSummary,
+  loadActiveBreak,
+  loadDailyBreakMap,
+  recordBreakSeconds,
+  saveActiveBreak,
+  type DailyBreakMap,
+} from "@/lib/break-tracker";
+import { CLOUD_PREFS_HYDRATED_EVENT } from "@/lib/cloud-prefs-sync";
 import { setLiveTabFavicon } from "@/lib/live-tab-indicator";
 import {
   EXAM_SYLLABUS_UPDATED_EVENT,
@@ -405,7 +415,13 @@ const MICRO_BREAK_TIPS = [
 
 export default function TimerPage() {
   const router = useRouter();
-  const { toast, checkNewAchievements } = useNotifications();
+  const {
+    toast,
+    checkNewAchievements,
+    breakAlarm,
+    startBreakAlarm,
+    cancelBreakAlarm,
+  } = useNotifications();
 
   const [timerMode, setTimerMode] = useState<TimerMode>("stopwatch");
   const [pomodoroPhase, setPomodoroPhase] = useState<PomodoroPhase>("focus");
@@ -438,6 +454,12 @@ export default function TimerPage() {
   >("idle");
   const [isMinimalFocus, setIsMinimalFocus] = useState(false);
   const [deskClockMode, setDeskClockMode] = useState(false);
+  const [breakMap, setBreakMap] = useState<DailyBreakMap>({});
+  const [activeBreakStartedAtMs, setActiveBreakStartedAtMs] = useState<
+    number | null
+  >(null);
+  const [activeBreakAutoResume, setActiveBreakAutoResume] = useState(false);
+  const [activeBreakElapsedSeconds, setActiveBreakElapsedSeconds] = useState(0);
 
   const [accumulatedMs, setAccumulatedMs] = useState(0);
   const [startedAt, setStartedAt] = useState<number | null>(null);
@@ -1081,6 +1103,7 @@ export default function TimerPage() {
       setStudyPresets(loadStudyPresets(user?.id ?? null));
       setExamSyllabi(loadAllExamSyllabi(user?.id ?? null));
       setDueReviews(getDueReviewItems(user?.id ?? null));
+      setBreakMap(loadDailyBreakMap(user?.id ?? null));
 
       const searchParams =
         typeof window !== "undefined"
@@ -1089,6 +1112,24 @@ export default function TimerPage() {
       const querySubject = searchParams?.get("subject")?.trim() || "";
       if (searchParams?.get("focus") === "1") {
         setIsMinimalFocus(true);
+      }
+
+      const savedBreak = loadActiveBreak(user?.id ?? null);
+      if (savedBreak) {
+        setActiveBreakStartedAtMs(savedBreak.startedAtMs);
+        setActiveBreakAutoResume(savedBreak.autoResumeStudy);
+        setActiveBreakElapsedSeconds(
+          Math.max(0, Math.floor((Date.now() - savedBreak.startedAtMs) / 1000))
+        );
+      } else if (searchParams?.get("break") === "1" && !hasSavedProgress) {
+        const nowBreak = Date.now();
+        setActiveBreakStartedAtMs(nowBreak);
+        setActiveBreakAutoResume(false);
+        setActiveBreakElapsedSeconds(0);
+        saveActiveBreak(user?.id ?? null, {
+          startedAtMs: nowBreak,
+          autoResumeStudy: false,
+        });
       }
 
       const publicSubjects = ["Study", "Deep Work", "Reading", "Other"];
@@ -1682,6 +1723,14 @@ export default function TimerPage() {
         }
       } else {
         setPomodoroPhase("focus");
+        if (breakMinutes > 0) {
+          setBreakMap(
+            recordBreakSeconds(
+              currentUserIdRef.current,
+              breakMinutes * 60
+            )
+          );
+        }
         setStatusBanner("Break finished! Ready for your next focus session.");
         toast.info("⏰ Break Finished!", "Ready for your next focus session.");
         if (typeof document !== "undefined" && document.hidden) {
@@ -1916,6 +1965,9 @@ export default function TimerPage() {
   };
 
   const skipBreak = () => {
+    if (seconds >= 10) {
+      setBreakMap(recordBreakSeconds(currentUserIdRef.current, seconds));
+    }
     sessionStartedAtRef.current = null;
     setSessionStartedAt(null);
     setStartedAt(null);
@@ -1925,6 +1977,91 @@ export default function TimerPage() {
     setStatusBanner("");
     clearOngoingTimerNotification();
     cancelPomodoroFinishNotification();
+  };
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const syncBreaks = () => {
+      setBreakMap(loadDailyBreakMap(currentUserIdRef.current));
+    };
+    window.addEventListener(BREAK_LOGS_UPDATED_EVENT, syncBreaks);
+    window.addEventListener(CLOUD_PREFS_HYDRATED_EVENT, syncBreaks);
+    return () => {
+      window.removeEventListener(BREAK_LOGS_UPDATED_EVENT, syncBreaks);
+      window.removeEventListener(CLOUD_PREFS_HYDRATED_EVENT, syncBreaks);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (activeBreakStartedAtMs === null) return;
+    const syncBreakClock = () => {
+      setActiveBreakElapsedSeconds(
+        Math.max(0, Math.floor((Date.now() - activeBreakStartedAtMs) / 1000))
+      );
+    };
+    const intervalId = window.setInterval(syncBreakClock, 1000);
+    const handleVis = () => {
+      if (document.visibilityState === "visible") {
+        syncBreakClock();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVis);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", handleVis);
+    };
+  }, [activeBreakStartedAtMs]);
+
+  const startTrackedBreak = () => {
+    if (activeBreakStartedAtMs !== null) return;
+    const wasRunningStudy =
+      startedAt !== null && !(timerMode === "pomodoro" && pomodoroPhase === "break");
+    if (startedAt !== null) {
+      pauseTimer();
+    } else {
+      triggerHaptic("light");
+      playSubtleCue("pause");
+    }
+    const now = Date.now();
+    setActiveBreakStartedAtMs(now);
+    setActiveBreakAutoResume(wasRunningStudy);
+    setActiveBreakElapsedSeconds(0);
+    saveActiveBreak(currentUserIdRef.current, {
+      startedAtMs: now,
+      autoResumeStudy: wasRunningStudy,
+    });
+    setStatusBanner("☕ Break started — your break time is being tracked.");
+  };
+
+  const endTrackedBreak = (resumeStudy: boolean) => {
+    if (activeBreakStartedAtMs === null) return;
+    const elapsedSecs = Math.max(
+      0,
+      Math.floor((Date.now() - activeBreakStartedAtMs) / 1000)
+    );
+    setActiveBreakStartedAtMs(null);
+    setActiveBreakElapsedSeconds(0);
+    setActiveBreakAutoResume(false);
+    saveActiveBreak(currentUserIdRef.current, null);
+    if (breakAlarm) {
+      cancelBreakAlarm();
+    }
+    setStatusBanner("");
+
+    if (elapsedSecs >= 5) {
+      const nextMap = recordBreakSeconds(currentUserIdRef.current, elapsedSecs);
+      setBreakMap(nextMap);
+      toast.success(
+        "☕ Break logged!",
+        `${formatReportDuration(elapsedSecs)} added to today's break time.`
+      );
+    }
+
+    if (resumeStudy && selectedSubject) {
+      startTimer();
+    } else {
+      triggerHaptic("light");
+    }
   };
 
   const applyPreset = (nextPreset: "25-5" | "50-10" | "custom") => {
@@ -2765,6 +2902,20 @@ export default function TimerPage() {
   };
 
   const isBreakPhase = timerMode === "pomodoro" && pomodoroPhase === "break";
+  const isOnTrackedBreak = activeBreakStartedAtMs !== null;
+  const breakSummary = getBreakSummary(breakMap);
+  const todayBreakSeconds =
+    breakSummary.todaySeconds +
+    (isOnTrackedBreak ? activeBreakElapsedSeconds : 0);
+  const todayStudyTotalSeconds = todayPriorSeconds + activeStudySeconds;
+  const combinedStudyAndBreakSeconds =
+    todayStudyTotalSeconds + todayBreakSeconds;
+  const focusSplitPct =
+    combinedStudyAndBreakSeconds > 0
+      ? Math.round(
+          (todayStudyTotalSeconds / combinedStudyAndBreakSeconds) * 100
+        )
+      : 100;
 
   const resetConfirmModal = isResetConfirmOpen ? (
     <div
@@ -2840,28 +2991,40 @@ export default function TimerPage() {
             Show Controls
           </button>
           <p className="text-xs font-medium uppercase tracking-[0.22em] text-white/40">
-            {selectedSubject || "Deep Focus"}
+            {isOnTrackedBreak ? "☕ On Break" : selectedSubject || "Deep Focus"}
           </p>
-          <p className="mt-4 font-mono text-6xl font-bold tracking-tight text-white tabular-nums sm:text-8xl">
-            {formatTime(displaySeconds)}
+          <p
+            className={`mt-4 font-mono text-6xl font-bold tracking-tight tabular-nums sm:text-8xl ${
+              isOnTrackedBreak ? "text-teal-300" : "text-white"
+            }`}
+          >
+            {formatTime(
+              isOnTrackedBreak ? activeBreakElapsedSeconds : displaySeconds
+            )}
           </p>
-          <div className="mt-6 h-1.5 w-full max-w-sm overflow-hidden rounded-full bg-white/[0.08]">
-            <div
-              className="h-full rounded-full transition-all duration-500"
-              style={{
-                width: `${
-                  timerMode === "pomodoro"
-                    ? pomodoroProgressPercent
-                    : hasSubjectGoal
-                      ? subjectGoalProgressPercent
-                      : dailyGoalProgressPercent
-                }%`,
-                backgroundColor: selectedColor,
-              }}
-            />
-          </div>
+          {!isOnTrackedBreak && (
+            <div className="mt-6 h-1.5 w-full max-w-sm overflow-hidden rounded-full bg-white/[0.08]">
+              <div
+                className="h-full rounded-full transition-all duration-500"
+                style={{
+                  width: `${
+                    timerMode === "pomodoro"
+                      ? pomodoroProgressPercent
+                      : hasSubjectGoal
+                        ? subjectGoalProgressPercent
+                        : dailyGoalProgressPercent
+                  }%`,
+                  backgroundColor: selectedColor,
+                }}
+              />
+            </div>
+          )}
           <p className="mt-4 text-[11px] text-white/35">
-            {isRunning ? "Screen Wake Lock active · Studying" : "Paused"}
+            {isOnTrackedBreak
+              ? "Tracking break time separately · Tap Show Controls to resume"
+              : isRunning
+                ? "Screen Wake Lock active · Studying"
+                : "Paused"}
           </p>
         </main>
       );
@@ -2965,9 +3128,70 @@ export default function TimerPage() {
             </div>
           )}
 
-          <p className="mt-10 font-mono text-5xl font-bold tracking-tight tabular-nums sm:mt-14 sm:text-7xl">
-            {formatTime(displaySeconds)}
-          </p>
+          {isOnTrackedBreak ? (
+            <div className="mt-10 sm:mt-14">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-teal-400/35 bg-teal-500/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-teal-200">
+                ☕ On Break &middot; Tracked
+              </span>
+              <p className="mt-5 font-mono text-5xl font-bold tracking-tight text-teal-300 tabular-nums sm:text-7xl">
+                {formatTime(activeBreakElapsedSeconds)}
+              </p>
+              <p className="mx-auto mt-4 max-w-sm rounded-xl border border-teal-400/20 bg-teal-500/[0.07] px-3.5 py-2 text-xs text-teal-100/85">
+                🌿 {MICRO_BREAK_TIPS[completedPomodoros % MICRO_BREAK_TIPS.length]}
+              </p>
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                {breakAlarm ? (
+                  <button
+                    type="button"
+                    onClick={cancelBreakAlarm}
+                    className="rounded-full border border-teal-400/35 bg-teal-500/15 px-3 py-1 text-[11px] font-medium text-teal-200 hover:bg-teal-500/25"
+                  >
+                    🔔 Cancel {breakAlarm.durationMinutes}m Alarm
+                  </button>
+                ) : (
+                  [5, 10, 15].map((mins) => (
+                    <button
+                      key={mins}
+                      type="button"
+                      onClick={() =>
+                        startBreakAlarm({
+                          durationMinutes: mins,
+                          subject: selectedSubject || "Study",
+                          subjectColor: selectedColor,
+                        })
+                      }
+                      className="rounded-full border border-white/15 bg-[#111113] px-3 py-1 text-[11px] font-medium text-white/75 transition hover:border-teal-400/40 hover:text-teal-200"
+                    >
+                      🔔 {mins}m Alarm
+                    </button>
+                  ))
+                )}
+              </div>
+              <div className="mx-auto mt-8 grid max-w-sm grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => endTrackedBreak(false)}
+                  className="h-11 rounded-xl border border-white/15 text-xs font-semibold text-white/85 transition hover:bg-white/5 sm:text-sm"
+                >
+                  End Break
+                </button>
+                <button
+                  type="button"
+                  disabled={!selectedSubject}
+                  onClick={() => endTrackedBreak(true)}
+                  className="h-11 rounded-xl bg-teal-400 text-xs font-semibold text-black transition hover:bg-teal-300 disabled:opacity-40 sm:text-sm"
+                >
+                  {activeBreakAutoResume
+                    ? "▶ Resume Studying"
+                    : "▶ Back to Studying"}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <p className="mt-10 font-mono text-5xl font-bold tracking-tight tabular-nums sm:mt-14 sm:text-7xl">
+                {formatTime(displaySeconds)}
+              </p>
 
           <div className="mb-8 mt-4 flex flex-col items-center gap-2 sm:mb-10">
             <div className="inline-flex rounded-full border border-white/10 bg-[#111113] p-0.5 text-[11px]">
@@ -3118,14 +3342,31 @@ export default function TimerPage() {
               </button>
             )}
 
-            <button
-              onClick={finishSession}
-              disabled={seconds === 0 || !selectedSubject || isSaving}
-              className="h-11 rounded-xl border border-white/15 text-xs font-semibold text-white/90 transition hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-30 sm:text-sm"
-            >
-              {isSaving ? "..." : "Finish"}
-            </button>
-          </div>
+              <button
+                onClick={finishSession}
+                disabled={seconds === 0 || !selectedSubject || isSaving}
+                className="h-11 rounded-xl border border-white/15 text-xs font-semibold text-white/90 transition hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-30 sm:text-sm"
+              >
+                {isSaving ? "..." : "Finish"}
+              </button>
+            </div>
+            <div className="mx-auto mt-3 flex max-w-sm flex-wrap items-center justify-between gap-2 text-[11px] text-white/55 tabular-nums">
+              <button
+                type="button"
+                onClick={startTrackedBreak}
+                className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-teal-400/30 bg-teal-500/10 px-3 font-medium text-teal-200 transition hover:bg-teal-500/20"
+              >
+                <span>☕ Take a Break</span>
+              </button>
+              <span>
+                Breaks today:{" "}
+                <span className="font-mono font-semibold text-teal-300">
+                  {formatReportDuration(todayBreakSeconds)}
+                </span>
+              </span>
+            </div>
+          </>
+          )}
         </div>
         <LiveStudyingFriendsCard userId={currentUserId} variant="minimal" />
         <div className="mx-auto mt-3 w-full max-w-md">
@@ -3892,7 +4133,80 @@ export default function TimerPage() {
         )}
 
         {/* Proportioned Timer Readout */}
-        <div className="py-8 text-center sm:py-10">
+        {isOnTrackedBreak ? (
+          <div className="py-8 text-center sm:py-10">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-teal-400/35 bg-teal-500/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-teal-200">
+              ☕ On Break &middot; Tracked
+            </span>
+
+            <p className="mt-5 font-mono text-5xl font-bold tracking-tight text-teal-300 tabular-nums sm:text-7xl">
+              {formatTime(activeBreakElapsedSeconds)}
+            </p>
+
+            <p className="mt-2 text-xs text-white/55 tabular-nums">
+              Break time is saved separately from your study total &middot;{" "}
+              <span className="font-mono text-teal-200">
+                {formatReportDuration(todayBreakSeconds)}
+              </span>{" "}
+              on break today
+            </p>
+
+            <p className="mx-auto mt-4 max-w-md rounded-xl border border-teal-400/20 bg-teal-500/[0.06] px-3.5 py-2.5 text-xs text-teal-100/85">
+              🌿 {MICRO_BREAK_TIPS[completedPomodoros % MICRO_BREAK_TIPS.length]}
+            </p>
+
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              {breakAlarm ? (
+                <button
+                  type="button"
+                  onClick={cancelBreakAlarm}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full border border-teal-400/35 bg-teal-500/15 px-3.5 text-xs font-medium text-teal-200 transition hover:bg-teal-500/25"
+                >
+                  🔔 Cancel {breakAlarm.durationMinutes}m Break Alarm
+                </button>
+              ) : (
+                [5, 10, 15].map((mins) => (
+                  <button
+                    key={mins}
+                    type="button"
+                    onClick={() =>
+                      startBreakAlarm({
+                        durationMinutes: mins,
+                        subject: selectedSubject || "Study",
+                        subjectColor: selectedColor,
+                      })
+                    }
+                    className="inline-flex h-8 items-center gap-1 rounded-full border border-white/12 bg-[#09090b] px-3 text-xs font-medium text-white/75 transition hover:border-teal-400/40 hover:text-teal-200"
+                  >
+                    🔔 {mins}m Alarm
+                  </button>
+                ))
+              )}
+            </div>
+
+            <div className="mx-auto mt-6 grid max-w-lg grid-cols-2 gap-2.5 sm:gap-3">
+              <button
+                type="button"
+                onClick={() => endTrackedBreak(false)}
+                className="h-11 rounded-xl border border-white/15 text-xs font-semibold text-white/85 transition hover:bg-white/5 sm:text-sm"
+              >
+                End Break
+              </button>
+              <button
+                type="button"
+                disabled={!selectedSubject}
+                onClick={() => endTrackedBreak(true)}
+                className="h-11 rounded-xl bg-teal-400 text-xs font-semibold text-black transition hover:bg-teal-300 disabled:cursor-not-allowed disabled:opacity-40 sm:text-sm"
+              >
+                {activeBreakAutoResume
+                  ? "▶ Resume Studying"
+                  : "▶ Back to Studying"}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="py-8 text-center sm:py-10">
           {isSessionLockedToPastDay && (
             <p className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-sky-400/35 bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-medium text-sky-200">
               📅 Session locked to {lockedStartDayLabel}
@@ -4140,6 +4454,44 @@ export default function TimerPage() {
             </button>
           )}
         </div>
+
+        {/* Take a Break action + Live Study vs. Break Today strip */}
+        <div className="mx-auto mt-3.5 flex max-w-lg flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-white/[0.08] bg-[#09090b]/90 px-3.5 py-2.5">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums">
+            <span className="inline-flex items-center gap-1.5 text-white/75">
+              <span className="h-2 w-2 rounded-full bg-emerald-400" />
+              Studied:{" "}
+              <strong className="font-mono text-white">
+                {formatReportDuration(todayStudyTotalSeconds)}
+              </strong>
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-white/75">
+              <span className="h-2 w-2 rounded-full bg-teal-400" />
+              Breaks:{" "}
+              <strong className="font-mono text-teal-300">
+                {formatReportDuration(todayBreakSeconds)}
+              </strong>
+            </span>
+            {todayBreakSeconds > 0 && todayStudyTotalSeconds > 0 && (
+              <span className="text-[11px] text-white/45">
+                {focusSplitPct}% focus
+              </span>
+            )}
+          </div>
+
+          {!isBreakPhase && (
+            <button
+              type="button"
+              onClick={startTrackedBreak}
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border border-teal-400/35 bg-teal-500/12 px-3 text-xs font-semibold text-teal-200 transition hover:bg-teal-500/22"
+            >
+              <span aria-hidden="true">☕</span>
+              <span>Take a Break</span>
+            </button>
+          )}
+        </div>
+          </>
+        )}
 
         <p className="mt-4 hidden text-center text-[11px] text-white/35 md:block">
           Shortcuts: <span className="font-mono text-white/55">Space</span> Start/Pause ·{" "}

@@ -17,6 +17,11 @@ import {
 } from "../src/lib/exam-planner.ts";
 import { computeStudyPriorityAdvice } from "../src/lib/priority-advisor.ts";
 import { findUnseenMilestone } from "../src/lib/milestones.ts";
+import {
+  getBreakSummary,
+  pruneBreakMap,
+  toBreakDateKey,
+} from "../src/lib/break-tracker.ts";
 
 function isoDaysAgo(reference: Date, daysAgo: number, hour = 14): string {
   const d = new Date(reference);
@@ -240,4 +245,38 @@ test("findUnseenMilestone detects crossed thresholds and ignores celebrated ones
 
   const none = findUnseenMilestone(5, 3, new Set());
   assert.equal(none, null);
+});
+
+test("getBreakSummary and pruneBreakMap compute today, week, and month break totals accurately", () => {
+  const ref = new Date(2026, 11, 12, 15, 0, 0); // Saturday Dec 12, 2026
+  const summary = getBreakSummary(
+    {
+      [toBreakDateKey(ref)]: 600, // Dec 12 (today, this week, this month)
+      "2026-12-08": 900, // Tuesday same week & month
+      "2026-12-02": 1200, // Earlier in Dec (prior week)
+      "2026-11-28": 1800, // Prior month
+      bad_key: 999,
+      "2026-12-10": -50,
+    },
+    ref
+  );
+
+  assert.equal(summary.todaySeconds, 600);
+  assert.equal(summary.weekSeconds, 1500);
+  assert.equal(summary.monthSeconds, 2700);
+  assert.equal(summary.totalSeconds, 4500);
+
+  const pruned = pruneBreakMap(
+    {
+      "2026-10-01": 100,
+      "2026-10-02": 200,
+      "2026-10-03": 300,
+      "2026-10-04": 0,
+    },
+    2
+  );
+  assert.deepEqual(pruned, {
+    "2026-10-02": 200,
+    "2026-10-03": 300,
+  });
 });

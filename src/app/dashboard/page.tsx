@@ -75,6 +75,12 @@ import {
   type ExamChapterItem,
 } from "@/lib/exam-syllabus";
 import { archiveExamRecord, deleteArchivedExam, loadArchivedExams, type ArchivedExamRecord } from "@/lib/exam-archive";
+import {
+  BREAK_LOGS_UPDATED_EVENT,
+  getBreakSummary,
+  loadDailyBreakMap,
+  type DailyBreakMap,
+} from "@/lib/break-tracker";
 import { CLOUD_PREFS_HYDRATED_EVENT } from "@/lib/cloud-prefs-sync";
 import { notifyLocalPrefChanged } from "@/lib/pref-sync-signal";
 import { loadAllMockScores } from "@/lib/mock-scores";
@@ -308,6 +314,7 @@ export default function Dashboard() {
   const [dashboardDensity, setDashboardDensity] = useState<"full" | "compact">(
     "full"
   );
+  const [breakMap, setBreakMap] = useState<DailyBreakMap>({});
   const [weekdaySchedule, setWeekdaySchedule] = useState<WeekdayGoalSchedule>(
     DEFAULT_WEEKDAY_GOAL_SCHEDULE
   );
@@ -590,6 +597,7 @@ export default function Dashboard() {
       setDueReviews(getDueReviewItems(user.id));
       setArchivedExams(loadArchivedExams(user.id));
       setWeekdaySchedule(loadWeekdayGoalSchedule(user.id));
+      setBreakMap(loadDailyBreakMap(user.id));
       try {
         const savedDensity = localStorage.getItem(
           `studytracker_dashboard_density_v1_${user.id}`
@@ -658,6 +666,7 @@ export default function Dashboard() {
       setDueReviews(getDueReviewItems(currentUserId));
       setWeekdaySchedule(loadWeekdayGoalSchedule(currentUserId));
       setArchivedExams(loadArchivedExams(currentUserId));
+      setBreakMap(loadDailyBreakMap(currentUserId));
       try {
         const savedDensity = localStorage.getItem(
           `studytracker_dashboard_density_v1_${currentUserId}`
@@ -670,6 +679,7 @@ export default function Dashboard() {
     window.addEventListener(EXAM_SYLLABUS_UPDATED_EVENT, syncLocalDashQueues);
     window.addEventListener(REVIEW_QUEUE_UPDATED_EVENT, syncLocalDashQueues);
     window.addEventListener(WEEKDAY_GOALS_UPDATED_EVENT, syncLocalDashQueues);
+    window.addEventListener(BREAK_LOGS_UPDATED_EVENT, syncLocalDashQueues);
     window.addEventListener(CLOUD_PREFS_HYDRATED_EVENT, syncLocalDashQueues);
     return () => {
       window.removeEventListener(
@@ -682,6 +692,10 @@ export default function Dashboard() {
       );
       window.removeEventListener(
         WEEKDAY_GOALS_UPDATED_EVENT,
+        syncLocalDashQueues
+      );
+      window.removeEventListener(
+        BREAK_LOGS_UPDATED_EVENT,
         syncLocalDashQueues
       );
       window.removeEventListener(
@@ -1650,10 +1664,33 @@ export default function Dashboard() {
     bestDay,
   ]);
 
+  const breakSummary = useMemo(() => getBreakSummary(breakMap), [breakMap]);
+
   const stats: Array<{ label: string; value: string; sub?: string }> = [
-    { label: "Today", value: formatDuration(todaySeconds) },
-    { label: "This week", value: formatDuration(weekSeconds) },
-    { label: "This month", value: formatDuration(monthSeconds) },
+    {
+      label: "Today",
+      value: formatDuration(todaySeconds),
+      sub:
+        breakSummary.todaySeconds > 0
+          ? `☕ ${formatDuration(breakSummary.todaySeconds)} break`
+          : undefined,
+    },
+    {
+      label: "This week",
+      value: formatDuration(weekSeconds),
+      sub:
+        breakSummary.weekSeconds > 0
+          ? `☕ ${formatDuration(breakSummary.weekSeconds)} break`
+          : undefined,
+    },
+    {
+      label: "This month",
+      value: formatDuration(monthSeconds),
+      sub:
+        breakSummary.monthSeconds > 0
+          ? `☕ ${formatDuration(breakSummary.monthSeconds)} break`
+          : undefined,
+    },
     {
       label: "Daily avg",
       value: formatDuration(dailyAverageSeconds),
@@ -1941,6 +1978,90 @@ export default function Dashboard() {
             )}
           </article>
         ))}
+      </section>
+
+      {/* TRACKED BREAK TIME OVERVIEW STRIP */}
+      <section className="mt-3 rounded-2xl border border-white/[0.08] bg-[#111113] px-4 py-3.5 sm:mt-4 sm:px-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+            <div>
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-teal-300/80">
+                ☕ Break Today
+              </p>
+              <p className="mt-0.5 font-mono text-base font-bold text-teal-200 tabular-nums">
+                {formatDuration(breakSummary.todaySeconds)}
+              </p>
+            </div>
+            <div className="h-7 w-px bg-white/10" aria-hidden="true" />
+            <div>
+              <p className="text-[10px] font-medium uppercase tracking-wider text-white/45">
+                Break This Week
+              </p>
+              <p className="mt-0.5 font-mono text-sm font-semibold text-white/85 tabular-nums">
+                {formatDuration(breakSummary.weekSeconds)}
+              </p>
+            </div>
+            <div className="h-7 w-px bg-white/10" aria-hidden="true" />
+            <div>
+              <p className="text-[10px] font-medium uppercase tracking-wider text-white/45">
+                Break This Month
+              </p>
+              <p className="mt-0.5 font-mono text-sm font-semibold text-white/85 tabular-nums">
+                {formatDuration(breakSummary.monthSeconds)}
+              </p>
+            </div>
+          </div>
+
+          <Link
+            href="/timer?break=1"
+            className="no-print inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border border-teal-400/35 bg-teal-500/12 px-3 text-xs font-semibold text-teal-200 transition hover:bg-teal-500/22"
+          >
+            <span aria-hidden="true">☕</span>
+            <span>Take a Break</span>
+          </Link>
+        </div>
+
+        {todaySeconds + breakSummary.todaySeconds > 0 && (
+          <div className="mt-3">
+            <div className="flex items-center justify-between text-[10px] text-white/45 tabular-nums">
+              <span>
+                Study vs. Break Today (
+                {Math.round(
+                  (todaySeconds /
+                    (todaySeconds + breakSummary.todaySeconds)) *
+                    100
+                )}
+                % focus)
+              </span>
+              <span>
+                {formatDuration(todaySeconds)} focus ·{" "}
+                {formatDuration(breakSummary.todaySeconds)} break
+              </span>
+            </div>
+            <div className="mt-1.5 flex h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
+              <div
+                className="h-full bg-emerald-400 transition-all"
+                style={{
+                  width: `${
+                    (todaySeconds /
+                      (todaySeconds + breakSummary.todaySeconds)) *
+                    100
+                  }%`,
+                }}
+              />
+              <div
+                className="h-full bg-teal-400 transition-all"
+                style={{
+                  width: `${
+                    (breakSummary.todaySeconds /
+                      (todaySeconds + breakSummary.todaySeconds)) *
+                    100
+                  }%`,
+                }}
+              />
+            </div>
+          </div>
+        )}
       </section>
 
       <FreeTrialBanner userId={currentUserId} />
