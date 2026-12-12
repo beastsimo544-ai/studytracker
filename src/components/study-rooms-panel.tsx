@@ -8,6 +8,7 @@ import {
   getProfileEffectById,
   parseProfileEffectBundle,
 } from "@/lib/profile-effects";
+import { playSubtleCue, triggerHaptic } from "@/lib/haptics-audio";
 import {
   controlStudyRoomTimer,
   createStudyRoom,
@@ -138,11 +139,13 @@ export default function StudyRoomsPanel({
     void autoJoin();
   }, [currentUserId, initialRoomCode, activeRoom, mySubjectInput, applyRoomUpdate, toast]);
 
-  // Active room countdown ticker
+  // Active room countdown ticker (pauses when tab is hidden)
   useEffect(() => {
     if (!activeRoom) return;
     const interval = window.setInterval(() => {
-      setNowMs(Date.now());
+      if (document.visibilityState === "visible") {
+        setNowMs(Date.now());
+      }
     }, 500);
     return () => window.clearInterval(interval);
   }, [activeRoom]);
@@ -219,6 +222,8 @@ export default function StudyRoomsPanel({
       completedPhaseKeyRef.current = key;
       void Promise.resolve().then(() => {
         setHasFinishedFocusBlock(true);
+        triggerHaptic("success");
+        playSubtleCue("complete");
         toast.achievement(
           "🍅 Room Focus Block Complete!",
           `Log ${activeRoom.focus_minutes}m to your study history below.`
@@ -383,12 +388,27 @@ export default function StudyRoomsPanel({
                 </span>
               </div>
               <p className="mt-1 text-xs text-white/55">
-                {phaseLabel} &middot; {activeRoom.members.length}{" "}
-                {activeRoom.members.length === 1 ? "student" : "students"} in room
+                🔒 Sync-Lock Library &middot; {phaseLabel} &middot;{" "}
+                {activeRoom.members.length}{" "}
+                {activeRoom.members.length === 1 ? "student" : "students"} in sync
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic("light");
+                  playSubtleCue("cheer");
+                  toast.info(
+                    "👋 You waved to the room!",
+                    `${activeRoom.members.length} ${activeRoom.members.length === 1 ? "person" : "people"} studying in sync.`
+                  );
+                }}
+                className="h-8 rounded-xl border border-white/15 bg-[#09090b] px-2.5 text-xs font-medium text-white/85 transition hover:border-emerald-400/40 hover:text-emerald-200"
+              >
+                👋 Wave
+              </button>
               <button
                 type="button"
                 onClick={async () => {
@@ -432,6 +452,34 @@ export default function StudyRoomsPanel({
             <p className="mt-2 font-mono text-5xl font-bold tracking-tight text-white tabular-nums sm:text-6xl">
               {formatMmSs(remainingSeconds)}
             </p>
+            {activeRoom.phase !== "idle" && (
+              <div className="mx-auto mt-4 h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-white/10">
+                <div
+                  className={`h-full rounded-full transition-all duration-500 ${
+                    activeRoom.phase === "break"
+                      ? "bg-teal-400"
+                      : "bg-emerald-400"
+                  }`}
+                  style={{
+                    width: `${(() => {
+                      const totalSecs = Math.max(
+                        60,
+                        (activeRoom.phase === "break"
+                          ? activeRoom.break_minutes
+                          : activeRoom.focus_minutes) * 60
+                      );
+                      return Math.min(
+                        100,
+                        Math.max(
+                          2,
+                          Math.round(((totalSecs - remainingSeconds) / totalSecs) * 100)
+                        )
+                      );
+                    })()}%`,
+                  }}
+                />
+              </div>
+            )}
           </div>
 
           {hasFinishedFocusBlock && (

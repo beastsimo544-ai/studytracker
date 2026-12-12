@@ -13,7 +13,13 @@ import {
   GOAL_COLOR_SCALE_SWATCHES,
 } from "@/lib/goal-color";
 import { useNotifications } from "@/components/notification-provider";
+import { isOnboardingCompleted } from "@/components/onboarding-wizard-modal";
 import { DashboardSkeleton } from "@/components/page-skeletons";
+
+const OnboardingWizardModal = dynamic(
+  () => import("@/components/onboarding-wizard-modal"),
+  { ssr: false }
+);
 import {
   ProBadge,
   ProChartGate,
@@ -25,6 +31,22 @@ import StudyHeatmap from "@/components/study-heatmap";
 import StudyHoursByDayChart from "@/components/study-hours-by-day-chart";
 import { syncAndroidWidgetData } from "@/lib/android-screen-time";
 import { triggerHaptic } from "@/lib/haptics-audio";
+import {
+  addExamChapter,
+  deleteExamChapter,
+  EXAM_SYLLABUS_UPDATED_EVENT,
+  getExamSyllabusStats,
+  loadAllExamSyllabi,
+  toggleExamChapter,
+  type ExamChapterItem,
+} from "@/lib/exam-syllabus";
+import {
+  completeReviewItem,
+  getDueReviewItems,
+  REVIEW_QUEUE_UPDATED_EVENT,
+  snoozeReviewItem,
+  type ScheduledReviewItem,
+} from "@/lib/review-queue";
 import {
   computeExamReadinessForecast,
   computePersonalRecords,
@@ -169,7 +191,11 @@ export default function Dashboard() {
   const [username, setUsername] = useState<string | null>(null);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [showShareCard, setShowShareCard] = useState(false);
+  const [shareCardPeriod, setShareCardPeriod] = useState<
+    "week" | "today" | "month"
+  >("week");
   const [showWeeklyReport, setShowWeeklyReport] = useState(false);
+  const [showOnboarding, setShowOnboarding] = useState(false);
   const [billingProfile, setBillingProfile] = useState<BillingProfile>(
     DEFAULT_BILLING_PROFILE
   );
@@ -205,6 +231,14 @@ export default function Dashboard() {
     DEFAULT_EXAM_PLANNER_PREFS
   );
   const [dismissedFocusCheck, setDismissedFocusCheck] = useState(false);
+  const [examSyllabi, setExamSyllabi] = useState<
+    Record<string, ExamChapterItem[]>
+  >({});
+  const [expandedSyllabusExamId, setExpandedSyllabusExamId] = useState<
+    number | null
+  >(null);
+  const [newChapterTitle, setNewChapterTitle] = useState("");
+  const [dueReviews, setDueReviews] = useState<ScheduledReviewItem[]>([]);
   const lastAutoSyncedGoalRef = useRef<number | null>(null);
 
   const router = useRouter();
@@ -477,6 +511,15 @@ export default function Dashboard() {
 
       setDailyGoalMode(loadDailyGoalMode(user.id));
       setExamPlannerPrefs(loadExamPlannerPrefs(user.id));
+      setExamSyllabi(loadAllExamSyllabi(user.id));
+      setDueReviews(getDueReviewItems(user.id));
+      if (
+        subjectNames.length === 0 &&
+        loadedSessions.length === 0 &&
+        !isOnboardingCompleted(user.id)
+      ) {
+        setShowOnboarding(true);
+      }
       try {
         const dismissKey = `studyFocusCheckDismissed_${user.id}_${toLocalIsoDateKey(new Date())}`;
         setDismissedFocusCheck(localStorage.getItem(dismissKey) === "1");
@@ -517,10 +560,31 @@ export default function Dashboard() {
     };
 
     window.addEventListener(BILLING_UPDATED_EVENT, handleBillingUpdated);
+
     return () => {
       window.removeEventListener(BILLING_UPDATED_EVENT, handleBillingUpdated);
     };
   }, [router]);
+
+  useEffect(() => {
+    if (!currentUserId || typeof window === "undefined") return;
+    const syncLocalDashQueues = () => {
+      setExamSyllabi(loadAllExamSyllabi(currentUserId));
+      setDueReviews(getDueReviewItems(currentUserId));
+    };
+    window.addEventListener(EXAM_SYLLABUS_UPDATED_EVENT, syncLocalDashQueues);
+    window.addEventListener(REVIEW_QUEUE_UPDATED_EVENT, syncLocalDashQueues);
+    return () => {
+      window.removeEventListener(
+        EXAM_SYLLABUS_UPDATED_EVENT,
+        syncLocalDashQueues
+      );
+      window.removeEventListener(
+        REVIEW_QUEUE_UPDATED_EVENT,
+        syncLocalDashQueues
+      );
+    };
+  }, [currentUserId]);
 
   const saveDailyGoal = useCallback(
     async (newGoalMinutes: number) => {
@@ -1334,7 +1398,8 @@ export default function Dashboard() {
     };
   }, []);
 
-  const { todaySubjectSummary, weekSubjectSummary, weekCardDays } = useMemo(() => {
+  const { todaySubjectSummary, weekSubjectSummary, weekCardDays, monthWrapped } =
+    useMemo(() => {
     if (!showShareCard) {
       return {
         todaySubjectSummary: [] as Array<{
@@ -1352,6 +1417,7 @@ export default function Dashboard() {
           seconds: number;
           color: string;
         }>,
+        monthWrapped: undefined,
       };
     }
 
@@ -1379,6 +1445,17 @@ export default function Dashboard() {
     const todayEnd = new Date(now);
     todayEnd.setHours(23, 59, 59, 999);
 
+    const mYear = now.getFullYear();
+    const mIdx = now.getMonth();
+    const monthSessions = sessions.filter((s) => {
+      const d = new Date(s.created_at);
+      return d.getFullYear() === mYear && d.getMonth() === mIdx;
+    });
+    const activeMonthDays = new Set(
+      monthSessions.map((s) => toLocalIsoDateKey(new Date(s.created_at)))
+    ).size;
+    const daysInMonth = new Date(mYear, mIdx + 1, 0).getDate();
+
     return {
       todaySubjectSummary: summarizePeriodSubjects(
         sessionsByDay.get(todayDateKey) ?? []
@@ -1394,8 +1471,29 @@ export default function Dashboard() {
         seconds: d.seconds,
         color: d.segments[0]?.color ?? "#10b981",
       })),
+      monthWrapped: {
+        monthLabel: now.toLocaleDateString("en-US", {
+          month: "long",
+          year: "numeric",
+        }),
+        monthSeconds,
+        activeDaysInMonth: activeMonthDays,
+        totalDaysInMonth: daysInMonth,
+        peakFocusLabel: peakFocusHour?.hourLabel ?? null,
+        bestDaySeconds: bestDay?.seconds ?? 0,
+        topSubjects: summarizePeriodSubjects(monthSessions),
+      },
     };
-  }, [showShareCard, sessions, sessionsByDay, weekData, colorBySubject]);
+  }, [
+    showShareCard,
+    sessions,
+    sessionsByDay,
+    weekData,
+    colorBySubject,
+    monthSeconds,
+    peakFocusHour,
+    bestDay,
+  ]);
 
   const stats: Array<{ label: string; value: string; sub?: string }> = [
     { label: "Today", value: formatDuration(todaySeconds) },
@@ -1500,7 +1598,10 @@ export default function Dashboard() {
 
           <button
             type="button"
-            onClick={() => setShowShareCard(true)}
+            onClick={() => {
+              setShareCardPeriod("week");
+              setShowShareCard(true);
+            }}
             className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-white/15 bg-[#111113] px-3.5 text-xs font-semibold text-white/90 transition hover:border-white/30 hover:bg-white/[0.06] sm:h-11 sm:px-4 sm:text-sm"
           >
             <svg
@@ -1518,6 +1619,18 @@ export default function Dashboard() {
               <line x1="12" y1="2" x2="12" y2="15" />
             </svg>
             <span>Share Card</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setShareCardPeriod("month");
+              setShowShareCard(true);
+            }}
+            className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/12 px-3.5 text-xs font-semibold text-emerald-200 transition hover:border-emerald-400/50 hover:bg-emerald-500/20 sm:h-11 sm:px-4 sm:text-sm"
+          >
+            <span aria-hidden="true">✨</span>
+            <span>Wrapped</span>
           </button>
 
           <Link
@@ -2127,6 +2240,70 @@ export default function Dashboard() {
         </section>
       )}
 
+      {/* SPACED-REPETITION DUE REVIEWS */}
+      {dueReviews.length > 0 && (
+        <section className="mt-6 rounded-2xl border border-violet-500/25 bg-violet-500/[0.08] p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-violet-100 sm:text-base">
+                🔁 Due for Review Today ({dueReviews.length})
+              </h2>
+              <p className="mt-0.5 text-[11px] text-white/55">
+                Spaced-repetition topics scheduled to lock into long-term memory.
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-3 grid gap-2 sm:grid-cols-2">
+            {dueReviews.map((rev) => (
+              <div
+                key={rev.id}
+                className="flex items-center justify-between gap-2.5 rounded-xl border border-white/10 bg-[#09090b]/90 px-3 py-2.5"
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-semibold text-white">
+                    {rev.topic}
+                  </p>
+                  <p className="text-[10px] text-white/45">
+                    {rev.subject} · {rev.intervalDays}d cycle
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <Link
+                    href={`/timer?subject=${encodeURIComponent(rev.subject)}`}
+                    className="rounded-lg border border-white/15 bg-white/[0.05] px-2 py-1 text-[10px] font-semibold text-white/85 hover:text-white"
+                  >
+                    Study
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      snoozeReviewItem(currentUserId, rev.id, 1);
+                      setDueReviews(getDueReviewItems(currentUserId));
+                    }}
+                    className="rounded-lg border border-white/10 px-2 py-1 text-[10px] text-white/55 hover:text-white"
+                  >
+                    +1d
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic("success");
+                      completeReviewItem(currentUserId, rev.id);
+                      setDueReviews(getDueReviewItems(currentUserId));
+                      toast.success("Topic reviewed!", rev.topic);
+                    }}
+                    className="rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-2 py-1 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
+                  >
+                    ✓
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* UPCOMING EXAMS COUNTDOWN WIDGET */}
       <section className="mt-6 rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:mt-8 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -2578,6 +2755,143 @@ export default function Dashboard() {
                         </span>
                       )}
                     </div>
+
+                    {/* Exam Syllabus / Chapter Checklist */}
+                    {(() => {
+                      const chapters = examSyllabi[String(exam.id)] ?? [];
+                      const syllabusStats = getExamSyllabusStats(chapters);
+                      const isExpanded = expandedSyllabusExamId === exam.id;
+                      return (
+                        <div className="border-t border-white/[0.06] pt-2">
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setNewChapterTitle("");
+                                setExpandedSyllabusExamId((prev) =>
+                                  prev === exam.id ? null : exam.id
+                                );
+                              }}
+                              className="inline-flex items-center gap-1.5 font-medium text-white/65 hover:text-white"
+                            >
+                              <span>
+                                {syllabusStats.total > 0
+                                  ? `📚 Topics: ${syllabusStats.done}/${syllabusStats.total} (${syllabusStats.percent}%)`
+                                  : "📚 + Add syllabus chapters"}
+                              </span>
+                              <span className="text-[10px] text-white/35">
+                                {isExpanded ? "▲" : "▼"}
+                              </span>
+                            </button>
+                            {syllabusStats.nextChapter && !isExpanded && (
+                              <span className="max-w-[140px] truncate text-[10px] text-emerald-300/80">
+                                Next: {syllabusStats.nextChapter.title}
+                              </span>
+                            )}
+                          </div>
+
+                          {syllabusStats.total > 0 && (
+                            <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-white/[0.07]">
+                              <div
+                                className="h-full rounded-full bg-sky-400 transition-all"
+                                style={{ width: `${syllabusStats.percent}%` }}
+                              />
+                            </div>
+                          )}
+
+                          {isExpanded && (
+                            <div className="mt-2 space-y-1.5 rounded-lg border border-white/[0.07] bg-[#111113] p-2.5">
+                              {chapters.map((ch) => (
+                                <div
+                                  key={ch.id}
+                                  className="flex items-center justify-between gap-2 text-[11px]"
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      triggerHaptic("light");
+                                      setExamSyllabi(
+                                        toggleExamChapter(
+                                          currentUserId,
+                                          exam.id,
+                                          ch.id
+                                        )
+                                      );
+                                    }}
+                                    className={`flex min-w-0 flex-1 items-center gap-2 text-left ${
+                                      ch.done
+                                        ? "text-white/40 line-through"
+                                        : "text-white/85"
+                                    }`}
+                                  >
+                                    <span
+                                      className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border text-[9px] ${
+                                        ch.done
+                                          ? "border-emerald-400 bg-emerald-400 text-black"
+                                          : "border-white/30"
+                                      }`}
+                                    >
+                                      {ch.done ? "✓" : ""}
+                                    </span>
+                                    <span className="truncate">{ch.title}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setExamSyllabi(
+                                        deleteExamChapter(
+                                          currentUserId,
+                                          exam.id,
+                                          ch.id
+                                        )
+                                      )
+                                    }
+                                    aria-label={`Remove ${ch.title}`}
+                                    className="text-white/30 hover:text-rose-300"
+                                  >
+                                    &times;
+                                  </button>
+                                </div>
+                              ))}
+
+                              <form
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  if (!newChapterTitle.trim()) return;
+                                  triggerHaptic("light");
+                                  setExamSyllabi(
+                                    addExamChapter(
+                                      currentUserId,
+                                      exam.id,
+                                      newChapterTitle
+                                    )
+                                  );
+                                  setNewChapterTitle("");
+                                }}
+                                className="flex items-center gap-1.5 pt-1"
+                              >
+                                <input
+                                  type="text"
+                                  value={newChapterTitle}
+                                  onChange={(e) =>
+                                    setNewChapterTitle(e.target.value)
+                                  }
+                                  maxLength={100}
+                                  placeholder="Add chapter, TD, or past paper..."
+                                  className="h-7 min-w-0 flex-1 rounded-md border border-white/12 bg-[#09090b] px-2 text-[11px] text-white outline-none"
+                                />
+                                <button
+                                  type="submit"
+                                  className="h-7 shrink-0 rounded-md bg-white px-2.5 text-[11px] font-semibold text-black"
+                                >
+                                  Add
+                                </button>
+                              </form>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 );
               })}
@@ -2728,6 +3042,16 @@ export default function Dashboard() {
               isPro={isPro}
               title="Monthly Study Trend Analytics"
               description="Track long-term momentum across the past 6 months with StudyTracker Pro."
+              teaserPill={
+                sessions.length > 0
+                  ? `${sessions.length} study sessions ready to trend`
+                  : "6-month pace comparison"
+              }
+              highlights={[
+                "Month-over-month hour comparison",
+                "Peak focus month detection",
+                "Interactive trend breakdown",
+              ]}
             >
               <MonthlyStudyTrendChart sessions={sessions} />
             </ProChartGate>
@@ -2929,6 +3253,16 @@ export default function Dashboard() {
           isPro={isPro}
           title="24-Hour Peak Focus Chart"
           description="Discover which hours of the day you lock in best with StudyTracker Pro."
+          teaserPill={
+            peakFocusHour
+              ? `Your #1 focus hour: ${peakFocusHour.hourLabel}`
+              : `${totalDaysStudied} days ready for hour mapping`
+          }
+          highlights={[
+            "24-hour circadian focus profile",
+            "Discover morning vs night peak hours",
+            "Optimize daily reminder timing",
+          ]}
         >
           <StudyHoursByDayChart sessions={sessions} />
         </ProChartGate>
@@ -3106,6 +3440,7 @@ export default function Dashboard() {
       {showShareCard && (
         <StudyCardModal
           open={showShareCard}
+          initialPeriod={shareCardPeriod}
           onClose={() => setShowShareCard(false)}
           data={{
             username,
@@ -3124,6 +3459,23 @@ export default function Dashboard() {
             todaySubjects: todaySubjectSummary,
             weekSubjects: weekSubjectSummary,
             weekDays: weekCardDays,
+            monthWrapped,
+          }}
+        />
+      )}
+
+      {showOnboarding && currentUserId && (
+        <OnboardingWizardModal
+          open={showOnboarding}
+          userId={currentUserId}
+          onDismiss={() => setShowOnboarding(false)}
+          onComplete={({ subjects: createdSubs, dailyGoalMinutes: newGoal, createdExam }) => {
+            setShowOnboarding(false);
+            setDailyGoalMinutes(newGoal);
+            setAvailableSubjects(createdSubs);
+            if (createdExam) {
+              window.location.reload();
+            }
           }}
         />
       )}

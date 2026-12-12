@@ -81,6 +81,7 @@ import {
   getPhilosopherQuoteForSlot,
 } from "@/lib/philosopher-quotes";
 import { CURRENT_APP_VERSION } from "@/lib/app-version";
+import { openWhatsNewModal } from "@/lib/changelog";
 import { SITE_URL } from "@/lib/site-config";
 import { supabase } from "@/lib/supabase";
 
@@ -1883,6 +1884,13 @@ export default function SettingsPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={openWhatsNewModal}
+                className="h-8 rounded-xl border border-white/15 bg-[#09090b] px-3 text-xs font-medium text-white/75 transition hover:border-white/30 hover:text-white"
+              >
+                What&apos;s New ✨
+              </button>
               {availableUpdate ? (
                 <Link
                   href="/download"

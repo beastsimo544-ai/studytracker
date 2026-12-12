@@ -15,6 +15,16 @@ export type StudyCardDay = {
   color: string;
 };
 
+export type MonthlyWrappedData = {
+  monthLabel: string;
+  monthSeconds: number;
+  activeDaysInMonth: number;
+  totalDaysInMonth: number;
+  peakFocusLabel: string | null;
+  bestDaySeconds: number;
+  topSubjects: StudyCardSubject[];
+};
+
 export type StudyCardData = {
   username: string | null;
   avatarUrl: string | null;
@@ -30,9 +40,10 @@ export type StudyCardData = {
   todaySubjects: StudyCardSubject[];
   weekSubjects: StudyCardSubject[];
   weekDays: StudyCardDay[];
+  monthWrapped?: MonthlyWrappedData;
 };
 
-type CardPeriod = "week" | "today";
+type CardPeriod = "week" | "today" | "month";
 type CardFormat = "story" | "square";
 type CardTheme = "emerald" | "violet" | "amber";
 
@@ -87,8 +98,11 @@ function formatCompact(totalSeconds: number) {
   return `${safe}s`;
 }
 
-function getPeriodDateLabel(period: CardPeriod) {
+function getPeriodDateLabel(period: CardPeriod, monthLabel?: string) {
   const now = new Date();
+  if (period === "month") {
+    return `${(monthLabel || now.toLocaleDateString("en-US", { month: "long", year: "numeric" })).toUpperCase()} WRAPPED`;
+  }
   if (period === "today") {
     return `TODAY · ${now
       .toLocaleDateString("en-US", { month: "short", day: "numeric" })
@@ -270,7 +284,7 @@ async function renderCardCanvas(
   ctx.textAlign = "left";
   ctx.fillText(brandLabel, padX + 44, cursorY + 25);
 
-  const dateLabel = getPeriodDateLabel(period);
+  const dateLabel = getPeriodDateLabel(period, data.monthWrapped?.monthLabel);
   ctx.font = `600 20px ${fontSans}`;
   const dateW = ctx.measureText(dateLabel).width + 40;
   drawRoundedRect(ctx, padX + innerW - dateW, cursorY + 2, dateW, 44, 22);
@@ -354,7 +368,11 @@ async function renderCardCanvas(
 
   // 3. Hero Stat Panel
   const heroTotalSeconds =
-    period === "week" ? data.weekSeconds : data.todaySeconds;
+    period === "month"
+      ? data.monthWrapped?.monthSeconds ?? data.weekSeconds
+      : period === "week"
+        ? data.weekSeconds
+        : data.todaySeconds;
   const heroH = isStory ? 236 : 164;
   drawRoundedRect(ctx, padX, cursorY, innerW, heroH, 32);
   ctx.fillStyle = "#111113";
@@ -368,7 +386,11 @@ async function renderCardCanvas(
   ctx.font = `600 ${isStory ? 22 : 18}px ${fontSans}`;
   ctx.fillStyle = "rgba(244, 244, 245, 0.52)";
   ctx.fillText(
-    period === "week" ? "STUDIED THIS WEEK" : "STUDIED TODAY",
+    period === "month"
+      ? "TOTAL STUDIED THIS MONTH"
+      : period === "week"
+        ? "STUDIED THIS WEEK"
+        : "STUDIED TODAY",
     padX + 40,
     cursorY + (isStory ? 38 : 26)
   );
@@ -446,6 +468,43 @@ async function renderCardCanvas(
     });
 
     cursorY += chartH + (isStory ? 36 : 24);
+  } else if (period === "month" && data.monthWrapped) {
+    const wrappedH = isStory ? 200 : 140;
+    const gap = 20;
+    const tileW = (innerW - gap) / 2;
+
+    const tiles = [
+      {
+        label: "ACTIVE DAYS",
+        val: `${data.monthWrapped.activeDaysInMonth}/${data.monthWrapped.totalDaysInMonth}`,
+      },
+      {
+        label: "PEAK FOCUS HOUR",
+        val: data.monthWrapped.peakFocusLabel || "Anytime",
+      },
+    ];
+
+    tiles.forEach((tile, i) => {
+      const tx = padX + i * (tileW + gap);
+      drawRoundedRect(ctx, tx, cursorY, tileW, wrappedH, 28);
+      ctx.fillStyle = "#111113";
+      ctx.fill();
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      ctx.font = `600 18px ${fontSans}`;
+      ctx.fillStyle = "rgba(244, 244, 245, 0.52)";
+      ctx.fillText(tile.label, tx + 30, cursorY + (isStory ? 34 : 24));
+
+      ctx.font = `700 ${isStory ? 52 : 38}px ${fontMono}`;
+      ctx.fillStyle = theme.accent;
+      ctx.fillText(tile.val, tx + 30, cursorY + (isStory ? 84 : 62));
+    });
+
+    cursorY += wrappedH + (isStory ? 36 : 24);
   } else {
     const goalH = isStory ? 190 : 140;
     const goalPct =
@@ -502,7 +561,11 @@ async function renderCardCanvas(
 
   // 5. Top Subjects Panel
   const subjects = (
-    period === "week" ? data.weekSubjects : data.todaySubjects
+    period === "month"
+      ? data.monthWrapped?.topSubjects ?? data.weekSubjects
+      : period === "week"
+        ? data.weekSubjects
+        : data.todaySubjects
   ).slice(0, isStory ? 4 : 3);
   const subjectsBoxH = isStory ? 420 : 254;
   drawRoundedRect(ctx, padX, cursorY, innerW, subjectsBoxH, 32);
@@ -647,13 +710,15 @@ export default function StudyCardModal({
   open,
   onClose,
   data,
+  initialPeriod = "week",
 }: {
   open: boolean;
   onClose: () => void;
   data: StudyCardData;
+  initialPeriod?: CardPeriod;
 }) {
   const { toast } = useNotifications();
-  const [period, setPeriod] = useState<CardPeriod>("week");
+  const [period, setPeriod] = useState<CardPeriod>(initialPeriod);
   const [format, setFormat] = useState<CardFormat>("story");
   const [theme, setTheme] = useState<CardTheme>("emerald");
   const [previewUrl, setPreviewUrl] = useState<string>("");
@@ -800,6 +865,9 @@ export default function StudyCardModal({
               [
                 { id: "week", label: "This Week" },
                 { id: "today", label: "Today" },
+                ...(data.monthWrapped
+                  ? ([{ id: "month", label: "✨ Wrapped" }] as const)
+                  : []),
               ] as const
             ).map((opt) => (
               <button

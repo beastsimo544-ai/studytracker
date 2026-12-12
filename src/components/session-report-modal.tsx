@@ -12,6 +12,7 @@ import {
   type SessionReportData,
 } from "@/lib/session-report";
 import { triggerHaptic } from "@/lib/haptics-audio";
+import { scheduleReviewItem } from "@/lib/review-queue";
 import {
   encodeSessionNoteWithTags,
   parseSessionNoteAndTags,
@@ -25,10 +26,12 @@ const BREAK_PRESET_MINUTES = [5, 10, 15, 30, 60];
 export default function SessionReportModal({
   report,
   isPro = false,
+  userId = null,
   onClose,
 }: {
   report: SessionReportData | null;
   isPro?: boolean;
+  userId?: string | null;
   onClose: () => void;
 }) {
   if (!report) return null;
@@ -38,6 +41,7 @@ export default function SessionReportModal({
       key={report.completedAtIso}
       report={report}
       isPro={isPro}
+      userId={userId}
       onClose={onClose}
     />
   );
@@ -46,10 +50,12 @@ export default function SessionReportModal({
 function SessionReportModalContent({
   report,
   isPro = false,
+  userId = null,
   onClose,
 }: {
   report: SessionReportData;
   isPro?: boolean;
+  userId?: string | null;
   onClose: () => void;
 }) {
   const { startBreakAlarm } = useNotifications();
@@ -75,6 +81,9 @@ function SessionReportModalContent({
     () => parsedNote.tags
   );
   const [isSavingTag, setIsSavingTag] = useState(false);
+  const [scheduledReviewDays, setScheduledReviewDays] = useState<number | null>(
+    null
+  );
 
   const handleToggleReflectionTag = async (tagId: SessionReflectionTagId) => {
     if (!report.sessionId || isSavingTag) return;
@@ -580,6 +589,53 @@ function SessionReportModalContent({
               </div>
             </div>
           )}
+
+          {/* Lightweight Spaced-Repetition Scheduler */}
+          <div
+            className={`mt-3 rounded-2xl border p-3 transition ${
+              selectedTags.includes("tough_topic") ||
+              selectedTags.includes("light_review")
+                ? "border-violet-400/35 bg-violet-500/10"
+                : "border-white/[0.08] bg-[#141418]"
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-white/65">
+                  🔁 Schedule Spaced Review
+                </p>
+                <p className="mt-0.5 truncate text-[10px] text-white/45">
+                  {scheduledReviewDays
+                    ? `✓ Scheduled for ${parsedNote.cleanNote || report.subject} in ${scheduledReviewDays}d`
+                    : "Bring this topic back before you forget it"}
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {[1, 3, 7].map((days) => (
+                  <button
+                    key={days}
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic("success");
+                      scheduleReviewItem(userId, {
+                        subject: report.subject,
+                        topic: parsedNote.cleanNote || report.subject,
+                        intervalDays: days,
+                      });
+                      setScheduledReviewDays(days);
+                    }}
+                    className={`h-7 rounded-lg border px-2.5 text-[11px] font-semibold transition ${
+                      scheduledReviewDays === days
+                        ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-200"
+                        : "border-white/12 bg-[#09090b] text-white/75 hover:border-white/30 hover:text-white"
+                    }`}
+                  >
+                    {days}d
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
 
           {/* Taking a Break Question & Duration Selector */}
           <div className="mt-4 rounded-2xl border border-teal-400/15 bg-[#121519] p-3.5 sm:p-4">

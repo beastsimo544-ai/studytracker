@@ -667,6 +667,16 @@ const ScreenTimeCard = memo(function ScreenTimeCard({
         isPro={isPro}
         title="Distraction Tracker & Strict Blocker"
         description="Track distracting phone apps & websites during study sessions, get real-time risk alerts, and auto-block TikTok, YouTube & Instagram with StudyTracker Pro."
+        teaserPill={
+          combined.distractingSeconds > 0
+            ? `${formatScreenDuration(combined.distractingSeconds)} distractions detected today`
+            : "Live phone, PC & browser focus telemetry"
+        }
+        highlights={[
+          "Per-app & site distraction breakdown",
+          "Strict Blocker lock screen while timer runs",
+          "Custom allow/block rules per website",
+        ]}
       >
         <div
           className={`rounded-2xl border bg-[#111113] p-5 transition sm:p-6 ${combined.risk.borderClass}`}

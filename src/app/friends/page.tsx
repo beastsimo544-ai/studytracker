@@ -35,6 +35,9 @@ const ProfileEffectPicker = dynamic(
 const StudyRoomsPanel = dynamic(() => import("@/components/study-rooms-panel"), {
   ssr: false,
 });
+const StudyDuosCard = dynamic(() => import("@/components/study-duos-card"), {
+  ssr: false,
+});
 import { isProfileRowPro } from "@/lib/billing";
 import { evaluateAchievements, type Achievement } from "@/lib/achievements";
 import { notifyAvatarUpdated, resizeAvatarFile } from "@/lib/avatar";
@@ -1903,6 +1906,29 @@ export default function FriendsPage() {
     );
   };
 
+  const handleDuoCheerNudge = useCallback(
+    async (friendId: string, friendUsername: string) => {
+      if (!currentUserId) return;
+      const res = await sendFriendCheer({
+        senderId: currentUserId,
+        recipientId: friendId,
+        emoji: "🔥",
+        message: "Duo reminder — let's keep our streak alive!",
+      });
+      if (!res.ok) {
+        toast.info("Could not nudge Duo", res.error);
+        return;
+      }
+      triggerHaptic("success");
+      playSubtleCue("cheer");
+      toast.success(
+        `🔥 Nudged @${friendUsername}!`,
+        "Duo reminder — let's keep our streak alive!"
+      );
+    },
+    [currentUserId, toast]
+  );
+
   const renderLeaderboardCards = (
     entries: LeaderboardEntry[],
     maxPeriodSeconds: number,
@@ -2753,6 +2779,20 @@ export default function FriendsPage() {
                 onEquipEffect={handleEquipChallengeEffect}
               />
             </div>
+          )}
+
+          {/* DUO ACCOUNTABILITY STREAKS */}
+          {currentUserId && (
+            <StudyDuosCard
+              currentUserId={currentUserId}
+              friends={acceptedFriendOptions.map((f) => ({
+                user_id: f.userId,
+                username: f.username,
+                avatar_url: f.avatarUrl,
+              }))}
+              sessions={cachedSessions}
+              onCheerNudge={handleDuoCheerNudge}
+            />
           )}
 
           {/* FRIENDS DAILY, WEEKLY & AVG RANK LEADERBOARD */}

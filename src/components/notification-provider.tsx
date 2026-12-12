@@ -34,6 +34,10 @@ const FloatingMiniTimer = dynamic(
   () => import("@/components/floating-mini-timer"),
   { ssr: false }
 );
+const WhatsNewModal = dynamic(
+  () => import("@/components/whats-new-modal"),
+  { ssr: false }
+);
 import { evaluateAchievements } from "@/lib/achievements";
 import {
   consumeAndroidWidgetRoute,
@@ -54,6 +58,11 @@ import {
   shouldRemindForUpdate,
   type AppVersionManifest,
 } from "@/lib/app-version";
+import {
+  OPEN_WHATS_NEW_EVENT,
+  markWhatsNewSeen,
+  shouldShowWhatsNew,
+} from "@/lib/changelog";
 import {
   primeCalmAlarmAudio,
   startCalmAlarmMusic,
@@ -478,6 +487,12 @@ export default function NotificationProvider({
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [availableUpdate, setAvailableUpdate] =
     useState<AppVersionManifest | null>(null);
+  const [whatsNewOpen, setWhatsNewOpen] = useState(false);
+
+  const handleCloseWhatsNew = useCallback(() => {
+    markWhatsNewSeen(CURRENT_APP_VERSION);
+    setWhatsNewOpen(false);
+  }, []);
 
   const userIdRef = useRef<string | null>(null);
   const prefsRef = useRef<NotificationPrefs>(loadNotificationPrefs());
@@ -507,6 +522,22 @@ export default function NotificationProvider({
 
   useEffect(() => {
     userIdRef.current = userId;
+  }, [userId]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleOpen = () => setWhatsNewOpen(true);
+    window.addEventListener(OPEN_WHATS_NEW_EVENT, handleOpen);
+    return () => window.removeEventListener(OPEN_WHATS_NEW_EVENT, handleOpen);
+  }, []);
+
+  useEffect(() => {
+    if (!userId) return;
+    if (!shouldShowWhatsNew(CURRENT_APP_VERSION)) return;
+    const timer = setTimeout(() => {
+      setWhatsNewOpen(true);
+    }, 1200);
+    return () => clearTimeout(timer);
   }, [userId]);
 
   const commitBreakAlarm = useCallback((next: BreakAlarmState | null) => {
@@ -2766,6 +2797,10 @@ export default function NotificationProvider({
       )}
 
       <FloatingMiniTimer />
+
+      {whatsNewOpen && (
+        <WhatsNewModal open={whatsNewOpen} onClose={handleCloseWhatsNew} />
+      )}
 
       {breakAlarm?.status === "ringing" && (
         <BreakAlarmOverlay

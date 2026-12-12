@@ -69,11 +69,15 @@ export function ProChartGate({
   isPro,
   title,
   description,
+  teaserPill,
+  highlights,
   children,
 }: {
   isPro: boolean;
   title: string;
   description: string;
+  teaserPill?: string;
+  highlights?: string[];
   children: ReactNode;
 }) {
   if (isPro) {
@@ -91,8 +95,13 @@ export function ProChartGate({
 
       <div className="absolute inset-0 z-10 flex items-center justify-center bg-[#09090b]/55 p-4 backdrop-blur-[2px]">
         <div className="max-w-md rounded-2xl border border-amber-400/35 bg-[#111113]/95 p-4 text-center shadow-2xl sm:p-5">
-          <div className="flex justify-center">
+          <div className="flex flex-wrap items-center justify-center gap-1.5">
             <ProBadge />
+            {teaserPill && (
+              <span className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-200">
+                {teaserPill}
+              </span>
+            )}
           </div>
           <h3 className="mt-2 text-sm font-bold text-white sm:text-base">
             {title}
@@ -100,6 +109,18 @@ export function ProChartGate({
           <p className="mt-1 text-xs leading-relaxed text-white/65">
             {description}
           </p>
+          {highlights && highlights.length > 0 && (
+            <div className="mt-2.5 flex flex-col items-center gap-1 text-[11px] text-white/75">
+              {highlights.slice(0, 3).map((item) => (
+                <span key={item} className="inline-flex items-center gap-1.5">
+                  <span className="text-emerald-400" aria-hidden="true">
+                    ✓
+                  </span>
+                  <span>{item}</span>
+                </span>
+              ))}
+            </div>
+          )}
           <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
             <Link
               href="/pricing"

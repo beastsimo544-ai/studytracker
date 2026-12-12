@@ -1,8 +1,8 @@
 {
-  "version": "1.7.0",
-  "buildCode": 27,
+  "version": "1.8.0",
+  "buildCode": 28,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Major experience update: skeleton loaders, haptics & UI sound cues, live tab favicon, Cmd/Ctrl+K command palette & timer shortcuts, Exam Readiness Forecast, 1-tap Study Presets, Personal Records & Milestones, Focus Journal reflection tags, Floating Mini-Timer & Pop-Out PiP, Offline Session Queue, Native Android Home-Screen Widget, and Friend Cheers.",
-  "releasedAt": "2026-12-12T09:47:00Z"
+  "notes": "Major update: Exam Syllabus checklists, Spaced-Repetition Review Queue, Stopwatch idle/AFK detection, 60-second Onboarding Wizard, Duo Accountability Streaks, Monthly Study Wrapped cards, Sync-Lock Study Rooms, in-app What's New highlights, contextual Pro previews, and R8/Play Store Android release build tooling.",
+  "releasedAt": "2026-12-12T10:08:00Z"
 }

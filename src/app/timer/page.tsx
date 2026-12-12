@@ -37,6 +37,18 @@ import {
 import { playSubtleCue, triggerHaptic } from "@/lib/haptics-audio";
 import { setLiveTabFavicon } from "@/lib/live-tab-indicator";
 import {
+  EXAM_SYLLABUS_UPDATED_EVENT,
+  loadAllExamSyllabi,
+  toggleExamChapter,
+  type ExamChapterItem,
+} from "@/lib/exam-syllabus";
+import {
+  REVIEW_QUEUE_UPDATED_EVENT,
+  completeReviewItem,
+  getDueReviewItems,
+  type ScheduledReviewItem,
+} from "@/lib/review-queue";
+import {
   cancelPomodoroFinishNotification,
   clearOngoingTimerNotification,
   markStudyStartedToday,
@@ -417,8 +429,16 @@ export default function TimerPage() {
   );
   const [pipSupported, setPipSupported] = useState(false);
   const [isPipOpen, setIsPipOpen] = useState(false);
+  const [examSyllabi, setExamSyllabi] = useState<
+    Record<string, ExamChapterItem[]>
+  >({});
+  const [dueReviews, setDueReviews] = useState<ScheduledReviewItem[]>([]);
+  const [idlePrompt, setIdlePrompt] = useState<{ idleSeconds: number } | null>(
+    null
+  );
 
   const isSavingRef = useRef(false);
+  const lastActivityAtRef = useRef<number>(0);
   const pipWindowRef = useRef<Window | null>(null);
   const longestPriorSessionSecondsRef = useRef(0);
   const autoCompletingRef = useRef(false);
@@ -1012,6 +1032,8 @@ export default function TimerPage() {
       }
 
       setStudyPresets(loadStudyPresets(user?.id ?? null));
+      setExamSyllabi(loadAllExamSyllabi(user?.id ?? null));
+      setDueReviews(getDueReviewItems(user?.id ?? null));
 
       const searchParams =
         typeof window !== "undefined"
@@ -2403,6 +2425,109 @@ export default function TimerPage() {
     return () => window.removeEventListener("keydown", handleGlobalShortcuts);
   }, [pipSupported]);
 
+  useEffect(() => {
+    const syncLocalQueues = () => {
+      setExamSyllabi(loadAllExamSyllabi(currentUserId));
+      setDueReviews(getDueReviewItems(currentUserId));
+    };
+    window.addEventListener(EXAM_SYLLABUS_UPDATED_EVENT, syncLocalQueues);
+    window.addEventListener(REVIEW_QUEUE_UPDATED_EVENT, syncLocalQueues);
+    return () => {
+      window.removeEventListener(EXAM_SYLLABUS_UPDATED_EVENT, syncLocalQueues);
+      window.removeEventListener(REVIEW_QUEUE_UPDATED_EVENT, syncLocalQueues);
+    };
+  }, [currentUserId]);
+
+  // Desktop AFK / Idle Detection for Stopwatch (prompts to keep or trim >=15m idle)
+  useEffect(() => {
+    if (
+      timerMode !== "stopwatch" ||
+      startedAt === null ||
+      isAndroidNative() ||
+      idlePrompt !== null
+    ) {
+      return;
+    }
+
+    lastActivityAtRef.current = Date.now();
+    let lastTouchWrite = 0;
+
+    const recordActivity = () => {
+      const now = Date.now();
+      if (now - lastTouchWrite >= 10000) {
+        lastTouchWrite = now;
+        lastActivityAtRef.current = now;
+      }
+    };
+
+    const events = [
+      "mousemove",
+      "keydown",
+      "pointerdown",
+      "scroll",
+      "wheel",
+    ] as const;
+    events.forEach((evt) =>
+      window.addEventListener(evt, recordActivity, { passive: true })
+    );
+
+    const idleInterval = window.setInterval(() => {
+      if (document.visibilityState === "hidden") return;
+      const idleMs = Date.now() - lastActivityAtRef.current;
+      if (idleMs >= 15 * 60 * 1000) {
+        triggerHaptic("warning");
+        setIdlePrompt({ idleSeconds: Math.floor(idleMs / 1000) });
+      }
+    }, 30000);
+
+    return () => {
+      events.forEach((evt) => window.removeEventListener(evt, recordActivity));
+      window.clearInterval(idleInterval);
+    };
+  }, [timerMode, startedAt, idlePrompt]);
+
+  const handleTrimIdleTime = () => {
+    if (!idlePrompt) return;
+    const now = Date.now();
+    const currentTotalMs =
+      accumulatedMs + (startedAt !== null ? Math.max(0, now - startedAt) : 0);
+    const trimMs = Math.min(
+      idlePrompt.idleSeconds * 1000,
+      Math.max(0, currentTotalMs - 60000)
+    );
+    const trimmedTotal = Math.max(0, currentTotalMs - trimMs);
+    setAccumulatedMs(trimmedTotal);
+    setStartedAt(startedAt !== null ? now : null);
+    setSeconds(Math.floor(trimmedTotal / 1000));
+    lastActivityAtRef.current = now;
+    setIdlePrompt(null);
+    triggerHaptic("success");
+    toast.success(
+      "Idle time trimmed",
+      `Removed ${Math.round(trimMs / 60000)}m of inactive time.`
+    );
+  };
+
+  const nextExamChapterMatch = (() => {
+    if (!selectedSubject || exams.length === 0) return null;
+    for (const ex of exams) {
+      if (ex.subject && ex.subject !== selectedSubject) continue;
+      if (getExamDaysRemaining(ex.exam_date) < 0) continue;
+      const list = examSyllabi[String(ex.id)];
+      if (!list || list.length === 0) continue;
+      const next = list.find((item) => !item.done);
+      if (next) {
+        return {
+          exam: ex,
+          chapter: next,
+          doneCount: list.filter((i) => i.done).length,
+          totalCount: list.length,
+        };
+      }
+    }
+    return null;
+  })();
+
   const handleApplyStudyPreset = (item: StudyPreset) => {
     if (hasSessionProgress) return;
     triggerHaptic("light");
@@ -2856,10 +2981,53 @@ export default function TimerPage() {
         </div>
         <LiveStudyingFriendsCard userId={currentUserId} variant="minimal" />
         {resetConfirmModal}
+      {idlePrompt && (
+        <div
+          onClick={() => setIdlePrompt(null)}
+          className="fixed inset-0 z-[75] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl border border-amber-400/25 bg-[#111114] p-5 shadow-2xl"
+          >
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-amber-300">
+              Inactivity Detected
+            </p>
+            <h3 className="mt-1 text-base font-bold text-white">
+              Away for {Math.round(idlePrompt.idleSeconds / 60)} minutes?
+            </h3>
+            <p className="mt-1.5 text-xs leading-relaxed text-white/60">
+              Your desktop Stopwatch has been running without keyboard or mouse activity. Keep this time or trim it?
+            </p>
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={handleTrimIdleTime}
+                className="h-9 rounded-xl bg-amber-300 text-xs font-semibold text-black hover:bg-amber-200"
+              >
+                Trim {Math.round(idlePrompt.idleSeconds / 60)}m
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  lastActivityAtRef.current = Date.now();
+                  setIdlePrompt(null);
+                }}
+                className="h-9 rounded-xl border border-white/15 text-xs font-medium text-white/80 hover:text-white"
+              >
+                Keep Time
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {sessionReport && (
         <SessionReportModal
           report={sessionReport}
           isPro={isPro}
+          userId={currentUserId}
           onClose={() => setSessionReport(null)}
         />
       )}
@@ -2944,6 +3112,51 @@ export default function TimerPage() {
       {statusBanner && (
         <div className="mt-4 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-300">
           {statusBanner}
+        </div>
+      )}
+
+      {/* Due Spaced-Repetition Reviews Strip */}
+      {dueReviews.length > 0 && (
+        <div className="mt-4 rounded-2xl border border-violet-500/25 bg-violet-500/10 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold text-violet-200">
+              🔁 {dueReviews.length} {dueReviews.length === 1 ? "topic" : "topics"} due for review today
+            </span>
+          </div>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {dueReviews.slice(0, 4).map((rev) => (
+              <div
+                key={rev.id}
+                className="inline-flex items-center gap-1 rounded-xl border border-violet-400/25 bg-[#09090b]/85 px-2.5 py-1 text-[11px]"
+              >
+                <button
+                  type="button"
+                  disabled={hasSessionProgress}
+                  onClick={() => {
+                    if (subjects.includes(rev.subject)) {
+                      setSelectedSubject(rev.subject);
+                    }
+                    setStatusBanner(`Reviewing: ${rev.topic}`);
+                  }}
+                  className="font-medium text-white/85 hover:text-white disabled:opacity-50"
+                >
+                  {rev.subject}: <span className="text-violet-200">{rev.topic}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic("success");
+                    completeReviewItem(currentUserId, rev.id);
+                    setDueReviews(getDueReviewItems(currentUserId));
+                  }}
+                  title="Mark reviewed"
+                  className="ml-1 rounded px-1 text-[10px] font-bold text-emerald-300 hover:bg-emerald-500/20"
+                >
+                  ✓
+                </button>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
@@ -3464,6 +3677,39 @@ export default function TimerPage() {
           </div>
         )}
 
+        {/* Active Exam Next Chapter Chip */}
+        {!isBreakPhase && nextExamChapterMatch && (
+          <div className="mx-auto mt-3 flex max-w-lg items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-[#09090b]/85 px-3 py-2 text-xs">
+            <div className="min-w-0 flex-1">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-emerald-300">
+                Next Topic ({nextExamChapterMatch.doneCount}/{nextExamChapterMatch.totalCount})
+              </span>
+              <p className="truncate font-medium text-white/85">
+                {nextExamChapterMatch.exam.title}: {nextExamChapterMatch.chapter.title}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic("success");
+                const nextMap = toggleExamChapter(
+                  currentUserId,
+                  nextExamChapterMatch.exam.id,
+                  nextExamChapterMatch.chapter.id
+                );
+                setExamSyllabi(nextMap);
+                toast.success(
+                  "Chapter checked off!",
+                  nextExamChapterMatch.chapter.title
+                );
+              }}
+              className="shrink-0 rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
+            >
+              ✓ Done
+            </button>
+          </div>
+        )}
+
         {/* Proportioned Timer Readout */}
         <div className="py-8 text-center sm:py-10">
           {isSessionLockedToPastDay && (
@@ -3730,10 +3976,53 @@ export default function TimerPage() {
       <LiveStudyingFriendsCard userId={currentUserId} />
       <FocusSoundscapeMixer isPro={isPro} />
       {resetConfirmModal}
+      {idlePrompt && (
+        <div
+          onClick={() => setIdlePrompt(null)}
+          className="fixed inset-0 z-[75] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl border border-amber-400/25 bg-[#111114] p-5 shadow-2xl"
+          >
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-amber-300">
+              Inactivity Detected
+            </p>
+            <h3 className="mt-1 text-base font-bold text-white">
+              Away for {Math.round(idlePrompt.idleSeconds / 60)} minutes?
+            </h3>
+            <p className="mt-1.5 text-xs leading-relaxed text-white/60">
+              Your desktop Stopwatch has been running without keyboard or mouse activity. Keep this time or trim it?
+            </p>
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={handleTrimIdleTime}
+                className="h-9 rounded-xl bg-amber-300 text-xs font-semibold text-black hover:bg-amber-200"
+              >
+                Trim {Math.round(idlePrompt.idleSeconds / 60)}m
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  lastActivityAtRef.current = Date.now();
+                  setIdlePrompt(null);
+                }}
+                className="h-9 rounded-xl border border-white/15 text-xs font-medium text-white/80 hover:text-white"
+              >
+                Keep Time
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {sessionReport && (
         <SessionReportModal
           report={sessionReport}
           isPro={isPro}
+          userId={currentUserId}
           onClose={() => setSessionReport(null)}
         />
       )}
