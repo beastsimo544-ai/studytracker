@@ -788,6 +788,16 @@ export default function TimerPage() {
                 : null,
           })
           .eq("user_id", user.id);
+
+        if (typeof window !== "undefined") {
+          try {
+            window.sessionStorage.removeItem(
+              `studytracker_friends_cache_v1_${user.id}`
+            );
+          } catch {
+            // Ignore storage quota errors
+          }
+        }
       } catch {
         // Optional columns may not exist yet
       }
@@ -988,6 +998,8 @@ export default function TimerPage() {
 
       let savedSubject = "";
       let hasSavedProgress = false;
+      let restoredIsRunning = false;
+      let restoredElapsedMs = 0;
 
       const savedTimer = localStorage.getItem("studyTimer");
 
@@ -1037,6 +1049,10 @@ export default function TimerPage() {
               (restoredStart ? Math.max(0, Date.now() - restoredStart) : 0);
 
             hasSavedProgress = Boolean(restoredStart) || restoredAcc > 0;
+            if (restoredStart) {
+              restoredIsRunning = true;
+              restoredElapsedMs = totalMs;
+            }
             const restoredSessionStart =
               typeof parsedTimer.sessionStartedAt === "number"
                 ? parsedTimer.sessionStartedAt
@@ -1053,6 +1069,10 @@ export default function TimerPage() {
             const restoredStart = parsedTimer.isRunning ? Date.now() : null;
 
             hasSavedProgress = Boolean(restoredStart) || legacyMs > 0;
+            if (restoredStart) {
+              restoredIsRunning = true;
+              restoredElapsedMs = legacyMs;
+            }
             const restoredSessionStart = hasSavedProgress
               ? Date.now() - legacyMs
               : null;
@@ -1128,14 +1148,18 @@ export default function TimerPage() {
             savedBreak.startedAtMs
           );
         }
-      } else if (searchParams?.get("break") === "1" && !hasSavedProgress) {
+      } else if (searchParams?.get("break") === "1") {
+        if (restoredIsRunning) {
+          setAccumulatedMs(restoredElapsedMs);
+          setStartedAt(null);
+        }
         const nowBreak = Date.now();
         setActiveBreakStartedAtMs(nowBreak);
-        setActiveBreakAutoResume(false);
+        setActiveBreakAutoResume(restoredIsRunning);
         setActiveBreakElapsedSeconds(0);
         saveActiveBreak(user?.id ?? null, {
           startedAtMs: nowBreak,
-          autoResumeStudy: false,
+          autoResumeStudy: restoredIsRunning,
         });
         if (user) {
           void broadcastLiveStatus(LIVE_BREAK_STATUS_TOKEN, nowBreak);
@@ -2003,6 +2027,12 @@ export default function TimerPage() {
     if (typeof window === "undefined") return;
     const syncBreaks = () => {
       setBreakMap(loadDailyBreakMap(currentUserIdRef.current));
+      const latestActiveBreak = loadActiveBreak(currentUserIdRef.current);
+      if (!latestActiveBreak) {
+        setActiveBreakStartedAtMs(null);
+        setActiveBreakElapsedSeconds(0);
+        setActiveBreakAutoResume(false);
+      }
     };
     window.addEventListener(BREAK_LOGS_UPDATED_EVENT, syncBreaks);
     window.addEventListener(CLOUD_PREFS_HYDRATED_EVENT, syncBreaks);
@@ -2065,7 +2095,7 @@ export default function TimerPage() {
     setActiveBreakAutoResume(false);
     saveActiveBreak(currentUserIdRef.current, null);
     if (breakAlarm) {
-      cancelBreakAlarm();
+      cancelBreakAlarm({ skipBreakCleanup: true });
     }
     setStatusBanner("");
 
@@ -3165,7 +3195,7 @@ export default function TimerPage() {
                 {breakAlarm ? (
                   <button
                     type="button"
-                    onClick={cancelBreakAlarm}
+                    onClick={() => cancelBreakAlarm({ skipBreakCleanup: true })}
                     className="rounded-full border border-teal-400/35 bg-teal-500/15 px-3 py-1 text-[11px] font-medium text-teal-200 hover:bg-teal-500/25"
                   >
                     🔔 Cancel {breakAlarm.durationMinutes}m Alarm
@@ -4181,7 +4211,7 @@ export default function TimerPage() {
               {breakAlarm ? (
                 <button
                   type="button"
-                  onClick={cancelBreakAlarm}
+                  onClick={() => cancelBreakAlarm({ skipBreakCleanup: true })}
                   className="inline-flex h-8 items-center gap-1.5 rounded-full border border-teal-400/35 bg-teal-500/15 px-3.5 text-xs font-medium text-teal-200 transition hover:bg-teal-500/25"
                 >
                   🔔 Cancel {breakAlarm.durationMinutes}m Break Alarm

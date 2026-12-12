@@ -57,14 +57,14 @@ export function BreakCountdownPill({
       : Math.max(0, Math.ceil((alarm.endTimestampMs - nowMs) / 1000));
 
   return (
-    <div className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] left-4 z-[55] flex max-w-[calc(100vw-2rem)] items-center gap-2.5 rounded-full border border-teal-400/25 bg-[#111114]/95 py-1.5 pr-2 pl-3 shadow-[0_14px_40px_-10px_rgba(0,0,0,0.85)] backdrop-blur-md md:bottom-6 md:left-6">
+    <div className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] left-4 z-[55] flex max-w-[calc(100vw-2rem)] items-center gap-2.5 rounded-full border border-blue-400/30 bg-[#111114]/95 py-1.5 pr-2 pl-3 shadow-[0_14px_40px_-10px_rgba(0,0,0,0.85)] backdrop-blur-md md:bottom-6 md:left-6">
       <span className="relative flex h-2 w-2 shrink-0">
-        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-teal-400 opacity-60" />
-        <span className="relative inline-flex h-2 w-2 rounded-full bg-teal-400" />
+        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-blue-400 opacity-60" />
+        <span className="relative inline-flex h-2 w-2 rounded-full bg-blue-400" />
       </span>
 
       <div className="flex min-w-0 items-center gap-1.5 text-xs">
-        <span className="font-medium text-teal-200/90">Break</span>
+        <span className="font-medium text-blue-300">Break</span>
         <span aria-hidden="true" className="text-white/30">
           &middot;
         </span>

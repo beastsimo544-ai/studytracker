@@ -14,6 +14,7 @@ import ProfileEffectOverlay, {
 import { ProBadge } from "@/components/pro-gate-badge";
 import { useEffectsDisabled } from "@/components/use-effects-disabled";
 import UserAvatar from "@/components/user-avatar";
+import { LIVE_BREAK_STATUS_TOKEN, loadActiveBreak } from "@/lib/break-tracker";
 import {
   FRIEND_CHEER_PRESETS,
   sendFriendCheer,
@@ -828,6 +829,28 @@ export default function FriendsPage() {
         new Set([...friendshipOtherIds, ...groupMemberIds])
       ).filter((id) => id !== userId);
 
+      const localActiveBreak = loadActiveBreak(userId);
+      const effectiveMySubject =
+        myProfile?.studying_subject ??
+        (localActiveBreak ? LIVE_BREAK_STATUS_TOKEN : null);
+      const effectiveMyStartedAt = myProfile?.studying_subject
+        ? (myProfile?.studying_started_at ?? null)
+        : localActiveBreak
+          ? new Date(localActiveBreak.startedAtMs).toISOString()
+          : null;
+
+      if (!myProfile?.studying_subject && localActiveBreak) {
+        void supabase
+          .from("profiles")
+          .update({
+            studying_subject: LIVE_BREAK_STATUS_TOKEN,
+            studying_started_at: new Date(
+              localActiveBreak.startedAtMs
+            ).toISOString(),
+          })
+          .eq("user_id", userId);
+      }
+
       const usernameMap: Record<string, string> = {};
       const avatarMap: Record<string, string | null> = {
         [userId]: resolvedMyAvatar,
@@ -836,8 +859,8 @@ export default function FriendsPage() {
         [userId]: {
           username: resolvedMyUsername || "you",
           avatarUrl: resolvedMyAvatar,
-          studyingSubject: myProfile?.studying_subject ?? null,
-          studyingStartedAt: myProfile?.studying_started_at ?? null,
+          studyingSubject: effectiveMySubject,
+          studyingStartedAt: effectiveMyStartedAt,
           championQuote: myProfile?.champion_quote ?? null,
           profileEffect: encodeProfileEffectBundle(
             resolvedMyBundle.effectPref,

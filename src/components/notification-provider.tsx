@@ -124,7 +124,13 @@ import { hydrateCloudPreferences, scheduleCloudPreferencesPush } from "@/lib/clo
 import { migrateOwnBase64MediaToStorage } from "@/lib/media-storage";
 import { LOCAL_PREF_CHANGED_EVENT } from "@/lib/pref-sync-signal";
 import { getUpcomingBlockWithinMinutes } from "@/lib/time-blocks";
-import { isLiveBreakStatus } from "@/lib/break-tracker";
+import {
+  LIVE_BREAK_STATUS_TOKEN,
+  isLiveBreakStatus,
+  loadActiveBreak,
+  recordBreakSeconds,
+  saveActiveBreak,
+} from "@/lib/break-tracker";
 import { getFastSessionUser, supabase } from "@/lib/supabase";
 
 type CompletedReferralNotificationRow = {
@@ -189,7 +195,7 @@ type NotificationContextValue = {
     subject: string;
     subjectColor: string;
   }) => void;
-  cancelBreakAlarm: () => void;
+  cancelBreakAlarm: (options?: { skipBreakCleanup?: boolean }) => void;
   snoozeBreakAlarm: (minutes?: number) => void;
 };
 
@@ -957,6 +963,51 @@ export default function NotificationProvider({
     [commitBreakAlarm, upsertNotification]
   );
 
+  const broadcastBreakPresence = useCallback(
+    async (explicitUserId: string | null, breakStartedAtMs: number | null) => {
+      try {
+        const resolvedUid =
+          explicitUserId ||
+          userIdRef.current ||
+          (await getFastSessionUser())?.id ||
+          null;
+        if (!resolvedUid) return;
+
+        if (typeof window !== "undefined") {
+          try {
+            window.sessionStorage.removeItem(
+              `studytracker_friends_cache_v1_${resolvedUid}`
+            );
+          } catch {
+            // Ignore storage quota errors
+          }
+        }
+
+        if (breakStartedAtMs !== null) {
+          await supabase
+            .from("profiles")
+            .update({
+              studying_subject: LIVE_BREAK_STATUS_TOKEN,
+              studying_started_at: new Date(breakStartedAtMs).toISOString(),
+            })
+            .eq("user_id", resolvedUid);
+        } else {
+          await supabase
+            .from("profiles")
+            .update({
+              studying_subject: null,
+              studying_started_at: null,
+            })
+            .eq("user_id", resolvedUid)
+            .eq("studying_subject", LIVE_BREAK_STATUS_TOKEN);
+        }
+      } catch {
+        // Optional live status columns may not exist yet
+      }
+    },
+    []
+  );
+
   const startBreakAlarm = useCallback(
     (options: {
       durationMinutes: number;
@@ -972,7 +1023,7 @@ export default function NotificationProvider({
       const nextAlarm: BreakAlarmState = {
         id: `${now}_${Math.random().toString(36).slice(2, 7)}`,
         subject: options.subject,
-        subjectColor: options.subjectColor || "#2dd4bf",
+        subjectColor: options.subjectColor || "#60a5fa",
         durationMinutes: clampedMinutes,
         startedAtMs: now,
         endTimestampMs,
@@ -984,6 +1035,17 @@ export default function NotificationProvider({
       triggeredAlarmIdRef.current = null;
       setAudioBlocked(false);
       commitBreakAlarm(nextAlarm);
+
+      const resolvedUid = userIdRef.current;
+      const existingBreak = loadActiveBreak(resolvedUid);
+      const breakStartMs = existingBreak?.startedAtMs ?? now;
+      if (!existingBreak) {
+        saveActiveBreak(resolvedUid, {
+          startedAtMs: breakStartMs,
+          autoResumeStudy: false,
+        });
+      }
+      void broadcastBreakPresence(resolvedUid, breakStartMs);
 
       void scheduleBreakAlarmNotification({
         endTimestampMs,
@@ -997,16 +1059,38 @@ export default function NotificationProvider({
         "A calm alarm will remind you when it's time to return to focus."
       );
     },
-    [commitBreakAlarm, pushToast]
+    [broadcastBreakPresence, commitBreakAlarm, pushToast]
   );
 
-  const cancelBreakAlarm = useCallback(() => {
-    stopCalmAlarmMusic();
-    triggeredAlarmIdRef.current = null;
-    setAudioBlocked(false);
-    commitBreakAlarm(null);
-    void cancelBreakAlarmNotification();
-  }, [commitBreakAlarm]);
+  const cancelBreakAlarm = useCallback(
+    (options?: { skipBreakCleanup?: boolean }) => {
+      const currentAlarm = breakAlarmRef.current;
+      stopCalmAlarmMusic();
+      triggeredAlarmIdRef.current = null;
+      setAudioBlocked(false);
+      commitBreakAlarm(null);
+      void cancelBreakAlarmNotification();
+
+      if (options?.skipBreakCleanup) return;
+
+      const resolvedUid = userIdRef.current;
+      const activeBreak = loadActiveBreak(resolvedUid);
+      const breakStartedMs =
+        activeBreak?.startedAtMs ?? currentAlarm?.startedAtMs ?? null;
+      saveActiveBreak(resolvedUid, null);
+      if (breakStartedMs !== null) {
+        const elapsedSecs = Math.max(
+          0,
+          Math.floor((Date.now() - breakStartedMs) / 1000)
+        );
+        if (elapsedSecs >= 5) {
+          recordBreakSeconds(resolvedUid, elapsedSecs);
+        }
+      }
+      void broadcastBreakPresence(resolvedUid, null);
+    },
+    [broadcastBreakPresence, commitBreakAlarm]
+  );
 
   const snoozeBreakAlarm = useCallback(
     (minutes = 5) => {
@@ -1051,6 +1135,11 @@ export default function NotificationProvider({
         triggerBreakAlarm(stored);
       } else {
         commitBreakAlarm(stored);
+        const existingBreak = loadActiveBreak(userIdRef.current);
+        void broadcastBreakPresence(
+          userIdRef.current,
+          existingBreak?.startedAtMs ?? stored.startedAtMs
+        );
       }
     };
 
@@ -1059,7 +1148,7 @@ export default function NotificationProvider({
       active = false;
       stopCalmAlarmMusic();
     };
-  }, [commitBreakAlarm, triggerBreakAlarm]);
+  }, [broadcastBreakPresence, commitBreakAlarm, triggerBreakAlarm]);
 
   useEffect(() => {
     if (!breakAlarm || breakAlarm.status !== "counting") return;
@@ -3019,7 +3108,7 @@ export default function NotificationProvider({
       {breakAlarm?.status === "counting" && (
         <BreakCountdownPill
           alarm={breakAlarm}
-          onCancel={cancelBreakAlarm}
+          onCancel={() => cancelBreakAlarm()}
         />
       )}
 
@@ -3061,7 +3150,7 @@ export default function NotificationProvider({
           onUnlockAudio={handleUnlockCalmAudio}
           onBackToTimer={handleBackToTimerFromAlarm}
           onSnooze={snoozeBreakAlarm}
-          onDismiss={cancelBreakAlarm}
+          onDismiss={() => cancelBreakAlarm()}
         />
       )}
 
