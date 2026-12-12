@@ -209,6 +209,14 @@ export default function Dashboard() {
   >("week");
   const [showWeeklyReport, setShowWeeklyReport] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
+  const [showExamCalendar, setShowExamCalendar] = useState<boolean>(() => {
+    if (typeof window === "undefined") return true;
+    try {
+      return window.localStorage.getItem("studytracker_exam_cal_hidden_v1") !== "1";
+    } catch {
+      return true;
+    }
+  });
   const [billingProfile, setBillingProfile] = useState<BillingProfile>(
     DEFAULT_BILLING_PROFILE
   );
@@ -2405,27 +2413,49 @@ export default function Dashboard() {
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              if (!showAddExam && isAtFreeExamLimit) {
-                toast.info(
-                  `Free plan limit reached (${FREE_MAX_EXAMS} exams)`,
-                  "Upgrade to StudyTracker Pro or activate your 1-month free trial for unlimited exam countdowns.",
-                  "/pricing"
-                );
-                return;
-              }
-              setShowAddExam((prev) => !prev);
-            }}
-            className="h-9 shrink-0 rounded-xl border border-white/15 px-3.5 text-xs font-medium transition hover:bg-white/5"
-          >
-            {showAddExam
-              ? "Cancel"
-              : isAtFreeExamLimit
-                ? "Unlock Unlimited Exams"
-                : "+ Add Exam"}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {exams.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !showExamCalendar;
+                  setShowExamCalendar(next);
+                  try {
+                    window.localStorage.setItem(
+                      "studytracker_exam_cal_hidden_v1",
+                      next ? "0" : "1"
+                    );
+                  } catch {
+                    // Ignore storage errors
+                  }
+                }}
+                className="h-9 shrink-0 rounded-xl border border-white/12 bg-[#09090b] px-3 text-xs font-medium text-white/75 transition hover:border-white/25 hover:text-white"
+              >
+                {showExamCalendar ? "Hide Calendar" : "Show Calendar"}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                if (!showAddExam && isAtFreeExamLimit) {
+                  toast.info(
+                    `Free plan limit reached (${FREE_MAX_EXAMS} exams)`,
+                    "Upgrade to StudyTracker Pro or activate your 1-month free trial for unlimited exam countdowns.",
+                    "/pricing"
+                  );
+                  return;
+                }
+                setShowAddExam((prev) => !prev);
+              }}
+              className="h-9 shrink-0 rounded-xl border border-white/15 px-3.5 text-xs font-medium transition hover:bg-white/5"
+            >
+              {showAddExam
+                ? "Cancel"
+                : isAtFreeExamLimit
+                  ? "Unlock Unlimited Exams"
+                  : "+ Add Exam"}
+            </button>
+          </div>
         </div>
 
         {isAtFreeExamLimit && (
@@ -2563,12 +2593,18 @@ export default function Dashboard() {
               No upcoming exams pinned yet.
             </p>
           ) : (
-            <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[288px_minmax(0,1fr)]">
-              <ExamCountdownCalendar
-                exams={exams}
-                colorBySubject={colorBySubject}
-                sessions={sessions}
-              />
+            <div
+              className={`grid grid-cols-1 items-start gap-4 ${
+                showExamCalendar ? "lg:grid-cols-[288px_minmax(0,1fr)]" : ""
+              }`}
+            >
+              {showExamCalendar && (
+                <ExamCountdownCalendar
+                  exams={exams}
+                  colorBySubject={colorBySubject}
+                  sessions={sessions}
+                />
+              )}
 
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 {exams.map((exam) => {

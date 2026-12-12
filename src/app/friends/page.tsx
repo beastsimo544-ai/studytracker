@@ -913,6 +913,10 @@ export default function FriendsPage() {
       );
       const loadedGroupIds = loadedGroups.map((g) => g.id);
 
+      const ninetyDaysAgoIso = new Date(
+        Date.now() - 90 * 86400 * 1000
+      ).toISOString();
+
       const [
         relatedProfiles,
         unlockedEffectsByUser,
@@ -925,7 +929,9 @@ export default function FriendsPage() {
         supabase
           .from("study_sessions")
           .select("user_id, subject, duration, created_at")
-          .in("user_id", allVisibleIds),
+          .in("user_id", allVisibleIds)
+          .gte("created_at", ninetyDaysAgoIso)
+          .order("created_at", { ascending: false }),
       ]);
 
       relatedProfiles.forEach((p) => {
@@ -1007,6 +1013,26 @@ export default function FriendsPage() {
       setLeaderboard(nextLeaderboard);
       setSetupRequired(false);
       setIsLoading(false);
+
+      if (typeof window !== "undefined") {
+        try {
+          window.sessionStorage.setItem(
+            `studytracker_friends_cache_v1_${userId}`,
+            JSON.stringify({
+              myGroups: loadedGroups,
+              groupMembersByGroupId: nextGroupMembersById,
+              usernamesById: usernameMap,
+              avatarsById: avatarMap,
+              cachedProfileLookup: profileLookup,
+              leaderboard: nextLeaderboard,
+              cachedSessions: allSessions.slice(0, 250),
+              snapshotTimestamp: currentTimestamp,
+            })
+          );
+        } catch {
+          // Ignore storage quota errors
+        }
+      }
     } finally {
       isFetchingFriendsRef.current = false;
     }
@@ -1048,6 +1074,43 @@ export default function FriendsPage() {
       activeUserId = user.id;
       markSocialVisited(user.id);
       setCurrentUserId(user.id);
+
+      if (typeof window !== "undefined") {
+        try {
+          const rawCache = window.sessionStorage.getItem(
+            `studytracker_friends_cache_v1_${user.id}`
+          );
+          if (rawCache) {
+            const parsed = JSON.parse(rawCache) as {
+              myGroups?: StudyGroupRow[];
+              groupMembersByGroupId?: Record<number, string[]>;
+              usernamesById?: Record<string, string>;
+              avatarsById?: Record<string, string | null>;
+              cachedProfileLookup?: Record<string, ProfileMeta>;
+              leaderboard?: LeaderboardEntry[];
+              cachedSessions?: SessionRow[];
+              snapshotTimestamp?: number;
+            };
+            if (Array.isArray(parsed.leaderboard)) {
+              setMyGroups(parsed.myGroups ?? []);
+              setGroupMembersByGroupId(parsed.groupMembersByGroupId ?? {});
+              setSelectedGroupId((prev) => prev ?? parsed.myGroups?.[0]?.id ?? null);
+              setUsernamesById(parsed.usernamesById ?? {});
+              setAvatarsById(parsed.avatarsById ?? {});
+              setCachedProfileLookup(parsed.cachedProfileLookup ?? {});
+              setLeaderboard(parsed.leaderboard);
+              setCachedSessions(parsed.cachedSessions ?? []);
+              if (typeof parsed.snapshotTimestamp === "number") {
+                setSnapshotTimestamp(parsed.snapshotTimestamp);
+              }
+              setIsLoading(false);
+            }
+          }
+        } catch {
+          // Ignore malformed cache
+        }
+      }
+
       await loadFriendsData(user.id);
     };
 

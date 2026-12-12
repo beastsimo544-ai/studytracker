@@ -1,8 +1,8 @@
 {
-  "version": "1.9.1",
-  "buildCode": 31,
+  "version": "1.9.2",
+  "buildCode": 32,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Inline exam date & target hours editing on Dashboard exam cards with instant countdown and study-plan re-sync.",
-  "releasedAt": "2026-12-12T11:30:00Z"
+  "notes": "Zero-flash OLED/accent theme boot, unified Focus Audio bar + Pro Mixer, smoother low-CPU timer ticker, instant Friends tab cache with 90-day query window, and collapsible Dashboard planning cards.",
+  "releasedAt": "2026-12-12T11:52:00Z"
 }

@@ -8,10 +8,6 @@ import { STUDY_TIMER_UPDATED_EVENT } from "@/components/floating-mini-timer";
 import { useNotifications } from "@/components/notification-provider";
 import LiveStudyingFriendsCard from "@/components/live-studying-friends-card";
 
-const FocusSoundscapeMixer = dynamic(
-  () => import("@/components/focus-soundscape-mixer"),
-  { ssr: false }
-);
 const FocusSoundscapeBar = dynamic(
   () => import("@/components/focus-soundscape-bar"),
   { ssr: false }
@@ -1689,11 +1685,9 @@ export default function TimerPage() {
 
   useEffect(() => {
     if (startedAt === null) return;
+    let lastSec = -1;
 
     const syncElapsed = () => {
-      const nextDayKey = toLocalDayKey(new Date());
-      setTodayDayKey((prev) => (prev === nextDayKey ? prev : nextDayKey));
-
       const totalMs = accumulatedMs + Math.max(0, Date.now() - startedAt);
       const elapsedSecs = Math.floor(totalMs / 1000);
 
@@ -1702,10 +1696,15 @@ export default function TimerPage() {
         return;
       }
 
+      if (elapsedSecs === lastSec) return;
+      lastSec = elapsedSecs;
+
+      const nextDayKey = toLocalDayKey(new Date());
+      setTodayDayKey((prev) => (prev === nextDayKey ? prev : nextDayKey));
       setSeconds(elapsedSecs);
     };
 
-    const interval = setInterval(syncElapsed, 250);
+    const interval = setInterval(syncElapsed, 500);
     document.addEventListener("visibilitychange", syncElapsed);
 
     return () => {
@@ -4059,9 +4058,12 @@ export default function TimerPage() {
       </div>
       <LiveStudyingFriendsCard userId={currentUserId} />
       <div className="mt-4">
-        <FocusSoundscapeBar userId={currentUserId} />
+        <FocusSoundscapeBar
+          userId={currentUserId}
+          isPro={isPro}
+          showMixerToggle
+        />
       </div>
-      <FocusSoundscapeMixer isPro={isPro} />
       {resetConfirmModal}
       {idlePrompt && (
         <div

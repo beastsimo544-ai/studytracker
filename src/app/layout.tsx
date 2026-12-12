@@ -123,6 +123,13 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       suppressHydrationWarning
       className={`${geistSans.variable} ${geistMono.variable} antialiased`}
     >
+      <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){try{var d=document.documentElement;if(localStorage.getItem("studytracker_oled_mode_v1")==="1"){d.dataset.oled="1";}var t=localStorage.getItem("studytracker_pro_accent_theme_v1");var m={sky:["#38bdf8","rgba(56,189,248,0.16)","rgba(56,189,248,0.38)"],violet:["#a855f7","rgba(168,85,247,0.17)","rgba(168,85,247,0.38)"],amber:["#f59e0b","rgba(245,158,11,0.16)","rgba(245,158,11,0.38)"],rose:["#f43f5e","rgba(244,63,94,0.16)","rgba(244,63,94,0.38)"]};if(t&&m[t]){d.dataset.accentTheme=t;d.style.setProperty("--st-accent",m[t][0]);d.style.setProperty("--st-accent-glow",m[t][1]);d.style.setProperty("--st-accent-border",m[t][2]);}}catch(e){}})();`,
+          }}
+        />
+      </head>
       <body className="flex min-h-dvh flex-col bg-[#09090b] pb-[calc(4.5rem+env(safe-area-inset-bottom))] text-[#f4f4f5] md:pb-0">
         <NotificationProvider>
           <Navbar />

@@ -110,7 +110,9 @@ export default function GlobalDailyLeaderboard({
     }, 60000);
 
     const tickInterval = window.setInterval(() => {
-      setNowMs(Date.now());
+      if (document.visibilityState === "visible") {
+        setNowMs(Date.now());
+      }
     }, 30000);
 
     return () => {

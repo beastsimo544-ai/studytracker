@@ -182,7 +182,9 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
     }, 0);
 
     const refreshInterval = window.setInterval(() => {
-      void loadLiveFriends();
+      if (document.visibilityState === "visible") {
+        void loadLiveFriends();
+      }
     }, 30_000);
 
     const handleVisibility = () => {
@@ -234,7 +236,9 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
     if (liveFriends.length === 0) return;
 
     const tick = window.setInterval(() => {
-      setNowMs(Date.now());
+      if (document.visibilityState === "visible") {
+        setNowMs(Date.now());
+      }
     }, 1000);
 
     return () => window.clearInterval(tick);

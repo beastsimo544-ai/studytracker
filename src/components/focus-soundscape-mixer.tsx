@@ -16,8 +16,10 @@ const FREE_PREVIEW_SECONDS = 15;
 
 const FocusSoundscapeMixer = memo(function FocusSoundscapeMixer({
   isPro,
+  embedded = false,
 }: {
   isPro: boolean;
+  embedded?: boolean;
 }) {
   const engineRef = useRef<SoundscapeEngine | null>(null);
   const [isExpanded, setIsExpanded] = useState(false);
@@ -38,7 +40,19 @@ const FocusSoundscapeMixer = memo(function FocusSoundscapeMixer({
   };
 
   useEffect(() => {
+    const handleOtherStart = (event: Event) => {
+      const detail = (event as CustomEvent<{ source?: string }>).detail;
+      if (detail?.source === "bar") {
+        void engineRef.current?.stop();
+        setIsPlaying(false);
+      }
+    };
+    window.addEventListener("studytracker-stop-soundscape-engine", handleOtherStart);
     return () => {
+      window.removeEventListener(
+        "studytracker-stop-soundscape-engine",
+        handleOtherStart
+      );
       engineRef.current?.dispose();
       engineRef.current = null;
     };
@@ -75,6 +89,13 @@ const FocusSoundscapeMixer = memo(function FocusSoundscapeMixer({
 
     engine.setMasterVolume(masterVolume);
     engine.setMix(mix);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("studytracker-stop-soundscape-engine", {
+          detail: { source: "mixer" },
+        })
+      );
+    }
     const started = await engine.start();
     if (started) {
       setIsPlaying(true);
@@ -108,6 +129,13 @@ const FocusSoundscapeMixer = memo(function FocusSoundscapeMixer({
     engine.setMix(nextMix);
     engine.setMasterVolume(masterVolume);
     if (!isPlaying && (isPro || !previewEnded)) {
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("studytracker-stop-soundscape-engine", {
+            detail: { source: "mixer" },
+          })
+        );
+      }
       const started = await engine.start();
       if (started) {
         setIsPlaying(true);
@@ -121,7 +149,13 @@ const FocusSoundscapeMixer = memo(function FocusSoundscapeMixer({
   };
 
   return (
-    <section className="mt-4 rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-5">
+    <section
+      className={
+        embedded
+          ? ""
+          : "mt-4 rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-5"
+      }
+    >
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex min-w-0 items-center gap-2.5">
           <button

@@ -532,6 +532,50 @@ export default function NotificationProvider({
   const upcomingExamsRef = useRef<
     Array<{ id?: number; title: string; subject: string | null; exam_date: string }>
   >([]);
+  const userSessionsCacheRef = useRef<{
+    userId: string;
+    ts: number;
+    rows: Array<{ duration: number; created_at: string }>;
+  } | null>(null);
+  const userSessionsInflightRef = useRef<
+    Promise<Array<{ duration: number; created_at: string }> | null> | null
+  >(null);
+
+  const fetchUserSessionsCached = useCallback(
+    async (
+      uid: string,
+      force = false
+    ): Promise<Array<{ duration: number; created_at: string }> | null> => {
+      const now = Date.now();
+      const cached = userSessionsCacheRef.current;
+      if (!force && cached && cached.userId === uid && now - cached.ts < 25_000) {
+        return cached.rows;
+      }
+      if (!force && userSessionsInflightRef.current) {
+        return userSessionsInflightRef.current;
+      }
+
+      const promise = (async () => {
+        const { data } = await supabase
+          .from("study_sessions")
+          .select("duration, created_at")
+          .eq("user_id", uid);
+        if (!data) return null;
+        userSessionsCacheRef.current = {
+          userId: uid,
+          ts: Date.now(),
+          rows: data,
+        };
+        return data;
+      })().finally(() => {
+        userSessionsInflightRef.current = null;
+      });
+
+      userSessionsInflightRef.current = promise;
+      return promise;
+    },
+    []
+  );
 
   useEffect(() => {
     userIdRef.current = userId;
@@ -1149,10 +1193,7 @@ export default function NotificationProvider({
     const user = await getFastSessionUser();
     if (!user) return;
 
-    const { data: sessions } = await supabase
-      .from("study_sessions")
-      .select("duration, created_at")
-      .eq("user_id", user.id);
+    const sessions = await fetchUserSessionsCached(user.id, true);
 
     if (!sessions) return;
 
@@ -1256,7 +1297,12 @@ export default function NotificationProvider({
     } catch {
       // Ignore if referral schema is not yet applied
     }
-  }, [announceCompletedReferralRewards, pushToast, upsertNotification]);
+  }, [
+    announceCompletedReferralRewards,
+    fetchUserSessionsCached,
+    pushToast,
+    upsertNotification,
+  ]);
 
   const maybeTriggerWebDailyExamCountdown = useCallback(
     (
@@ -1346,11 +1392,8 @@ export default function NotificationProvider({
     const user = await getFastSessionUser();
     if (!user) return;
 
-    const [{ data: sessions }, examsRes] = await Promise.all([
-      supabase
-        .from("study_sessions")
-        .select("duration, created_at")
-        .eq("user_id", user.id),
+    const [sessions, examsRes] = await Promise.all([
+      fetchUserSessionsCached(user.id),
       supabase
         .from("exams")
         .select("id, title, subject, exam_date")
@@ -1378,12 +1421,13 @@ export default function NotificationProvider({
         prefs.hourlyStartMorningTime
       );
     }
-  }, []);
+  }, [fetchUserSessionsCached]);
 
   // Refresh schedules immediately when a study session starts today
   useEffect(() => {
     const handleStudyStarted = () => {
       studiedTodayRef.current = true;
+      userSessionsCacheRef.current = null;
       void refreshSchedules();
     };
     window.addEventListener(STUDY_STARTED_TODAY_EVENT, handleStudyStarted);

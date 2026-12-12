@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 import { trackFunnelEvent } from "@/lib/funnel-analytics";
 import {
@@ -13,19 +14,39 @@ import {
 } from "@/lib/focus-soundscapes";
 import { triggerHaptic } from "@/lib/haptics-audio";
 
+const FocusSoundscapeMixer = dynamic(
+  () => import("@/components/focus-soundscape-mixer"),
+  { ssr: false }
+);
+
+export const STOP_SOUNDSCAPE_EVENT = "studytracker-stop-soundscape-engine";
+
 export default function FocusSoundscapeBar({
   userId,
   compact = false,
+  isPro = false,
+  showMixerToggle = false,
 }: {
   userId: string | null;
   compact?: boolean;
+  isPro?: boolean;
+  showMixerToggle?: boolean;
 }) {
   const [mode, setMode] = useState<SoundscapeMode>("off");
   const [volume, setVolume] = useState<number>(() => loadSavedSoundscapeVolume());
+  const [mixerOpen, setMixerOpen] = useState(false);
 
   useEffect(() => {
-    // Only stop audio when unmounting completely so focus sound plays uninterrupted
+    const handleOtherStart = (event: Event) => {
+      const detail = (event as CustomEvent<{ source?: string }>).detail;
+      if (detail?.source === "mixer") {
+        soundscapeEngine.stop();
+        setMode("off");
+      }
+    };
+    window.addEventListener(STOP_SOUNDSCAPE_EVENT, handleOtherStart);
     return () => {
+      window.removeEventListener(STOP_SOUNDSCAPE_EVENT, handleOtherStart);
       soundscapeEngine.stop();
     };
   }, []);
@@ -35,10 +56,13 @@ export default function FocusSoundscapeBar({
     const resolved = nextMode === mode && nextMode !== "off" ? "off" : nextMode;
     setMode(resolved);
     saveSoundscapeMode(resolved);
-    soundscapeEngine.setMode(resolved, volume);
-    if (resolved !== "off") {
+    if (resolved !== "off" && typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent(STOP_SOUNDSCAPE_EVENT, { detail: { source: "bar" } })
+      );
       trackFunnelEvent(userId, "soundscape_started", { mode: resolved });
     }
+    soundscapeEngine.setMode(resolved, volume);
   };
 
   const handleVolumeChange = (nextVol: number) => {
@@ -53,20 +77,20 @@ export default function FocusSoundscapeBar({
   return (
     <div
       className={`rounded-2xl border border-white/[0.08] bg-[#111113]/90 ${
-        compact ? "p-2.5" : "p-3"
+        compact ? "p-2.5" : "p-3.5"
       }`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
-          <span className="text-[11px] font-semibold text-white/75">
-            🎧 Focus Soundscapes
+          <span className="text-[11px] font-semibold text-white/80">
+            🎧 Focus Audio
           </span>
           <span className="hidden text-[10px] text-white/40 sm:inline">
             Offline Web Audio &middot; 0 KB
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {mode === "off" && savedLast !== "off" && (
             <button
               type="button"
@@ -90,6 +114,19 @@ export default function FocusSoundscapeBar({
                 className="h-1.5 w-16 accent-emerald-400"
               />
             </label>
+          )}
+          {showMixerToggle && (
+            <button
+              type="button"
+              onClick={() => setMixerOpen((prev) => !prev)}
+              className={`rounded-lg border px-2 py-0.5 text-[10px] font-semibold transition ${
+                mixerOpen
+                  ? "border-emerald-400/45 bg-emerald-500/15 text-emerald-200"
+                  : "border-white/15 bg-[#09090b] text-white/70 hover:text-white"
+              }`}
+            >
+              {mixerOpen ? "Hide Pro Mixer" : "🎛 Pro Mixer"}
+            </button>
           )}
         </div>
       </div>
@@ -117,6 +154,12 @@ export default function FocusSoundscapeBar({
           );
         })}
       </div>
+
+      {showMixerToggle && mixerOpen && (
+        <div className="mt-3 border-t border-white/[0.07] pt-3">
+          <FocusSoundscapeMixer isPro={isPro} embedded />
+        </div>
+      )}
     </div>
   );
 }
