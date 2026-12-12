@@ -1,8 +1,8 @@
 {
-  "version": "1.9.0",
-  "buildCode": 30,
+  "version": "1.9.1",
+  "buildCode": 31,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Offline Procedural Focus Soundscapes, Public Shareable Profiles (/u/username), Exam Pace Burn-Up & Mock Score Tracker, Cooperative Squad Weekly Goals, Daily Time-Blocking Schedule, Sunday Weekly Recap alerts & cron, Pure OLED Black Mode, funnel analytics, and Play Store keystore/AAB tooling.",
-  "releasedAt": "2026-12-12T11:10:00Z"
+  "notes": "Inline exam date & target hours editing on Dashboard exam cards with instant countdown and study-plan re-sync.",
+  "releasedAt": "2026-12-12T11:30:00Z"
 }

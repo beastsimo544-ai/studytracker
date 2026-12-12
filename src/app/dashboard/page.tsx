@@ -238,6 +238,7 @@ export default function Dashboard() {
     null
   );
   const [editingTargetHoursVal, setEditingTargetHoursVal] = useState("");
+  const [editingExamDateVal, setEditingExamDateVal] = useState("");
   const [isSavingExam, setIsSavingExam] = useState(false);
   const [dailyGoalMode, setDailyGoalMode] = useState<DailyGoalMode>("manual");
   const [examPlannerPrefs, setExamPlannerPrefs] = useState<ExamPlannerPrefs>(
@@ -794,13 +795,30 @@ export default function Dashboard() {
     refreshSchedules();
   };
 
+  const openExamEditor = (exam: ExamItem, defaultHours?: string) => {
+    setEditingTargetExamId(exam.id);
+    setEditingExamDateVal(exam.exam_date);
+    setEditingTargetHoursVal(
+      defaultHours ?? (exam.target_hours ? String(exam.target_hours) : "")
+    );
+  };
+
   const handleSaveExamTarget = async (examId: number) => {
     if (!currentUserId) return;
+    const nextDate = editingExamDateVal.trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(nextDate)) {
+      toast.error("Please choose a valid exam date");
+      return;
+    }
+
     const targetExam = exams.find((ex) => ex.id === examId);
     const alreadyHasTarget = Boolean(
       targetExam?.target_hours && targetExam.target_hours > 0
     );
-    if (!isPro && !alreadyHasTarget && !canAddNewExamTarget) {
+    const num = Math.max(0, Math.min(2000, Number(editingTargetHoursVal) || 0));
+    const nextVal = num > 0 ? Number(num.toFixed(1)) : null;
+
+    if (nextVal !== null && !isPro && !alreadyHasTarget && !canAddNewExamTarget) {
       toast.info(
         `Free plan includes ${FREE_MAX_PLANNED_EXAMS} exam in Today's Study Plan`,
         "Upgrade to StudyTracker Pro or activate your 1-month free trial to sync all exams automatically.",
@@ -808,25 +826,28 @@ export default function Dashboard() {
       );
       return;
     }
-    const num = Math.max(0, Math.min(2000, Number(editingTargetHoursVal) || 0));
-    const nextVal = num > 0 ? Number(num.toFixed(1)) : null;
 
     writeLocalExamTarget(currentUserId, examId, nextVal);
 
     if (examsUseLocalFallback) {
-      const updated = exams.map((ex) =>
-        ex.id === examId ? { ...ex, target_hours: nextVal } : ex
-      );
+      const updated = exams
+        .map((ex) =>
+          ex.id === examId
+            ? { ...ex, exam_date: nextDate, target_hours: nextVal }
+            : ex
+        )
+        .sort((a, b) => a.exam_date.localeCompare(b.exam_date));
       setExams(updated);
       localStorage.setItem(
         `studyExams_${currentUserId}`,
         JSON.stringify(updated)
       );
     } else {
+      let updateErr: { message: string; code?: string } | null = null;
       if (!examsTargetColMissing) {
         const res = await supabase
           .from("exams")
-          .update({ target_hours: nextVal })
+          .update({ exam_date: nextDate, target_hours: nextVal })
           .eq("id", examId)
           .eq("user_id", currentUserId);
         if (
@@ -835,20 +856,46 @@ export default function Dashboard() {
             res.error.code === "42703")
         ) {
           setExamsTargetColMissing(true);
+          const fallbackRes = await supabase
+            .from("exams")
+            .update({ exam_date: nextDate })
+            .eq("id", examId)
+            .eq("user_id", currentUserId);
+          updateErr = fallbackRes.error;
+        } else {
+          updateErr = res.error;
         }
+      } else {
+        const fallbackRes = await supabase
+          .from("exams")
+          .update({ exam_date: nextDate })
+          .eq("id", examId)
+          .eq("user_id", currentUserId);
+        updateErr = fallbackRes.error;
       }
+
+      if (updateErr) {
+        toast.error("Could not update exam", updateErr.message);
+        return;
+      }
+
       setExams((prev) =>
-        prev.map((ex) =>
-          ex.id === examId ? { ...ex, target_hours: nextVal } : ex
-        )
+        prev
+          .map((ex) =>
+            ex.id === examId
+              ? { ...ex, exam_date: nextDate, target_hours: nextVal }
+              : ex
+          )
+          .sort((a, b) => a.exam_date.localeCompare(b.exam_date))
       );
     }
 
     setEditingTargetExamId(null);
     setEditingTargetHoursVal("");
-    toast.success(
-      nextVal ? "Exam study goal updated!" : "Exam study goal cleared"
-    );
+    setEditingExamDateVal("");
+    triggerHaptic("success");
+    toast.success("Exam updated!", nextDate);
+    refreshSchedules();
   };
 
   const handleDeleteExam = async (examId: number) => {
@@ -2616,9 +2663,16 @@ export default function Dashboard() {
                             <span className="truncate">{exam.subject}</span>
                           </p>
                         )}
-                        <p className="mt-1 text-[11px] text-white/40 tabular-nums">
-                          {exam.exam_date}
-                        </p>
+                        <div className="mt-1 flex items-center gap-2 text-[11px] text-white/40 tabular-nums">
+                          <span>{exam.exam_date}</span>
+                          <button
+                            type="button"
+                            onClick={() => openExamEditor(exam)}
+                            className="font-medium text-white/55 transition hover:text-white"
+                          >
+                            Change date
+                          </button>
+                        </div>
                       </div>
 
                       <div className="flex shrink-0 flex-col items-end gap-1.5">
@@ -2660,19 +2714,34 @@ export default function Dashboard() {
                     {/* Adaptive Exam Study Planner Bar */}
                     <div className="border-t border-white/[0.07] pt-2">
                       {editingTargetExamId === exam.id ? (
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <input
-                            type="number"
-                            min={0}
-                            max={2000}
-                            step="0.5"
-                            value={editingTargetHoursVal}
+                            type="date"
+                            value={editingExamDateVal}
                             onChange={(e) =>
-                              setEditingTargetHoursVal(e.target.value)
+                              setEditingExamDateVal(e.target.value)
                             }
-                            placeholder="Target hrs"
-                            className="h-7 w-24 rounded-lg border border-white/15 bg-[#111113] px-2 text-xs outline-none"
+                            aria-label="Exam date"
+                            className="h-7 rounded-lg border border-white/15 bg-[#111113] px-2 text-xs text-white outline-none"
                           />
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="number"
+                              min={0}
+                              max={2000}
+                              step="0.5"
+                              value={editingTargetHoursVal}
+                              onChange={(e) =>
+                                setEditingTargetHoursVal(e.target.value)
+                              }
+                              aria-label="Target study hours"
+                              placeholder="hrs"
+                              className="h-7 w-16 rounded-lg border border-white/15 bg-[#111113] px-2 text-xs outline-none"
+                            />
+                            <span className="text-[11px] text-white/45">
+                              hrs
+                            </span>
+                          </div>
                           <button
                             type="button"
                             onClick={() => void handleSaveExamTarget(exam.id)}
@@ -2685,6 +2754,7 @@ export default function Dashboard() {
                             onClick={() => {
                               setEditingTargetExamId(null);
                               setEditingTargetHoursVal("");
+                              setEditingExamDateVal("");
                             }}
                             className="h-7 rounded-lg border border-white/12 px-2 text-[11px] text-white/60"
                           >
@@ -2707,10 +2777,7 @@ export default function Dashboard() {
                               )}
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setEditingTargetExamId(exam.id);
-                                  setEditingTargetHoursVal(String(targetHours));
-                                }}
+                                onClick={() => openExamEditor(exam, String(targetHours))}
                                 className="text-white/40 hover:text-white"
                               >
                                 Edit
@@ -2766,10 +2833,7 @@ export default function Dashboard() {
                         canAddNewExamTarget ? (
                           <button
                             type="button"
-                            onClick={() => {
-                              setEditingTargetExamId(exam.id);
-                              setEditingTargetHoursVal("15");
-                            }}
+                            onClick={() => openExamEditor(exam, "15")}
                             className="text-[11px] text-emerald-300/80 hover:text-emerald-200 hover:underline"
                           >
                             + Set target study hours
