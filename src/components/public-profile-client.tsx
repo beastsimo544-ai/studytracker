@@ -6,6 +6,7 @@ import ProfileEffectOverlay, {
   ProfileEffectPill,
 } from "@/components/profile-effect-overlay";
 import UserAvatar from "@/components/user-avatar";
+import { isLiveBreakStatus } from "@/lib/break-tracker";
 import { parseProfileEffectBundle } from "@/lib/profile-effects";
 import { supabase } from "@/lib/supabase";
 
@@ -156,12 +157,19 @@ export default function PublicProfileClient({
                 {resolvedEffectId && (
                   <ProfileEffectPill effectId={resolvedEffectId} />
                 )}
-                {profile.is_studying_now && profile.studying_subject && (
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-200">
-                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
-                    Studying {profile.studying_subject}
-                  </span>
-                )}
+                {profile.is_studying_now &&
+                  profile.studying_subject &&
+                  (isLiveBreakStatus(profile.studying_subject) ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-400/40 bg-blue-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-blue-200">
+                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-blue-400" />
+                      ☕ On Break
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-200">
+                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                      Studying {profile.studying_subject}
+                    </span>
+                  ))}
               </div>
               {profile.profile_quote && (
                 <p className="mt-1.5 max-w-md text-xs italic text-white/75 sm:text-sm">

@@ -19,6 +19,8 @@ import { computeStudyPriorityAdvice } from "../src/lib/priority-advisor.ts";
 import { findUnseenMilestone } from "../src/lib/milestones.ts";
 import {
   getBreakSummary,
+  isLiveBreakStatus,
+  LIVE_BREAK_STATUS_TOKEN,
   pruneBreakMap,
   toBreakDateKey,
 } from "../src/lib/break-tracker.ts";
@@ -279,4 +281,8 @@ test("getBreakSummary and pruneBreakMap compute today, week, and month break tot
     "2026-10-02": 200,
     "2026-10-03": 300,
   });
+
+  assert.equal(isLiveBreakStatus(LIVE_BREAK_STATUS_TOKEN), true);
+  assert.equal(isLiveBreakStatus("Math"), false);
+  assert.equal(isLiveBreakStatus(null), false);
 });

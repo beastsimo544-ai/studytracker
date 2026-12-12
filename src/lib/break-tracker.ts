@@ -1,4 +1,9 @@
 export const BREAK_LOGS_UPDATED_EVENT = "studytracker-break-logs-updated";
+export const LIVE_BREAK_STATUS_TOKEN = "__BREAK__";
+
+export function isLiveBreakStatus(subject: string | null | undefined): boolean {
+  return (subject || "").trim() === LIVE_BREAK_STATUS_TOKEN;
+}
 
 export type DailyBreakMap = Record<string, number>;
 

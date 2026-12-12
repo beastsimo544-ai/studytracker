@@ -51,6 +51,7 @@ const FriendsActivityFeed = dynamic(
   { ssr: false }
 );
 import { isProfileRowPro } from "@/lib/billing";
+import { isLiveBreakStatus } from "@/lib/break-tracker";
 import { evaluateAchievements, type Achievement } from "@/lib/achievements";
 import { notifyAvatarUpdated, resizeAvatarFile } from "@/lib/avatar";
 import { uploadImageDataUrlToStorage } from "@/lib/media-storage";
@@ -1998,7 +1999,9 @@ export default function FriendsPage() {
       recipientId: entry.user_id,
       emoji: preset.emoji,
       message: preset.message,
-      subject: entry.studying_subject ?? null,
+      subject: isLiveBreakStatus(entry.studying_subject)
+        ? "Break"
+        : (entry.studying_subject ?? null),
     });
     setIsSendingCheer(false);
     setCheerPopoverUserId(null);
@@ -2225,20 +2228,35 @@ export default function FriendsPage() {
                       </span>
                     )}
                     <ProfileEffectPill effectId={entry.active_effect} />
-                    {isStudyingNow && entry.studying_started_at && (
-                      <div className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-300 tabular-nums">
-                        <span className="relative flex h-1.5 w-1.5 shrink-0">
-                          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                          <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                        </span>
-                        <span className="truncate">
-                          Studying <strong>{entry.studying_subject}</strong> ·{" "}
-                          <LiveElapsedText
-                            startedAtIso={entry.studying_started_at}
-                          />
-                        </span>
-                      </div>
-                    )}
+                    {isStudyingNow &&
+                      entry.studying_started_at &&
+                      (isLiveBreakStatus(entry.studying_subject) ? (
+                        <div className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-blue-500/35 bg-blue-500/12 px-2 py-0.5 text-[11px] text-blue-300 tabular-nums">
+                          <span className="relative flex h-1.5 w-1.5 shrink-0">
+                            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-blue-400 opacity-75" />
+                            <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-blue-400" />
+                          </span>
+                          <span className="truncate">
+                            ☕ <strong>On Break</strong> ·{" "}
+                            <LiveElapsedText
+                              startedAtIso={entry.studying_started_at}
+                            />
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-300 tabular-nums">
+                          <span className="relative flex h-1.5 w-1.5 shrink-0">
+                            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                            <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                          </span>
+                          <span className="truncate">
+                            Studying <strong>{entry.studying_subject}</strong> ·{" "}
+                            <LiveElapsedText
+                              startedAtIso={entry.studying_started_at}
+                            />
+                          </span>
+                        </div>
+                      ))}
                   </div>
                 )}
               </div>

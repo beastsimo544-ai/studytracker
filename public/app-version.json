@@ -1,8 +1,8 @@
 {
-  "version": "2.2.0",
-  "buildCode": 36,
+  "version": "2.2.1",
+  "buildCode": 37,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Tracked Break mode in Timer & Focus Mode with 1-tap Take a Break, optional 5m/10m/15m break alarms, automatic Pomodoro break logging, live Study vs. Break split, and Dashboard Break Time stats synced across Web & Android.",
-  "releasedAt": "2026-12-12T15:53:00Z"
+  "notes": "Live blue On Break presence across Friends Studying Now, Friends Leaderboard, Profile, Public Profile, and Global Leaderboard with live break timer broadcast.",
+  "releasedAt": "2026-12-12T16:10:00Z"
 }

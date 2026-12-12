@@ -124,6 +124,7 @@ import { hydrateCloudPreferences, scheduleCloudPreferencesPush } from "@/lib/clo
 import { migrateOwnBase64MediaToStorage } from "@/lib/media-storage";
 import { LOCAL_PREF_CHANGED_EVENT } from "@/lib/pref-sync-signal";
 import { getUpcomingBlockWithinMinutes } from "@/lib/time-blocks";
+import { isLiveBreakStatus } from "@/lib/break-tracker";
 import { getFastSessionUser, supabase } from "@/lib/supabase";
 
 type CompletedReferralNotificationRow = {
@@ -2443,6 +2444,7 @@ export default function NotificationProvider({
         }
         if (!prefsRef.current.friendLiveAlertsEnabled) return;
 
+        if (isLiveBreakStatus(row.studying_subject)) return;
         if (!row.studying_subject || !row.studying_started_at) {
           if (friendLiveSeenRef.current[row.user_id]) {
             delete friendLiveSeenRef.current[row.user_id];

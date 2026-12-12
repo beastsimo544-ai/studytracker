@@ -8,6 +8,7 @@ import ProfileEffectOverlay, {
 import { ProBadge } from "@/components/pro-gate-badge";
 import { useEffectsDisabled } from "@/components/use-effects-disabled";
 import UserAvatar from "@/components/user-avatar";
+import { isLiveBreakStatus } from "@/lib/break-tracker";
 import {
   loadGlobalDailyLeaderboard,
   type GlobalDailyLeaderboardData,
@@ -451,17 +452,28 @@ export default function GlobalDailyLeaderboard({
                           </div>
 
                           <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                            {isLive && entry.studying_started_at && (
-                              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-300 tabular-nums">
-                                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
-                                Studying <strong>{entry.studying_subject}</strong>{" "}
-                                &middot;{" "}
-                                {formatLiveElapsed(
-                                  entry.studying_started_at,
-                                  nowMs
-                                )}
-                              </span>
-                            )}
+                            {isLive &&
+                              entry.studying_started_at &&
+                              (isLiveBreakStatus(entry.studying_subject) ? (
+                                <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-500/35 bg-blue-500/12 px-2 py-0.5 text-[11px] text-blue-300 tabular-nums">
+                                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-blue-400" />
+                                  ☕ <strong>On Break</strong> &middot;{" "}
+                                  {formatLiveElapsed(
+                                    entry.studying_started_at,
+                                    nowMs
+                                  )}
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-300 tabular-nums">
+                                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                                  Studying <strong>{entry.studying_subject}</strong>{" "}
+                                  &middot;{" "}
+                                  {formatLiveElapsed(
+                                    entry.studying_started_at,
+                                    nowMs
+                                  )}
+                                </span>
+                              ))}
                             {entry.top_subject && (
                               <span className="rounded-lg border border-white/[0.08] bg-[#09090b] px-2 py-0.5 text-[11px] text-white/70">
                                 Top: {entry.top_subject}

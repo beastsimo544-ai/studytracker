@@ -44,6 +44,7 @@ import { useScreenWakeLock } from "@/lib/wake-lock";
 import {
   BREAK_LOGS_UPDATED_EVENT,
   getBreakSummary,
+  LIVE_BREAK_STATUS_TOKEN,
   loadActiveBreak,
   loadDailyBreakMap,
   recordBreakSeconds,
@@ -773,7 +774,7 @@ export default function TimerPage() {
 
         if (!user) return;
 
-        if (activeSubject) {
+        if (activeSubject && activeSubject !== LIVE_BREAK_STATUS_TOKEN) {
           markStudyStartedToday(user.id);
         }
 
@@ -1121,6 +1122,12 @@ export default function TimerPage() {
         setActiveBreakElapsedSeconds(
           Math.max(0, Math.floor((Date.now() - savedBreak.startedAtMs) / 1000))
         );
+        if (user) {
+          void broadcastLiveStatus(
+            LIVE_BREAK_STATUS_TOKEN,
+            savedBreak.startedAtMs
+          );
+        }
       } else if (searchParams?.get("break") === "1" && !hasSavedProgress) {
         const nowBreak = Date.now();
         setActiveBreakStartedAtMs(nowBreak);
@@ -1130,6 +1137,9 @@ export default function TimerPage() {
           startedAtMs: nowBreak,
           autoResumeStudy: false,
         });
+        if (user) {
+          void broadcastLiveStatus(LIVE_BREAK_STATUS_TOKEN, nowBreak);
+        }
       }
 
       const publicSubjects = ["Study", "Deep Work", "Reading", "Other"];
@@ -1355,7 +1365,7 @@ export default function TimerPage() {
     };
 
     initTimerAndSubjects();
-  }, [applyTaskState, reconcileTasksWithUser]);
+  }, [applyTaskState, broadcastLiveStatus, reconcileTasksWithUser]);
 
   // Pull fresh tasks when returning to tab or resuming mobile app
   useEffect(() => {
@@ -1732,6 +1742,7 @@ export default function TimerPage() {
           );
         }
         setStatusBanner("Break finished! Ready for your next focus session.");
+        void broadcastLiveStatus(null);
         toast.info("⏰ Break Finished!", "Ready for your next focus session.");
         if (typeof document !== "undefined" && document.hidden) {
           sendInstantSystemNotification({
@@ -1917,10 +1928,12 @@ export default function TimerPage() {
       timerMode === "stopwatch" || pomodoroPhase === "focus";
     if (isStudyingFocus && selectedSubject) {
       broadcastLiveStatus(selectedSubject, now - accumulatedMs);
+    } else if (timerMode === "pomodoro" && pomodoroPhase === "break") {
+      broadcastLiveStatus(LIVE_BREAK_STATUS_TOKEN, now - accumulatedMs);
     }
   };
 
-  const pauseTimer = () => {
+  const pauseTimerInternal = (keepLiveStatus: boolean) => {
     if (startedAt === null) return;
     triggerHaptic("light");
     playSubtleCue("pause");
@@ -1930,7 +1943,13 @@ export default function TimerPage() {
     setSeconds(Math.floor(totalMs / 1000));
     clearOngoingTimerNotification();
     cancelPomodoroFinishNotification();
-    broadcastLiveStatus(null);
+    if (!keepLiveStatus) {
+      broadcastLiveStatus(null);
+    }
+  };
+
+  const pauseTimer = () => {
+    pauseTimerInternal(false);
   };
 
   const resetTimer = () => {
@@ -1977,6 +1996,7 @@ export default function TimerPage() {
     setStatusBanner("");
     clearOngoingTimerNotification();
     cancelPomodoroFinishNotification();
+    void broadcastLiveStatus(null);
   };
 
   useEffect(() => {
@@ -2017,7 +2037,7 @@ export default function TimerPage() {
     const wasRunningStudy =
       startedAt !== null && !(timerMode === "pomodoro" && pomodoroPhase === "break");
     if (startedAt !== null) {
-      pauseTimer();
+      pauseTimerInternal(true);
     } else {
       triggerHaptic("light");
       playSubtleCue("pause");
@@ -2031,6 +2051,7 @@ export default function TimerPage() {
       autoResumeStudy: wasRunningStudy,
     });
     setStatusBanner("☕ Break started — your break time is being tracked.");
+    void broadcastLiveStatus(LIVE_BREAK_STATUS_TOKEN, now);
   };
 
   const endTrackedBreak = (resumeStudy: boolean) => {
@@ -2060,6 +2081,7 @@ export default function TimerPage() {
     if (resumeStudy && selectedSubject) {
       startTimer();
     } else {
+      void broadcastLiveStatus(null);
       triggerHaptic("light");
     }
   };

@@ -39,6 +39,7 @@ const StudyHoursByDayChart = dynamic(
 import { useEffectsDisabled } from "@/components/use-effects-disabled";
 import UserAvatar from "@/components/user-avatar";
 import { evaluateAchievements } from "@/lib/achievements";
+import { isLiveBreakStatus } from "@/lib/break-tracker";
 import {
   BILLING_UPDATED_EVENT,
   isProfileRowPro,
@@ -1342,17 +1343,29 @@ function ProfilePageContent() {
                   </p>
                 )}
 
-                {isStudyingNow && profile.studying_started_at && (
-                  <div className="mt-2 inline-flex max-w-full items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300 tabular-nums">
-                    <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-emerald-400" />
-                    <span className="truncate">
-                      Studying {profile.studying_subject} ·{" "}
-                      <LiveElapsedText
-                        startedAtIso={profile.studying_started_at}
-                      />
-                    </span>
-                  </div>
-                )}
+                {isStudyingNow &&
+                  profile.studying_started_at &&
+                  (isLiveBreakStatus(profile.studying_subject) ? (
+                    <div className="mt-2 inline-flex max-w-full items-center gap-1.5 rounded-full border border-blue-500/35 bg-blue-500/12 px-2.5 py-0.5 text-[11px] font-medium text-blue-300 tabular-nums">
+                      <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-blue-400" />
+                      <span className="truncate">
+                        ☕ On Break ·{" "}
+                        <LiveElapsedText
+                          startedAtIso={profile.studying_started_at}
+                        />
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="mt-2 inline-flex max-w-full items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300 tabular-nums">
+                      <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-emerald-400" />
+                      <span className="truncate">
+                        Studying {profile.studying_subject} ·{" "}
+                        <LiveElapsedText
+                          startedAtIso={profile.studying_started_at}
+                        />
+                      </span>
+                    </div>
+                  ))}
 
                 {isEditingQuote && isSelf ? (
                   <form
