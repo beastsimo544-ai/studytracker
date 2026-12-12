@@ -103,8 +103,13 @@ import { supabase } from "@/lib/supabase";
 
 export default function SettingsPage() {
   const router = useRouter();
-  const { toast, availableUpdate, checkForAppUpdate, refreshSchedules } =
-    useNotifications();
+  const {
+    toast,
+    setAllNotificationsMuted,
+    availableUpdate,
+    checkForAppUpdate,
+    refreshSchedules,
+  } = useNotifications();
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
   const effectsDisabled = useEffectsDisabled();
   const avatarInputId = useId();
@@ -576,6 +581,18 @@ export default function SettingsPage() {
     };
   }, [router, toast]);
 
+  useEffect(() => {
+    const syncNotifPrefs = () => {
+      setNotifPrefs(loadNotificationPrefs());
+    };
+    window.addEventListener("study-notification-prefs-changed", syncNotifPrefs);
+    return () =>
+      window.removeEventListener(
+        "study-notification-prefs-changed",
+        syncNotifPrefs
+      );
+  }, []);
+
   const updatePref = async (patch: Partial<NotificationPrefs>) => {
     const next = { ...notifPrefs, ...patch };
     setNotifPrefs(next);
@@ -636,6 +653,14 @@ export default function SettingsPage() {
   };
 
   const handleTestNotification = async () => {
+    if (notifPrefs.allNotificationsMuted) {
+      toast.error(
+        "All notifications are turned off",
+        "Turn All Notifications back on first to send a test alert."
+      );
+      return;
+    }
+
     if (notifPermission !== "granted") {
       await handleEnableNotifications();
       return;
@@ -2001,6 +2026,47 @@ export default function SettingsPage() {
         )}
 
         <div className="mt-4 space-y-3.5 text-sm">
+          {/* Master All-Notifications Switch */}
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#09090b] p-3.5">
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold text-white">
+                All Notifications
+              </p>
+              <p className="text-xs text-white/55">
+                Master switch to turn off all reminders, friend alerts, pop-ups,
+                and system notifications everywhere.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={!notifPrefs.allNotificationsMuted}
+              onClick={() =>
+                setAllNotificationsMuted(!notifPrefs.allNotificationsMuted)
+              }
+              className={`h-8 min-w-[60px] shrink-0 rounded-full px-3 text-xs font-semibold transition ${
+                notifPrefs.allNotificationsMuted
+                  ? "border border-rose-500/40 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25"
+                  : "bg-emerald-400 text-black hover:bg-emerald-300"
+              }`}
+            >
+              {notifPrefs.allNotificationsMuted ? "Off" : "On"}
+            </button>
+          </div>
+
+          {notifPrefs.allNotificationsMuted && (
+            <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200">
+              All notifications are currently turned off. Your individual
+              settings below are saved for when you turn notifications back on.
+            </div>
+          )}
+
+          <div
+            className={`space-y-3.5 transition-opacity ${
+              notifPrefs.allNotificationsMuted ? "opacity-50" : ""
+            }`}
+          >
           {/* Hourly Start-Studying Reminder */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-3.5">
             <div className="min-w-0 flex-1">
@@ -2284,6 +2350,7 @@ export default function SettingsPage() {
                 {notifPrefs.appUpdateAlertsEnabled ? "On" : "Off"}
               </button>
             </div>
+          </div>
           </div>
         </div>
       </section>

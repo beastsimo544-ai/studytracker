@@ -85,6 +85,7 @@ import {
 import {
   STUDY_STARTED_TODAY_EVENT,
   buildDailyExamCountdownMessage,
+  cancelAllSystemNotifications,
   cancelBreakAlarmNotification,
   ensureStudyRemindersChannel,
   formatBreakDurationLabel,
@@ -93,6 +94,7 @@ import {
   loadNotificationPrefs,
   markStudyStartedToday,
   requestNotificationPermissions,
+  saveNotificationPrefs,
   scheduleBreakAlarmNotification,
   sendAppUpdateSystemNotification,
   sendInstantSystemNotification,
@@ -174,6 +176,9 @@ type ToastItem = {
 type NotificationContextValue = {
   notifications: AppNotification[];
   unreadCount: number;
+  allNotificationsMuted: boolean;
+  setAllNotificationsMuted: (muted: boolean) => void;
+  toggleAllNotificationsMuted: () => void;
   markAsRead: (id: string) => void;
   markAllAsRead: () => void;
   clearNotifications: () => void;
@@ -510,6 +515,8 @@ export default function NotificationProvider({
   const [userId, setUserId] = useState<string | null>(null);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [allNotificationsMuted, setAllNotificationsMutedState] =
+    useState(false);
   const [breakAlarm, setBreakAlarm] = useState<BreakAlarmState | null>(null);
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [availableUpdate, setAvailableUpdate] =
@@ -724,8 +731,16 @@ export default function NotificationProvider({
       variant: ToastVariant,
       title: string,
       body?: string,
-      href?: string
+      href?: string,
+      options?: { bypassMute?: boolean }
     ) => {
+      if (
+        prefsRef.current.allNotificationsMuted &&
+        !options?.bypassMute &&
+        variant !== "error"
+      ) {
+        return;
+      }
       const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       setToasts((prev) => [...prev.slice(-3), { id, variant, title, body, href }]);
 
@@ -755,6 +770,7 @@ export default function NotificationProvider({
 
   const upsertNotification = useCallback(
     (uid: string | null, incoming: Omit<AppNotification, "read" | "createdAt"> & { createdAt?: string }) => {
+      if (prefsRef.current.allNotificationsMuted) return;
       setNotifications((prev) => {
         if (prev.some((n) => n.id === incoming.id)) {
           return prev;
@@ -785,6 +801,7 @@ export default function NotificationProvider({
       options?: { suppressOldInitial?: boolean }
     ) => {
       if (typeof window === "undefined" || !uid || rows.length === 0) return;
+      if (prefsRef.current.allNotificationsMuted) return;
 
       const seenKey = `studytracker_seen_referral_rewards_${uid}`;
       const hadSeenBefore = Boolean(localStorage.getItem(seenKey));
@@ -1233,7 +1250,9 @@ export default function NotificationProvider({
           pushToast(
             "info",
             "Could not check for updates",
-            "Check your internet connection and try again."
+            "Check your internet connection and try again.",
+            undefined,
+            { bypassMute: true }
           );
         }
         return null;
@@ -1245,13 +1264,18 @@ export default function NotificationProvider({
           pushToast(
             "success",
             "You're up to date!",
-            `StudyTracker v${CURRENT_APP_VERSION} is the latest version.`
+            `StudyTracker v${CURRENT_APP_VERSION} is the latest version.`,
+            undefined,
+            { bypassMute: true }
           );
         }
         return null;
       }
 
       setAvailableUpdate(remote);
+      if (!options?.manual && prefsRef.current.allNotificationsMuted) {
+        return remote;
+      }
       const isNative = Capacitor.isNativePlatform();
 
       if (userIdRef.current) {
@@ -1280,7 +1304,8 @@ export default function NotificationProvider({
           isNative
             ? "Tap to download and install the latest StudyTracker APK."
             : "Tap to refresh StudyTracker to the newest version.",
-          isNative ? "/download" : undefined
+          isNative ? "/download" : undefined,
+          options?.manual ? { bypassMute: true } : undefined
         );
 
         if (isNative || (typeof document !== "undefined" && document.hidden)) {
@@ -1380,23 +1405,25 @@ export default function NotificationProvider({
 
         localStorage.setItem(storageKey, JSON.stringify(unlockedIds));
 
-        newlyUnlocked.forEach((badge) => {
-          const title = `Achievement Unlocked: ${badge.title}`;
-          pushToast("achievement", `${badge.icon} ${title}`, badge.description);
-          upsertNotification(user.id, {
-            id: `ach_${badge.id}`,
-            icon: badge.icon,
-            title,
-            body: badge.description,
-            href: "/dashboard",
-          });
-          if (typeof document !== "undefined" && document.hidden) {
-            sendInstantSystemNotification({
-              title: `${badge.icon} ${title}`,
+        if (!prefsRef.current.allNotificationsMuted) {
+          newlyUnlocked.forEach((badge) => {
+            const title = `Achievement Unlocked: ${badge.title}`;
+            pushToast("achievement", `${badge.icon} ${title}`, badge.description);
+            upsertNotification(user.id, {
+              id: `ach_${badge.id}`,
+              icon: badge.icon,
+              title,
               body: badge.description,
+              href: "/dashboard",
             });
-          }
-        });
+            if (typeof document !== "undefined" && document.hidden) {
+              sendInstantSystemNotification({
+                title: `${badge.icon} ${title}`,
+                body: badge.description,
+              });
+            }
+          });
+        }
       } catch {
         localStorage.setItem(storageKey, JSON.stringify(unlockedIds));
       }
@@ -1479,6 +1506,7 @@ export default function NotificationProvider({
       now: Date
     ) => {
       if (Capacitor.isNativePlatform()) return;
+      if (prefs.allNotificationsMuted) return;
       if (!prefs.examRemindersEnabled || exams.length === 0) return;
 
       const [mh, mm] = (prefs.hourlyStartMorningTime || "08:00")
@@ -1525,6 +1553,7 @@ export default function NotificationProvider({
   const maybeTriggerWebDailyQuote = useCallback(
     (uid: string, prefs: NotificationPrefs, now: Date) => {
       if (Capacitor.isNativePlatform()) return;
+      if (prefs.allNotificationsMuted) return;
       if (!prefs.motivationQuotesEnabled || now.getHours() < 13) return;
 
       const todayKey = toLocalDateKey(now);
@@ -1633,11 +1662,62 @@ export default function NotificationProvider({
     };
   }, [refreshSchedules]);
 
-  // Listen to preference updates from /settings
+  const setAllNotificationsMuted = useCallback((muted: boolean) => {
+    const next: NotificationPrefs = {
+      ...loadNotificationPrefs(),
+      allNotificationsMuted: muted,
+    };
+    prefsRef.current = next;
+    setAllNotificationsMutedState(muted);
+    if (muted) {
+      setToasts([]);
+      void cancelAllSystemNotifications();
+    }
+    saveNotificationPrefs(next);
+  }, []);
+
+  const toggleAllNotificationsMuted = useCallback(() => {
+    setAllNotificationsMuted(!prefsRef.current.allNotificationsMuted);
+  }, [setAllNotificationsMuted]);
+
+  // Hydrate master mute state after mount and keep tabs in sync
+  useEffect(() => {
+    const syncFromStorage = () => {
+      const next = loadNotificationPrefs();
+      prefsRef.current = next;
+      setAllNotificationsMutedState(next.allNotificationsMuted);
+      if (next.allNotificationsMuted) {
+        setToasts([]);
+        void cancelAllSystemNotifications();
+      }
+    };
+
+    const rafId = window.requestAnimationFrame(syncFromStorage);
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === "studyNotificationPrefs") {
+        syncFromStorage();
+      }
+    };
+
+    window.addEventListener("storage", handleStorage);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener("storage", handleStorage);
+    };
+  }, []);
+
+  // Listen to preference updates from /settings or Navbar
   useEffect(() => {
     const handlePrefsChanged = () => {
-      prefsRef.current = loadNotificationPrefs();
-      refreshSchedules();
+      const next = loadNotificationPrefs();
+      prefsRef.current = next;
+      setAllNotificationsMutedState(next.allNotificationsMuted);
+      if (next.allNotificationsMuted) {
+        setToasts([]);
+        void cancelAllSystemNotifications();
+      } else {
+        void refreshSchedules();
+      }
     };
 
     window.addEventListener(
@@ -1671,6 +1751,7 @@ export default function NotificationProvider({
 
     const interval = setInterval(() => {
       const prefs = prefsRef.current;
+      if (prefs.allNotificationsMuted) return;
       const now = new Date();
       const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(
         now.getMinutes()
@@ -1983,7 +2064,12 @@ export default function NotificationProvider({
         if (isUnmounted || gen !== setupGeneration) return;
         if (!row.user_id || row.user_id === uid) return;
         if (!acceptedFriendIdsRef.current.has(row.user_id)) return;
-        if (!prefsRef.current.friendLiveAlertsEnabled) return;
+        if (
+          prefsRef.current.allNotificationsMuted ||
+          !prefsRef.current.friendLiveAlertsEnabled
+        ) {
+          return;
+        }
 
         const parsed = parseDailyChampionQuote(row.champion_quote, true);
         if (!parsed.text) return;
@@ -2025,7 +2111,12 @@ export default function NotificationProvider({
         nextWeekSec: number
       ) => {
         if (isUnmounted || gen !== setupGeneration) return;
-        if (!prefsRef.current.friendLiveAlertsEnabled) return;
+        if (
+          prefsRef.current.allNotificationsMuted ||
+          !prefsRef.current.friendLiveAlertsEnabled
+        ) {
+          return;
+        }
         if (!acceptedFriendIdsRef.current.has(friendId)) return;
 
         const { todayStart, weekStart } = getWeekAndTodayBoundaries();
@@ -2131,7 +2222,12 @@ export default function NotificationProvider({
         }
 
         for (const row of newlyFinishedRows) {
-          if (!prefsRef.current.friendLiveAlertsEnabled) continue;
+          if (
+            prefsRef.current.allNotificationsMuted ||
+            !prefsRef.current.friendLiveAlertsEnabled
+          ) {
+            continue;
+          }
           const createdMs = new Date(row.created_at).getTime();
           if (
             Number.isNaN(createdMs) ||
@@ -2207,6 +2303,7 @@ export default function NotificationProvider({
       };
 
       if (
+        !prefsRef.current.allNotificationsMuted &&
         !trialStatusRes.error &&
         trialStatusRes.data &&
         !trialStatusRes.data.free_trial_claimed &&
@@ -2408,7 +2505,10 @@ export default function NotificationProvider({
         await ensureStudyRemindersChannel();
         const promptedKey = "studytracker_native_notif_prompted_v3";
         try {
-          if (!localStorage.getItem(promptedKey)) {
+          if (
+            !prefsRef.current.allNotificationsMuted &&
+            !localStorage.getItem(promptedKey)
+          ) {
             const perm = await LocalNotifications.checkPermissions().catch(
               () => null
             );
@@ -2469,7 +2569,10 @@ export default function NotificationProvider({
           now
         );
 
-        if (prefsRef.current.examRemindersEnabled) {
+        if (
+          !prefsRef.current.allNotificationsMuted &&
+          prefsRef.current.examRemindersEnabled
+        ) {
           const today = new Date(now);
           today.setHours(0, 0, 0, 0);
           const todayKey = toLocalDateKey(today);
@@ -2531,7 +2634,12 @@ export default function NotificationProvider({
         if (row.username) {
           friendUsernamesRef.current[row.user_id] = row.username;
         }
-        if (!prefsRef.current.friendLiveAlertsEnabled) return;
+        if (
+          prefsRef.current.allNotificationsMuted ||
+          !prefsRef.current.friendLiveAlertsEnabled
+        ) {
+          return;
+        }
 
         if (isLiveBreakStatus(row.studying_subject)) return;
         if (!row.studying_subject || !row.studying_started_at) {
@@ -2632,6 +2740,7 @@ export default function NotificationProvider({
               filter: `addressee_id=eq.${uid}`,
             },
             async (payload) => {
+              if (prefsRef.current.allNotificationsMuted) return;
               const row = payload.new as {
                 id: number;
                 requester_id: string;
@@ -2687,30 +2796,32 @@ export default function NotificationProvider({
               );
               acceptedFriendIdsRef.current.add(row.addressee_id);
 
-              const { data: friendProfile } = await supabase
-                .from("profiles")
-                .select("username")
-                .eq("user_id", row.addressee_id)
-                .maybeSingle();
+              if (!prefsRef.current.allNotificationsMuted) {
+                const { data: friendProfile } = await supabase
+                  .from("profiles")
+                  .select("username")
+                  .eq("user_id", row.addressee_id)
+                  .maybeSingle();
 
-              const uname = friendProfile?.username || "Your friend";
-              const title = `@${uname} accepted your friend request!`;
-              pushToast(
-                "success",
-                `🎉 ${title}`,
-                "Compare study times on Friends!"
-              );
-              upsertNotification(uid, {
-                id: `facc_${row.id}`,
-                icon: "🎉",
-                title,
-                body: "You can now see each other on the leaderboard.",
-                href: "/friends",
-              });
-              sendInstantSystemNotification({
-                title,
-                body: "Check the Friends leaderboard on StudyTracker!",
-              });
+                const uname = friendProfile?.username || "Your friend";
+                const title = `@${uname} accepted your friend request!`;
+                pushToast(
+                  "success",
+                  `🎉 ${title}`,
+                  "Compare study times on Friends!"
+                );
+                upsertNotification(uid, {
+                  id: `facc_${row.id}`,
+                  icon: "🎉",
+                  title,
+                  body: "You can now see each other on the leaderboard.",
+                  href: "/friends",
+                });
+                sendInstantSystemNotification({
+                  title,
+                  body: "Check the Friends leaderboard on StudyTracker!",
+                });
+              }
 
               if (!wasAlreadyFriend) {
                 void subscribeRealtimeChannel();
@@ -2814,7 +2925,13 @@ export default function NotificationProvider({
               filter: `recipient_id=eq.${uid}`,
             },
             async (payload) => {
-              if (isUnmounted || gen !== setupGeneration) return;
+              if (
+                isUnmounted ||
+                gen !== setupGeneration ||
+                prefsRef.current.allNotificationsMuted
+              ) {
+                return;
+              }
               const row = payload.new as {
                 id: number;
                 sender_id: string;
@@ -2878,6 +2995,7 @@ export default function NotificationProvider({
           typeof document === "undefined" ||
           document.visibilityState === "hidden" ||
           acceptedFriendIdsRef.current.size === 0 ||
+          prefsRef.current.allNotificationsMuted ||
           !prefsRef.current.friendLiveAlertsEnabled
         ) {
           return;
@@ -3070,6 +3188,9 @@ export default function NotificationProvider({
     () => ({
       notifications,
       unreadCount,
+      allNotificationsMuted,
+      setAllNotificationsMuted,
+      toggleAllNotificationsMuted,
       markAsRead,
       markAllAsRead,
       clearNotifications,
@@ -3086,6 +3207,9 @@ export default function NotificationProvider({
     [
       notifications,
       unreadCount,
+      allNotificationsMuted,
+      setAllNotificationsMuted,
+      toggleAllNotificationsMuted,
       markAsRead,
       markAllAsRead,
       clearNotifications,

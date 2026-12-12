@@ -34,6 +34,7 @@ const PER_USER_PREFIXES = [
 const GLOBAL_SYNC_KEYS = [
   "studytracker_oled_mode_v1",
   "studytracker_pro_accent_theme_v1",
+  "studyNotificationPrefs",
 ] as const;
 
 const MAX_PAYLOAD_CHARS = 60_000;
@@ -134,6 +135,7 @@ function dispatchPreferenceHydratedEvents() {
   window.dispatchEvent(new CustomEvent(TIME_BLOCKS_UPDATED_EVENT));
   window.dispatchEvent(new CustomEvent(MOCK_SCORES_UPDATED_EVENT));
   window.dispatchEvent(new CustomEvent(BREAK_LOGS_UPDATED_EVENT));
+  window.dispatchEvent(new CustomEvent("study-notification-prefs-changed"));
 
   const savedOled = window.localStorage.getItem("studytracker_oled_mode_v1");
   applyOledModeToDocument(savedOled === "1");

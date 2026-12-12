@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { openFeedbackModal } from "@/components/feedback-modal";
+import { useNotifications } from "@/components/notification-provider";
 import { openShortcutsModal } from "@/lib/ui-events";
 import { triggerHaptic } from "@/lib/haptics-audio";
 import { getFastSessionUser, supabase } from "@/lib/supabase";
@@ -48,6 +49,8 @@ export default function CommandPalette({
 
 function CommandPaletteContent({ onClose }: { onClose: () => void }) {
   const router = useRouter();
+  const { allNotificationsMuted, toggleAllNotificationsMuted } =
+    useNotifications();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -177,6 +180,22 @@ function CommandPaletteContent({ onClose }: { onClose: () => void }) {
         action: () => go("/pricing"),
       },
       {
+        id: "action_toggle_notifications",
+        label: allNotificationsMuted
+          ? "Turn On All Notifications"
+          : "Turn Off All Notifications",
+        subtitle: allNotificationsMuted
+          ? "Re-enable reminders, alerts & pop-ups"
+          : "Silence all reminders, alerts & pop-ups",
+        icon: allNotificationsMuted ? "🔔" : "🔕",
+        keywords: "notifications mute silent dnd do not disturb alerts off on",
+        action: () => {
+          triggerHaptic("light");
+          toggleAllNotificationsMuted();
+          onClose();
+        },
+      },
+      {
         id: "action_shortcuts",
         label: "Keyboard Shortcuts (?)",
         subtitle: "View navigation & timer hotkeys",
@@ -210,7 +229,13 @@ function CommandPaletteContent({ onClose }: { onClose: () => void }) {
     }));
 
     return [...subjectItems, ...navItems];
-  }, [subjects, onClose, router]);
+  }, [
+    subjects,
+    onClose,
+    router,
+    allNotificationsMuted,
+    toggleAllNotificationsMuted,
+  ]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();

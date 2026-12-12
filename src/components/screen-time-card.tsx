@@ -131,7 +131,7 @@ const ScreenTimeCard = memo(function ScreenTimeCard({
   dailyGoalSeconds: number;
   isPro?: boolean;
 }) {
-  const { toast } = useNotifications();
+  const { toast, allNotificationsMuted } = useNotifications();
   const [strictFocusEnabled, setStrictFocusEnabled] = useState(false);
   const lastStrictDistractSecondsRef = useRef<number | null>(null);
   const lastStrictAlertAtRef = useRef<number>(0);
@@ -464,6 +464,7 @@ const ScreenTimeCard = memo(function ScreenTimeCard({
   // Throttled daily alert when Screen Time reaches Dangerous or Extremely Dangerous
   useEffect(() => {
     if (
+      allNotificationsMuted ||
       !isPro ||
       combined.totalSeconds === 0 ||
       (combined.risk.level !== "danger" && combined.risk.level !== "critical")
@@ -491,6 +492,7 @@ const ScreenTimeCard = memo(function ScreenTimeCard({
       body: `${formatScreenDuration(combined.distractingSeconds)} distracted today — open your Focus Timer to protect your streak.`,
     });
   }, [
+    allNotificationsMuted,
     isPro,
     combined.totalSeconds,
     combined.distractingSeconds,
@@ -502,7 +504,7 @@ const ScreenTimeCard = memo(function ScreenTimeCard({
   // Strict Focus immediate alert (Pro) when distracting seconds rise during active focus timer
   useEffect(() => {
     const active = localTimerActive || extTimerActive;
-    if (!isPro || !strictFocusEnabled || !active) {
+    if (allNotificationsMuted || !isPro || !strictFocusEnabled || !active) {
       lastStrictDistractSecondsRef.current = combined.distractingSeconds;
       return;
     }
@@ -525,6 +527,7 @@ const ScreenTimeCard = memo(function ScreenTimeCard({
       }
     }
   }, [
+    allNotificationsMuted,
     isPro,
     strictFocusEnabled,
     localTimerActive,

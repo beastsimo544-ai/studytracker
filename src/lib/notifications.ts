@@ -7,8 +7,10 @@ import {
   formatPhilosopherQuote,
   getPhilosopherQuoteForSlot,
 } from "@/lib/philosopher-quotes";
+import { notifyLocalPrefChanged } from "@/lib/pref-sync-signal";
 
 export type NotificationPrefs = {
+  allNotificationsMuted: boolean;
   hourlyStartReminderEnabled: boolean;
   hourlyStartMorningTime: string; // "HH:MM", e.g. "08:00"
   motivationQuotesEnabled: boolean;
@@ -22,6 +24,7 @@ export type NotificationPrefs = {
 };
 
 export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
+  allNotificationsMuted: false,
   hourlyStartReminderEnabled: true,
   hourlyStartMorningTime: "08:00",
   motivationQuotesEnabled: true,
@@ -72,6 +75,10 @@ export function loadNotificationPrefs(): NotificationPrefs {
     if (!raw) return DEFAULT_NOTIFICATION_PREFS;
     const parsed = JSON.parse(raw) as Partial<NotificationPrefs>;
     return {
+      allNotificationsMuted:
+        typeof parsed.allNotificationsMuted === "boolean"
+          ? parsed.allNotificationsMuted
+          : DEFAULT_NOTIFICATION_PREFS.allNotificationsMuted,
       hourlyStartReminderEnabled:
         typeof parsed.hourlyStartReminderEnabled === "boolean"
           ? parsed.hourlyStartReminderEnabled
@@ -120,12 +127,52 @@ export function loadNotificationPrefs(): NotificationPrefs {
   }
 }
 
+export function isAllNotificationsMuted(): boolean {
+  return loadNotificationPrefs().allNotificationsMuted;
+}
+
 export function saveNotificationPrefs(prefs: NotificationPrefs) {
   if (typeof window === "undefined") return;
   localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
   window.dispatchEvent(
     new CustomEvent("study-notification-prefs-changed", { detail: prefs })
   );
+  notifyLocalPrefChanged();
+}
+
+export async function cancelAllSystemNotifications(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+
+  const cancelIds = [
+    { id: ID_ONGOING_TIMER },
+    { id: ID_POMODORO_END },
+    { id: ID_BREAK_ALARM },
+    { id: ID_DAILY_REMINDER },
+    { id: ID_STREAK_SAVER },
+    { id: ID_APP_UPDATE },
+    { id: ID_WEEKLY_RECAP },
+  ];
+  for (let id = ID_HOURLY_START_BASE; id <= ID_HOURLY_START_MAX; id += 1) {
+    cancelIds.push({ id });
+  }
+  for (let id = ID_QUOTE_BASE; id <= ID_QUOTE_MAX; id += 1) {
+    cancelIds.push({ id });
+  }
+  for (let id = ID_EXAM_BASE; id <= ID_EXAM_MAX; id += 1) {
+    cancelIds.push({ id });
+  }
+
+  try {
+    await LocalNotifications.cancel({ notifications: cancelIds });
+  } catch {
+    // Ignore
+  }
+
+  try {
+    await LocalNotifications.removeAllDeliveredNotifications();
+  } catch {
+    // Ignore
+  }
 }
 
 export async function getNotificationPermissionState(): Promise<
@@ -239,6 +286,7 @@ export async function sendInstantSystemNotification(options: {
   extra?: Record<string, unknown>;
 }) {
   if (typeof window === "undefined") return;
+  if (isAllNotificationsMuted()) return;
 
   const notifId = options.id ?? Math.floor(4000 + Math.random() * 50000);
 
@@ -308,6 +356,7 @@ export async function showOngoingTimerNotification(
   modeLabel: string
 ) {
   if (!Capacitor.isNativePlatform()) return;
+  if (isAllNotificationsMuted()) return;
 
   try {
     const perm = await LocalNotifications.checkPermissions();
@@ -349,6 +398,10 @@ export async function schedulePomodoroFinishNotification(options: {
   durationMinutes: number;
 }) {
   if (!Capacitor.isNativePlatform()) return;
+  if (isAllNotificationsMuted()) {
+    await cancelPomodoroFinishNotification();
+    return;
+  }
 
   try {
     const perm = await LocalNotifications.checkPermissions();
@@ -426,6 +479,7 @@ export async function scheduleBreakAlarmNotification(options: {
   subject?: string;
 }): Promise<boolean> {
   if (typeof window === "undefined") return false;
+  if (isAllNotificationsMuted()) return false;
 
   if (!Capacitor.isNativePlatform()) {
     try {
@@ -650,6 +704,8 @@ export async function syncDailyAndStreakSchedules(options: {
     }
     await LocalNotifications.cancel({ notifications: cancelIds });
 
+    if (options.prefs.allNotificationsMuted) return;
+
     const toSchedule: LocalNotificationSchema[] = [];
 
     if (options.prefs.hourlyStartReminderEnabled) {
@@ -847,7 +903,7 @@ export async function syncExamReminderSchedules(
     }
     await LocalNotifications.cancel({ notifications: cancelIds });
 
-    if (!enabled || exams.length === 0) return;
+    if (!enabled || isAllNotificationsMuted() || exams.length === 0) return;
 
     const now = new Date();
     const nowMs = now.getTime();

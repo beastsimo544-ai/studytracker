@@ -42,6 +42,8 @@ export default function Navbar() {
   const {
     notifications,
     unreadCount,
+    allNotificationsMuted,
+    toggleAllNotificationsMuted,
     markAsRead,
     markAllAsRead,
     clearNotifications,
@@ -435,13 +437,8 @@ export default function Navbar() {
     </button>
   );
 
-  const renderBellButton = () => (
-    <button
-      type="button"
-      onClick={() => setBellOpen((prev) => !prev)}
-      aria-label="Notifications"
-      className="relative flex h-8 w-8 items-center justify-center rounded-full border border-white/12 bg-white/[0.03] text-white/80 transition hover:bg-white/[0.08] hover:text-white"
-    >
+  const renderBellIcon = (muted: boolean, className = "h-4 w-4") =>
+    muted ? (
       <svg
         viewBox="0 0 24 24"
         fill="none"
@@ -449,13 +446,101 @@ export default function Navbar() {
         strokeWidth="2"
         strokeLinecap="round"
         strokeLinejoin="round"
-        className="h-4 w-4"
+        className={className}
+      >
+        <path d="M10.268 21a2 2 0 0 0 3.464 0" />
+        <path d="M17 17H4a1 1 0 0 1-.74-1.673C4.59 13.956 6 12.499 6 8a6 6 0 0 1 .258-1.742" />
+        <path d="m2 2 20 20" />
+        <path d="M8.668 3.01A6 6 0 0 1 18 8c0 2.687.77 4.653 1.707 6.05" />
+      </svg>
+    ) : (
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className={className}
       >
         <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
         <path d="M13.73 21a2 2 0 0 1-3.46 0" />
       </svg>
+    );
 
-      {unreadCount > 0 && (
+  const renderMuteToggleButton = (compact = false) => (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={!allNotificationsMuted}
+      onClick={() => {
+        triggerHaptic("light");
+        toggleAllNotificationsMuted();
+      }}
+      aria-label={
+        allNotificationsMuted
+          ? "Turn on all notifications"
+          : "Turn off all notifications"
+      }
+      title={
+        allNotificationsMuted
+          ? "All notifications are off — click to turn back on"
+          : "Turn off all notifications"
+      }
+      className={`flex h-8 shrink-0 items-center gap-1.5 rounded-full border transition ${
+        compact ? "px-2" : "px-2.5"
+      } ${
+        allNotificationsMuted
+          ? "border-rose-500/40 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25"
+          : "border-white/12 bg-white/[0.03] text-white/80 hover:border-white/25 hover:bg-white/[0.08] hover:text-white"
+      }`}
+    >
+      {renderBellIcon(
+        allNotificationsMuted,
+        `h-3.5 w-3.5 shrink-0 ${
+          allNotificationsMuted ? "text-rose-300" : "text-emerald-400"
+        }`
+      )}
+      {compact ? (
+        <span className="text-[10px] font-semibold leading-none">
+          {allNotificationsMuted ? "Off" : "On"}
+        </span>
+      ) : (
+        <>
+          <span className="hidden text-[11px] font-medium lg:inline">
+            {allNotificationsMuted ? "Notifs Off" : "Notifs"}
+          </span>
+          <span
+            aria-hidden="true"
+            className={`flex h-3.5 w-6 items-center rounded-full p-0.5 transition-colors ${
+              allNotificationsMuted ? "bg-white/15" : "bg-emerald-400/90"
+            }`}
+          >
+            <span
+              className={`h-2.5 w-2.5 rounded-full transition-transform ${
+                allNotificationsMuted
+                  ? "translate-x-0 bg-rose-200"
+                  : "translate-x-2.5 bg-black"
+              }`}
+            />
+          </span>
+        </>
+      )}
+    </button>
+  );
+
+  const renderBellButton = () => (
+    <button
+      type="button"
+      onClick={() => setBellOpen((prev) => !prev)}
+      aria-label="Notifications"
+      className={`relative flex h-8 w-8 items-center justify-center rounded-full border border-white/12 bg-white/[0.03] transition hover:bg-white/[0.08] hover:text-white ${
+        allNotificationsMuted ? "text-white/40" : "text-white/80"
+      }`}
+    >
+      {renderBellIcon(allNotificationsMuted)}
+
+      {!allNotificationsMuted && unreadCount > 0 && (
         <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-400 px-1 text-[10px] font-bold text-black">
           {unreadCount > 9 ? "9+" : unreadCount}
         </span>
@@ -528,6 +613,7 @@ export default function Navbar() {
                 </kbd>
               </button>
             )}
+            {renderMuteToggleButton(false)}
             {renderFeedbackButton()}
             {isLoggedIn ? (
               <>
@@ -580,6 +666,7 @@ export default function Navbar() {
 
           {/* Mobile Top Right Actions (Clean & Uncluttered) */}
           <div className="flex items-center gap-1.5 md:hidden">
+            {renderMuteToggleButton(true)}
             {renderFeedbackButton()}
             {!isNativeApp && !isLoggedIn && (
               <Link
@@ -658,6 +745,35 @@ export default function Navbar() {
                     </button>
                   )}
                 </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 border-b border-white/[0.08] bg-white/[0.02] px-4 py-2.5">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-white">
+                    All notifications
+                  </p>
+                  <p className="text-[11px] text-white/50">
+                    {allNotificationsMuted
+                      ? "All alerts, reminders & pop-ups are turned off"
+                      : "Alerts, reminders & live friend pop-ups are active"}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={!allNotificationsMuted}
+                  onClick={() => {
+                    triggerHaptic("light");
+                    toggleAllNotificationsMuted();
+                  }}
+                  className={`h-7 min-w-[48px] shrink-0 rounded-full px-2.5 text-[11px] font-semibold transition ${
+                    allNotificationsMuted
+                      ? "border border-rose-400/40 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25"
+                      : "bg-emerald-400 text-black hover:bg-emerald-300"
+                  }`}
+                >
+                  {allNotificationsMuted ? "Off" : "On"}
+                </button>
               </div>
 
               <div className="max-h-72 overflow-y-auto">

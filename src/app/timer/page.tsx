@@ -418,6 +418,8 @@ export default function TimerPage() {
   const router = useRouter();
   const {
     toast,
+    allNotificationsMuted,
+    toggleAllNotificationsMuted,
     checkNewAchievements,
     breakAlarm,
     startBreakAlarm,
@@ -1924,29 +1926,31 @@ export default function TimerPage() {
       }
     }
 
-    requestNotificationPermissions().then(() => {
-      const isStudyingFocus =
-        timerMode === "stopwatch" || pomodoroPhase === "focus";
-      if (isStudyingFocus && selectedSubject) {
-        showOngoingTimerNotification(
-          selectedSubject,
-          timerMode === "pomodoro" ? "Pomodoro" : "Study"
-        );
-      }
-      if (timerMode === "pomodoro") {
-        const remainingMs = Math.max(
-          0,
-          targetPomodoroSeconds * 1000 - accumulatedMs
-        );
-        schedulePomodoroFinishNotification({
-          endTimestampMs: now + remainingMs,
-          isBreak: pomodoroPhase === "break",
-          subject: selectedSubject || "Study",
-          durationMinutes:
-            pomodoroPhase === "break" ? breakMinutes : focusMinutes,
-        });
-      }
-    });
+    if (!allNotificationsMuted) {
+      requestNotificationPermissions().then(() => {
+        const isStudyingFocus =
+          timerMode === "stopwatch" || pomodoroPhase === "focus";
+        if (isStudyingFocus && selectedSubject) {
+          showOngoingTimerNotification(
+            selectedSubject,
+            timerMode === "pomodoro" ? "Pomodoro" : "Study"
+          );
+        }
+        if (timerMode === "pomodoro") {
+          const remainingMs = Math.max(
+            0,
+            targetPomodoroSeconds * 1000 - accumulatedMs
+          );
+          schedulePomodoroFinishNotification({
+            endTimestampMs: now + remainingMs,
+            isBreak: pomodoroPhase === "break",
+            subject: selectedSubject || "Study",
+            durationMinutes:
+              pomodoroPhase === "break" ? breakMinutes : focusMinutes,
+          });
+        }
+      });
+    }
 
     const isStudyingFocus =
       timerMode === "stopwatch" || pomodoroPhase === "focus";
@@ -3085,6 +3089,27 @@ export default function TimerPage() {
     return (
       <main className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#09090b] px-5">
         <div className="fixed right-5 top-[max(1.25rem,env(safe-area-inset-top))] flex items-center gap-2">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={!allNotificationsMuted}
+            onClick={() => {
+              triggerHaptic("light");
+              toggleAllNotificationsMuted();
+            }}
+            aria-label={
+              allNotificationsMuted
+                ? "Turn on all notifications"
+                : "Turn off all notifications"
+            }
+            className={`rounded-full border px-3.5 py-1.5 text-xs font-medium transition ${
+              allNotificationsMuted
+                ? "border-rose-500/40 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25"
+                : "border-white/15 text-white/70 hover:border-white/30 hover:text-white"
+            }`}
+          >
+            {allNotificationsMuted ? "🔕 Notifs Off" : "🔔 Notifs On"}
+          </button>
           <button
             type="button"
             onClick={() => setDeskClockMode(true)}
