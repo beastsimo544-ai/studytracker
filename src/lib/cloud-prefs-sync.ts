@@ -24,7 +24,6 @@ const PER_USER_PREFIXES = [
   "studytracker_custom_presets_v1_",
   "studytracker_time_blocks_v1_",
   "studytracker_mock_scores_v1_",
-  "studytracker_friend_kudos_v1_",
   "studytracker_dashboard_density_v1_",
   "studytracker_milestones_seen_v1_",
   "studytracker_break_logs_v1_",

@@ -47,10 +47,6 @@ const WeeklyPledgeCard = dynamic(
   () => import("@/components/weekly-pledge-card"),
   { ssr: false }
 );
-const FriendsActivityFeed = dynamic(
-  () => import("@/components/friends-activity-feed"),
-  { ssr: false }
-);
 import { isProfileRowPro } from "@/lib/billing";
 import { isLiveBreakStatus } from "@/lib/break-tracker";
 import { evaluateAchievements, type Achievement } from "@/lib/achievements";
@@ -2956,31 +2952,6 @@ export default function FriendsPage() {
               myWeekSeconds={
                 leaderboard.find((e) => e.is_self)?.week_seconds ?? 0
               }
-            />
-          )}
-
-          {/* STRAVA-STYLE FRIENDS ACTIVITY FEED */}
-          {currentUserId && (
-            <FriendsActivityFeed
-              currentUserId={currentUserId}
-              sessions={cachedSessions}
-              profileLookup={cachedProfileLookup}
-              onSendKudos={async (friendId, friendUsername, subject) => {
-                const res = await sendFriendCheer({
-                  senderId: currentUserId,
-                  recipientId: friendId,
-                  emoji: "🔥",
-                  message: `Awesome ${subject} session!`,
-                  subject,
-                });
-                if (!res.ok) {
-                  toast.info("Could not send kudos", res.error);
-                  return;
-                }
-                triggerHaptic("success");
-                playSubtleCue("cheer");
-                toast.success(`🔥 Sent kudos to @${friendUsername}!`);
-              }}
             />
           )}
 
