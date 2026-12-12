@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ProBadge } from "@/components/pro-gate-badge";
 import UserAvatar from "@/components/user-avatar";
 import { isProfileRowPro } from "@/lib/billing";
@@ -65,7 +65,13 @@ function isActiveSession(
   return diff >= -60_000 && diff <= MAX_LIVE_SESSION_MS;
 }
 
-function getProfileHref(friend: LiveStudyingFriend): string {
+function getProfileHref(
+  friend: LiveStudyingFriend,
+  currentUserId: string | null
+): string {
+  if (currentUserId && friend.userId === currentUserId) {
+    return "/profile";
+  }
   if (friend.username && friend.username !== "student") {
     return `/profile?u=${encodeURIComponent(friend.username)}`;
   }
@@ -79,73 +85,32 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
   userId: string | null;
   variant?: "card" | "minimal";
 }) {
+  const [scope, setScope] = useState<"friends" | "global">("friends");
   const [liveFriends, setLiveFriends] = useState<LiveStudyingFriend[]>([]);
-  const [totalFriendsCount, setTotalFriendsCount] = useState(0);
+  const [liveGlobal, setLiveGlobal] = useState<LiveStudyingFriend[]>([]);
+  const [friendIds, setFriendIds] = useState<string[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [isLoadingGlobal, setIsLoadingGlobal] = useState(false);
+  const [hasLoadedGlobal, setHasLoadedGlobal] = useState(false);
+  const [showAllGlobal, setShowAllGlobal] = useState(false);
   const [nowMs, setNowMs] = useState(0);
 
+  const scopeRef = useRef<"friends" | "global">("friends");
   const friendIdsRef = useRef<Set<string>>(new Set());
   const profileMetaCacheRef = useRef<
     Map<string, { username: string; avatarUrl: string | null; isPro: boolean }>
   >(new Map());
   const lastFetchAtRef = useRef<number>(0);
+  const lastGlobalFetchAtRef = useRef<number>(0);
+  const realtimeDebounceRef = useRef<number | null>(null);
 
-  const loadLiveFriends = useCallback(async () => {
-    if (!userId) return;
-    lastFetchAtRef.current = Date.now();
+  const friendIdSet = useMemo(() => new Set(friendIds), [friendIds]);
+  const totalFriendsCount = friendIds.length;
 
-    try {
-      const { data: friendshipRows, error: friendshipError } = await supabase
-        .from("friendships")
-        .select("requester_id, addressee_id, status")
-        .eq("status", "accepted");
-
-      if (friendshipError || !Array.isArray(friendshipRows)) {
-        setIsLoading(false);
-        return;
-      }
-
-      const uniqueFriendIds = Array.from(
-        new Set(
-          (friendshipRows as RawFriendshipRow[])
-            .filter(
-              (row) => row.requester_id === userId || row.addressee_id === userId
-            )
-            .map((row) =>
-              row.requester_id === userId ? row.addressee_id : row.requester_id
-            )
-            .filter((id): id is string => Boolean(id && id !== userId))
-        )
-      );
-
-      friendIdsRef.current = new Set(uniqueFriendIds);
-      setTotalFriendsCount(uniqueFriendIds.length);
-
-      if (uniqueFriendIds.length === 0) {
-        setLiveFriends([]);
-        setIsLoading(false);
-        return;
-      }
-
-      // Lightweight status query — excludes heavy avatar_url blobs on every poll
-      const statusRes = await supabase
-        .from("profiles")
-        .select("user_id, studying_subject, studying_started_at")
-        .in("user_id", uniqueFriendIds)
-        .not("studying_started_at", "is", null);
-
-      const now = Date.now();
-      const liveRows = (
-        (!statusRes.error && Array.isArray(statusRes.data)
-          ? (statusRes.data as RawProfileRow[])
-          : []) as RawProfileRow[]
-      ).filter((row) => {
-        const subject = (row.studying_subject || "").trim();
-        return Boolean(
-          subject && isActiveSession(row.studying_started_at, now)
-        );
-      });
-
+  const hydrateProfiles = useCallback(
+    async (
+      liveRows: RawProfileRow[]
+    ): Promise<LiveStudyingFriend[]> => {
       const missingMetaIds = liveRows
         .map((r) => r.user_id)
         .filter((id) => !profileMetaCacheRef.current.has(id));
@@ -176,7 +141,7 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
         }
       }
 
-      const activeList: LiveStudyingFriend[] = liveRows
+      return liveRows
         .map((row) => {
           const cachedMeta = profileMetaCacheRef.current.get(row.user_id);
           const rawSubject = (row.studying_subject || "").trim();
@@ -195,13 +160,125 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
             new Date(a.startedAtIso).getTime() -
             new Date(b.startedAtIso).getTime()
         );
+    },
+    []
+  );
 
+  const loadLiveFriends = useCallback(async () => {
+    if (!userId) return;
+    lastFetchAtRef.current = Date.now();
+
+    try {
+      const { data: friendshipRows, error: friendshipError } = await supabase
+        .from("friendships")
+        .select("requester_id, addressee_id, status")
+        .eq("status", "accepted");
+
+      if (friendshipError || !Array.isArray(friendshipRows)) {
+        setIsLoading(false);
+        return;
+      }
+
+      const uniqueFriendIds = Array.from(
+        new Set(
+          (friendshipRows as RawFriendshipRow[])
+            .filter(
+              (row) => row.requester_id === userId || row.addressee_id === userId
+            )
+            .map((row) =>
+              row.requester_id === userId ? row.addressee_id : row.requester_id
+            )
+            .filter((id): id is string => Boolean(id && id !== userId))
+        )
+      );
+
+      friendIdsRef.current = new Set(uniqueFriendIds);
+      setFriendIds(uniqueFriendIds);
+
+      if (uniqueFriendIds.length === 0) {
+        setLiveFriends([]);
+        setIsLoading(false);
+        return;
+      }
+
+      // Lightweight status query — excludes heavy avatar_url blobs on every poll
+      const statusRes = await supabase
+        .from("profiles")
+        .select("user_id, studying_subject, studying_started_at")
+        .in("user_id", uniqueFriendIds)
+        .not("studying_started_at", "is", null);
+
+      const now = Date.now();
+      const liveRows = (
+        (!statusRes.error && Array.isArray(statusRes.data)
+          ? (statusRes.data as RawProfileRow[])
+          : []) as RawProfileRow[]
+      ).filter((row) => {
+        const subject = (row.studying_subject || "").trim();
+        return Boolean(
+          subject && isActiveSession(row.studying_started_at, now)
+        );
+      });
+
+      const activeList = await hydrateProfiles(liveRows);
       setNowMs(now);
       setLiveFriends(activeList);
     } finally {
       setIsLoading(false);
     }
-  }, [userId]);
+  }, [hydrateProfiles, userId]);
+
+  const loadLiveGlobal = useCallback(async () => {
+    if (!userId) return;
+    lastGlobalFetchAtRef.current = Date.now();
+
+    try {
+      const cutoffIso = new Date(Date.now() - MAX_LIVE_SESSION_MS).toISOString();
+      const statusRes = await supabase
+        .from("profiles")
+        .select("user_id, studying_subject, studying_started_at")
+        .not("studying_subject", "is", null)
+        .not("studying_started_at", "is", null)
+        .gte("studying_started_at", cutoffIso)
+        .order("studying_started_at", { ascending: true })
+        .limit(60);
+
+      const now = Date.now();
+      const liveRows = (
+        (!statusRes.error && Array.isArray(statusRes.data)
+          ? (statusRes.data as RawProfileRow[])
+          : []) as RawProfileRow[]
+      ).filter((row) => {
+        const subject = (row.studying_subject || "").trim();
+        return Boolean(
+          subject && isActiveSession(row.studying_started_at, now)
+        );
+      });
+
+      const activeList = await hydrateProfiles(liveRows);
+      setNowMs(now);
+      setLiveGlobal(activeList);
+      setHasLoadedGlobal(true);
+    } finally {
+      setIsLoadingGlobal(false);
+    }
+  }, [hydrateProfiles, userId]);
+
+  const handleSwitchScope = useCallback(
+    (nextScope: "friends" | "global") => {
+      scopeRef.current = nextScope;
+      setScope(nextScope);
+      if (nextScope === "global") {
+        if (!hasLoadedGlobal) {
+          setIsLoadingGlobal(true);
+          void loadLiveGlobal();
+        } else if (Date.now() - lastGlobalFetchAtRef.current >= 30_000) {
+          void loadLiveGlobal();
+        }
+      }
+    },
+    [hasLoadedGlobal, loadLiveGlobal]
+  );
 
   useEffect(() => {
     if (!userId) return;
@@ -212,20 +289,40 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
 
     const refreshInterval = window.setInterval(() => {
       if (document.visibilityState === "visible") {
-        void loadLiveFriends();
+        if (scopeRef.current === "global") {
+          void loadLiveGlobal();
+        } else {
+          void loadLiveFriends();
+        }
       }
     }, 120_000);
 
     const handleVisibility = () => {
-      if (
-        document.visibilityState === "visible" &&
-        Date.now() - lastFetchAtRef.current >= 30_000
-      ) {
+      if (document.visibilityState !== "visible") return;
+      if (scopeRef.current === "global") {
+        if (Date.now() - lastGlobalFetchAtRef.current >= 30_000) {
+          void loadLiveGlobal();
+        }
+      } else if (Date.now() - lastFetchAtRef.current >= 30_000) {
         void loadLiveFriends();
       }
     };
 
     document.addEventListener("visibilitychange", handleVisibility);
+
+    const scheduleRealtimeRefresh = (forGlobal: boolean) => {
+      if (realtimeDebounceRef.current !== null) {
+        window.clearTimeout(realtimeDebounceRef.current);
+      }
+      realtimeDebounceRef.current = window.setTimeout(() => {
+        realtimeDebounceRef.current = null;
+        if (forGlobal) {
+          void loadLiveGlobal();
+        } else {
+          void loadLiveFriends();
+        }
+      }, 1500);
+    };
 
     const channel = supabase
       .channel(`timer-live-friends-${userId}`)
@@ -238,8 +335,10 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
         },
         (payload) => {
           const updatedId = (payload.new as { user_id?: string } | null)?.user_id;
-          if (updatedId && friendIdsRef.current.has(updatedId)) {
-            void loadLiveFriends();
+          if (scopeRef.current === "global") {
+            scheduleRealtimeRefresh(true);
+          } else if (updatedId && friendIdsRef.current.has(updatedId)) {
+            scheduleRealtimeRefresh(false);
           }
         }
       )
@@ -258,14 +357,20 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
 
     return () => {
       window.clearTimeout(initialTimer);
+      if (realtimeDebounceRef.current !== null) {
+        window.clearTimeout(realtimeDebounceRef.current);
+        realtimeDebounceRef.current = null;
+      }
       window.clearInterval(refreshInterval);
       document.removeEventListener("visibilitychange", handleVisibility);
       void supabase.removeChannel(channel);
     };
-  }, [userId, loadLiveFriends]);
+  }, [loadLiveFriends, loadLiveGlobal, userId]);
+
+  const displayedUsers = scope === "global" ? liveGlobal : liveFriends;
 
   useEffect(() => {
-    if (liveFriends.length === 0) return;
+    if (displayedUsers.length === 0) return;
 
     const tick = window.setInterval(() => {
       if (document.visibilityState === "visible") {
@@ -274,7 +379,7 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
     }, 1000);
 
     return () => window.clearInterval(tick);
-  }, [liveFriends.length]);
+  }, [displayedUsers.length]);
 
   if (!userId) return null;
 
@@ -335,119 +440,192 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
     );
   }
 
+  const activeLoading = scope === "global" ? isLoadingGlobal : isLoading;
+  const visibleUsers =
+    scope === "global" && !showAllGlobal
+      ? displayedUsers.slice(0, 8)
+      : displayedUsers;
+  const displayedStudyingCount = displayedUsers.filter((u) => !u.isOnBreak).length;
+  const cardOnlyBreaks = displayedUsers.length > 0 && displayedStudyingCount === 0;
+
   return (
     <section
-      aria-label="Friends studying now"
+      aria-label={scope === "global" ? "Global studying now" : "Friends studying now"}
       className="mt-4 rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-5"
     >
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex min-w-0 items-center gap-2">
           <span
             aria-hidden="true"
             className={`h-2 w-2 shrink-0 rounded-full ${
-              liveFriends.length > 0
-                ? "animate-pulse bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)]"
+              displayedUsers.length > 0
+                ? cardOnlyBreaks
+                  ? "animate-pulse bg-blue-400 shadow-[0_0_8px_rgba(96,165,250,0.75)]"
+                  : "animate-pulse bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)]"
                 : "bg-white/25"
             }`}
           />
           <h2 className="truncate text-xs font-semibold text-white sm:text-sm">
-            Friends Studying Now
+            {scope === "global" ? "Global Studying Now" : "Friends Studying Now"}
           </h2>
-          {liveFriends.length > 0 && (
-            <span className="inline-flex shrink-0 items-center rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 tabular-nums">
-              {liveFriends.length} live
+          {displayedUsers.length > 0 && (
+            <span
+              className={`inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
+                cardOnlyBreaks
+                  ? "border-blue-500/35 bg-blue-500/15 text-blue-300"
+                  : "border-emerald-500/35 bg-emerald-500/15 text-emerald-300"
+              }`}
+            >
+              {displayedUsers.length} live
             </span>
           )}
         </div>
 
-        <Link
-          href="/friends"
-          className="shrink-0 text-xs font-medium text-white/60 transition hover:text-white"
-        >
-          Friends &rarr;
-        </Link>
+        <div className="flex shrink-0 items-center gap-2.5">
+          <div className="inline-flex items-center rounded-lg border border-white/10 bg-[#09090b] p-0.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => handleSwitchScope("friends")}
+              className={`rounded-md px-2 py-0.5 font-semibold transition ${
+                scope === "friends"
+                  ? "bg-white text-black"
+                  : "text-white/60 hover:text-white"
+              }`}
+            >
+              Friends
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSwitchScope("global")}
+              className={`rounded-md px-2 py-0.5 font-semibold transition ${
+                scope === "global"
+                  ? "bg-white text-black"
+                  : "text-white/60 hover:text-white"
+              }`}
+            >
+              Global
+            </button>
+          </div>
+
+          <Link
+            href={scope === "global" ? "/friends?tab=global" : "/friends"}
+            className="shrink-0 text-xs font-medium text-white/60 transition hover:text-white"
+          >
+            {scope === "global" ? "Global →" : "Friends →"}
+          </Link>
+        </div>
       </div>
 
-      {isLoading ? (
+      {activeLoading ? (
         <p className="mt-2.5 text-xs text-white/45">
-          Checking who&apos;s studying...
+          {scope === "global"
+            ? "Checking who's studying globally..."
+            : "Checking who's studying..."}
         </p>
-      ) : liveFriends.length > 0 ? (
-        <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
-          {liveFriends.map((friend) => {
-            const subjectColor = friend.isOnBreak
-              ? "#60a5fa"
-              : resolveSubjectColor(friend.subject);
-            const elapsedText = formatLiveElapsed(friend.startedAtIso, nowMs);
+      ) : displayedUsers.length > 0 ? (
+        <>
+          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {visibleUsers.map((entry) => {
+              const subjectColor = entry.isOnBreak
+                ? "#60a5fa"
+                : resolveSubjectColor(entry.subject);
+              const elapsedText = formatLiveElapsed(entry.startedAtIso, nowMs);
+              const isSelf = entry.userId === userId;
+              const isFriend = !isSelf && friendIdSet.has(entry.userId);
 
-            return (
-              <Link
-                key={friend.userId}
-                href={getProfileHref(friend)}
-                className={`flex items-center justify-between gap-3 rounded-xl border bg-[#09090b] px-3 py-2.5 transition ${
-                  friend.isOnBreak
-                    ? "border-blue-500/30 hover:border-blue-400/50"
-                    : "border-emerald-500/20 hover:border-emerald-400/40"
-                }`}
-              >
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <div className="relative shrink-0">
-                    <UserAvatar
-                      avatarUrl={friend.avatarUrl}
-                      name={friend.username}
-                      size="xs"
-                    />
-                    <span
-                      aria-hidden="true"
-                      className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-[#09090b] ${
-                        friend.isOnBreak ? "bg-blue-400" : "bg-emerald-400"
-                      }`}
-                    />
-                  </div>
-
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="truncate text-xs font-semibold text-white">
-                        @{friend.username}
-                      </span>
-                      {friend.isPro && <ProBadge size="xs" />}
-                    </div>
-
-                    <div className="mt-0.5 flex items-center gap-1.5">
+              return (
+                <Link
+                  key={entry.userId}
+                  href={getProfileHref(entry, userId)}
+                  className={`flex items-center justify-between gap-3 rounded-xl border bg-[#09090b] px-3 py-2.5 transition ${
+                    entry.isOnBreak
+                      ? "border-blue-500/30 hover:border-blue-400/50"
+                      : "border-emerald-500/20 hover:border-emerald-400/40"
+                  }`}
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <div className="relative shrink-0">
+                      <UserAvatar
+                        avatarUrl={entry.avatarUrl}
+                        name={entry.username}
+                        size="xs"
+                      />
                       <span
                         aria-hidden="true"
-                        className="h-1.5 w-1.5 shrink-0 rounded-full"
-                        style={{ backgroundColor: subjectColor }}
+                        className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-[#09090b] ${
+                          entry.isOnBreak ? "bg-blue-400" : "bg-emerald-400"
+                        }`}
                       />
-                      {friend.isOnBreak ? (
-                        <span className="truncate text-[11px] font-medium text-blue-300">
-                          ☕ On Break
+                    </div>
+
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-xs font-semibold text-white">
+                          @{entry.username}
                         </span>
-                      ) : (
-                        <span className="truncate text-[11px] text-white/65">
-                          {friend.subject}
-                        </span>
-                      )}
+                        {entry.isPro && <ProBadge size="xs" />}
+                        {scope === "global" && isSelf && (
+                          <span className="rounded bg-white/10 px-1.5 py-0.5 text-[9px] font-medium text-white/75">
+                            You
+                          </span>
+                        )}
+                        {scope === "global" && isFriend && (
+                          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-medium text-emerald-300">
+                            Friend
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="mt-0.5 flex items-center gap-1.5">
+                        <span
+                          aria-hidden="true"
+                          className="h-1.5 w-1.5 shrink-0 rounded-full"
+                          style={{ backgroundColor: subjectColor }}
+                        />
+                        {entry.isOnBreak ? (
+                          <span className="truncate text-[11px] font-medium text-blue-300">
+                            ☕ On Break
+                          </span>
+                        ) : (
+                          <span className="truncate text-[11px] text-white/65">
+                            {entry.subject}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
-                </div>
 
-                {elapsedText && (
-                  <span
-                    className={`shrink-0 font-mono text-[11px] font-semibold tabular-nums ${
-                      friend.isOnBreak ? "text-blue-400" : "text-emerald-300"
-                    }`}
-                  >
-                    {elapsedText}
-                  </span>
-                )}
-              </Link>
-            );
-          })}
-        </div>
+                  {elapsedText && (
+                    <span
+                      className={`shrink-0 font-mono text-[11px] font-semibold tabular-nums ${
+                        entry.isOnBreak ? "text-blue-400" : "text-emerald-300"
+                      }`}
+                    >
+                      {elapsedText}
+                    </span>
+                  )}
+                </Link>
+              );
+            })}
+          </div>
+
+          {scope === "global" && displayedUsers.length > 8 && (
+            <button
+              type="button"
+              onClick={() => setShowAllGlobal((prev) => !prev)}
+              className="mt-2.5 text-[11px] font-medium text-white/55 transition hover:text-white"
+            >
+              {showAllGlobal
+                ? "Show fewer"
+                : `Show all ${displayedUsers.length} live`}
+            </button>
+          )}
+        </>
       ) : (
         <p className="mt-2.5 text-xs text-white/50">
-          {totalFriendsCount === 0 ? (
+          {scope === "global" ? (
+            "No one is studying live globally right now — start your timer to be the first live."
+          ) : totalFriendsCount === 0 ? (
             <>
               No friends yet —{" "}
               <Link
