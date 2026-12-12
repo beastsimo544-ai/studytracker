@@ -53,6 +53,18 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Displays a focus lock overlay over distracting apps while the user study timer is running" />
         </service>
+
+        <receiver
+            android:name=".StudyTrackerWidgetProvider"
+            android:exported="true"
+            android:label="StudyTracker">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/studytracker_widget_info" />
+        </receiver>
     </application>
 
     <!-- Permissions -->

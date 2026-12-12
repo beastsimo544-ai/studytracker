@@ -11,6 +11,14 @@ import {
   formatReportDuration,
   type SessionReportData,
 } from "@/lib/session-report";
+import { triggerHaptic } from "@/lib/haptics-audio";
+import {
+  encodeSessionNoteWithTags,
+  parseSessionNoteAndTags,
+  SESSION_REFLECTION_TAGS,
+  type SessionReflectionTagId,
+} from "@/lib/session-tags";
+import { supabase } from "@/lib/supabase";
 
 const BREAK_PRESET_MINUTES = [5, 10, 15, 30, 60];
 
@@ -62,6 +70,28 @@ function SessionReportModalContent({
   const [breakMinutesInput, setBreakMinutesInput] = useState<string>(
     String(initialBreakMinutes % 60)
   );
+  const parsedNote = parseSessionNoteAndTags(report.note);
+  const [selectedTags, setSelectedTags] = useState<SessionReflectionTagId[]>(
+    () => parsedNote.tags
+  );
+  const [isSavingTag, setIsSavingTag] = useState(false);
+
+  const handleToggleReflectionTag = async (tagId: SessionReflectionTagId) => {
+    if (!report.sessionId || isSavingTag) return;
+    triggerHaptic("light");
+    const nextTags = selectedTags.includes(tagId)
+      ? selectedTags.filter((t) => t !== tagId)
+      : [...selectedTags, tagId];
+    setSelectedTags(nextTags);
+
+    const encoded = encodeSessionNoteWithTags(parsedNote.cleanNote, nextTags);
+    setIsSavingTag(true);
+    await supabase
+      .from("study_sessions")
+      .update({ note: encoded })
+      .eq("id", report.sessionId);
+    setIsSavingTag(false);
+  };
 
   useEffect(() => {
     let active = true;
@@ -215,9 +245,14 @@ function SessionReportModalContent({
                 <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11px] font-medium text-white/65">
                   {modeLabel}
                 </span>
-                {report.note && (
+                {report.queuedOffline && (
+                  <span className="rounded-md border border-amber-500/35 bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-amber-200">
+                    Offline Queue · Will Auto-Sync
+                  </span>
+                )}
+                {parsedNote.cleanNote && (
                   <span className="max-w-[230px] truncate rounded-md border border-white/10 bg-white/[0.03] px-2 py-0.5 text-[11px] text-white/55">
-                    Task: {report.note}
+                    Task: {parsedNote.cleanNote}
                   </span>
                 )}
               </div>
@@ -487,6 +522,64 @@ function SessionReportModalContent({
           <p className="mt-3.5 text-center text-xs leading-relaxed text-white/55">
             {report.grade.summaryLine}
           </p>
+
+          {/* Personal Records & Subject Milestones */}
+          {report.personalRecords && report.personalRecords.length > 0 && (
+            <div className="mt-3 space-y-1.5">
+              {report.personalRecords.map((rec, idx) => (
+                <div
+                  key={idx}
+                  className="flex items-center gap-2.5 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-left"
+                >
+                  <span className="text-base" aria-hidden="true">
+                    {rec.icon}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold text-amber-200">
+                      {rec.title}
+                    </p>
+                    <p className="truncate text-[11px] text-amber-100/70">
+                      {rec.detail}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* 1-Tap Focus Reflection Tags */}
+          {report.sessionId && (
+            <div className="mt-3 rounded-2xl border border-white/[0.08] bg-[#141418] p-3">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-white/55">
+                  Session Tag
+                </p>
+                <span className="text-[10px] text-white/40">
+                  {isSavingTag ? "Saving..." : "1-tap journal"}
+                </span>
+              </div>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {SESSION_REFLECTION_TAGS.map((tag) => {
+                  const active = selectedTags.includes(tag.id);
+                  return (
+                    <button
+                      key={tag.id}
+                      type="button"
+                      onClick={() => void handleToggleReflectionTag(tag.id)}
+                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                        active
+                          ? tag.activeClass
+                          : "border-white/10 bg-white/[0.03] text-white/60 hover:border-white/25 hover:text-white"
+                      }`}
+                    >
+                      <span aria-hidden="true">{tag.emoji}</span>
+                      <span>{tag.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Taking a Break Question & Duration Selector */}
           <div className="mt-4 rounded-2xl border border-teal-400/15 bg-[#121519] p-3.5 sm:p-4">

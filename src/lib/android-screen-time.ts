@@ -45,6 +45,14 @@ type ScreenTimePluginInterface = {
   getTodayUsage(options?: {
     windows?: ClosedTimerWindow[];
   }): Promise<NativeTodayUsageResult>;
+  updateWidgetData(options: {
+    todaySeconds: number;
+    goalSeconds: number;
+    streakDays?: number;
+    nextExamLabel?: string;
+    updatedDateKey: string;
+  }): Promise<void>;
+  consumePendingWidgetRoute(): Promise<{ route?: string | null }>;
 };
 
 const ScreenTime = registerPlugin<ScreenTimePluginInterface>("ScreenTime");
@@ -276,4 +284,49 @@ export async function syncAndroidUsageToSupabase(
     setupRequired,
     syncError: error && !setupRequired ? error.message : undefined,
   };
+}
+
+export async function syncAndroidWidgetData(payload: {
+  todaySeconds: number;
+  goalSeconds: number;
+  streakDays?: number;
+  nextExamLabel?: string;
+}): Promise<void> {
+  if (!isAndroidNative()) return;
+  try {
+    const args: {
+      todaySeconds: number;
+      goalSeconds: number;
+      streakDays?: number;
+      nextExamLabel?: string;
+      updatedDateKey: string;
+    } = {
+      todaySeconds: Math.max(0, Math.floor(payload.todaySeconds)),
+      goalSeconds: Math.max(60, Math.floor(payload.goalSeconds)),
+      updatedDateKey: getTodayLocalDateKey(),
+    };
+    if (typeof payload.streakDays === "number") {
+      args.streakDays = Math.max(0, Math.floor(payload.streakDays));
+    }
+    if (typeof payload.nextExamLabel === "string") {
+      args.nextExamLabel = payload.nextExamLabel.slice(0, 80);
+    }
+    await ScreenTime.updateWidgetData(args);
+  } catch {
+    // Ignore native widget update errors
+  }
+}
+
+export async function consumeAndroidWidgetRoute(): Promise<string | null> {
+  if (!isAndroidNative()) return null;
+  try {
+    const res = await ScreenTime.consumePendingWidgetRoute();
+    const route = res?.route;
+    if (typeof route === "string" && route.startsWith("/")) {
+      return route;
+    }
+  } catch {
+    // Ignore plugin unavailable errors
+  }
+  return null;
 }

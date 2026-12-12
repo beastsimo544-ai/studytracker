@@ -7,12 +7,19 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import ChampionQuoteBanner from "@/components/champion-quote-banner";
 import { LiveElapsedText } from "@/components/live-elapsed-text";
 import { useNotifications } from "@/components/notification-provider";
+import { FriendsSkeleton } from "@/components/page-skeletons";
 import ProfileEffectOverlay, {
   ProfileEffectPill,
 } from "@/components/profile-effect-overlay";
 import { ProBadge } from "@/components/pro-gate-badge";
 import { useEffectsDisabled } from "@/components/use-effects-disabled";
 import UserAvatar from "@/components/user-avatar";
+import {
+  FRIEND_CHEER_PRESETS,
+  sendFriendCheer,
+  type FriendCheerPreset,
+} from "@/lib/friend-cheers";
+import { playSubtleCue, triggerHaptic } from "@/lib/haptics-audio";
 
 const ChallengesPanel = dynamic(() => import("@/components/challenges-panel"), {
   ssr: false,
@@ -533,6 +540,10 @@ export default function FriendsPage() {
 
   const [isLoading, setIsLoading] = useState(true);
   const [setupRequired, setSetupRequired] = useState(false);
+  const [cheerPopoverUserId, setCheerPopoverUserId] = useState<string | null>(
+    null
+  );
+  const [isSendingCheer, setIsSendingCheer] = useState(false);
 
   const visibleUserIdsRef = useRef<Set<string>>(new Set());
   const myGroupIdsRef = useRef<Set<number>>(new Set());
@@ -1863,6 +1874,35 @@ export default function FriendsPage() {
   );
   const groupDailyChampion = getDailyChampion(groupLeaderboard);
 
+  const handleSendCheer = async (
+    entry: LeaderboardEntry,
+    preset: FriendCheerPreset
+  ) => {
+    if (!currentUserId || isSendingCheer || entry.is_self) return;
+    setIsSendingCheer(true);
+    const res = await sendFriendCheer({
+      senderId: currentUserId,
+      recipientId: entry.user_id,
+      emoji: preset.emoji,
+      message: preset.message,
+      subject: entry.studying_subject ?? null,
+    });
+    setIsSendingCheer(false);
+    setCheerPopoverUserId(null);
+
+    if (!res.ok) {
+      toast.info("Could not send cheer", res.error);
+      return;
+    }
+
+    triggerHaptic("success");
+    playSubtleCue("cheer");
+    toast.success(
+      `${preset.emoji} Cheered @${entry.username}!`,
+      preset.message
+    );
+  };
+
   const renderLeaderboardCards = (
     entries: LeaderboardEntry[],
     maxPeriodSeconds: number,
@@ -1922,10 +1962,10 @@ export default function FriendsPage() {
         leaderboardPeriod === "today"
           ? entry.today_subjects
           : entry.week_subjects;
-      const relation =
-        allowRemoveFriend && !entry.is_self
-          ? findRelationship(entry.user_id)
-          : undefined;
+      const acceptedFriendRelation = !entry.is_self
+        ? findRelationship(entry.user_id)
+        : undefined;
+      const relation = allowRemoveFriend ? acceptedFriendRelation : undefined;
       const isStudyingNow = Boolean(
         entry.studying_subject && entry.studying_started_at
       );
@@ -1985,6 +2025,23 @@ export default function FriendsPage() {
                   </div>
 
                   <div className="flex shrink-0 items-center gap-1.5 sm:hidden">
+                    {!entry.is_self && acceptedFriendRelation && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCheerPopoverUserId((prev) =>
+                            prev === entry.user_id ? null : entry.user_id
+                          )
+                        }
+                        className={`rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
+                          cheerPopoverUserId === entry.user_id
+                            ? "border-amber-400/45 bg-amber-500/15 text-amber-200"
+                            : "border-white/12 bg-white/[0.03] text-white/80 hover:border-white/25"
+                        }`}
+                      >
+                        🔥 Cheer
+                      </button>
+                    )}
                     <Link
                       href={profileHref}
                       className="rounded-lg border border-white/12 bg-white/[0.03] px-2.5 py-1 text-[11px] font-medium text-white/80 transition hover:border-white/25 hover:text-white"
@@ -2104,6 +2161,24 @@ export default function FriendsPage() {
                 </div>
               </div>
 
+              {!entry.is_self && acceptedFriendRelation && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCheerPopoverUserId((prev) =>
+                      prev === entry.user_id ? null : entry.user_id
+                    )
+                  }
+                  className={`hidden h-8 shrink-0 rounded-lg border px-2.5 text-xs font-medium transition sm:inline-flex sm:items-center ${
+                    cheerPopoverUserId === entry.user_id
+                      ? "border-amber-400/45 bg-amber-500/15 text-amber-200"
+                      : "border-white/12 bg-white/[0.03] text-white/80 hover:border-white/25 hover:text-white"
+                  }`}
+                >
+                  🔥 Cheer
+                </button>
+              )}
+
               <Link
                 href={profileHref}
                 className="hidden h-8 shrink-0 rounded-lg border border-white/12 bg-white/[0.03] px-2.5 text-xs font-medium text-white/80 transition hover:border-white/25 hover:text-white sm:inline-flex sm:items-center"
@@ -2126,6 +2201,28 @@ export default function FriendsPage() {
               )}
             </div>
           </div>
+
+          {!entry.is_self &&
+            acceptedFriendRelation &&
+            cheerPopoverUserId === entry.user_id && (
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5 rounded-xl border border-amber-400/25 bg-[#09090b]/90 px-3 py-2">
+                <span className="mr-1 text-[11px] font-medium text-white/60">
+                  Cheer @{entry.username}:
+                </span>
+                {FRIEND_CHEER_PRESETS.map((preset) => (
+                  <button
+                    key={preset.emoji}
+                    type="button"
+                    disabled={isSendingCheer}
+                    onClick={() => void handleSendCheer(entry, preset)}
+                    className="inline-flex items-center gap-1 rounded-full border border-white/12 bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-white/85 transition hover:border-amber-400/45 hover:bg-amber-500/15 hover:text-amber-100 disabled:opacity-50"
+                  >
+                    <span>{preset.emoji}</span>
+                    <span>{preset.message}</span>
+                  </button>
+                ))}
+              </div>
+            )}
 
           {/* Progress bar */}
           <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/[0.08]">
@@ -2177,13 +2274,7 @@ export default function FriendsPage() {
   };
 
   if (isLoading) {
-    return (
-      <main className="mx-auto w-full max-w-4xl px-4 py-6 sm:px-6 sm:py-10">
-        <div className="rounded-2xl border border-white/[0.08] bg-[#111113] p-8 text-center">
-          <p className="text-sm text-white/55">Loading friends &amp; groups...</p>
-        </div>
-      </main>
-    );
+    return <FriendsSkeleton />;
   }
 
   if (setupRequired) {

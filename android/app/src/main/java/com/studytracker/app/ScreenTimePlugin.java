@@ -6,6 +6,7 @@ import android.app.usage.UsageStats;
 import android.app.usage.UsageStatsManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.net.Uri;
@@ -548,6 +549,74 @@ public class ScreenTimePlugin extends Plugin {
         ret.put("dateKey", dateKey);
         ret.put("totalSeconds", totalSeconds);
         ret.put("apps", appsArray);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void updateWidgetData(PluginCall call) {
+        Context context = getContext();
+        if (context == null) {
+            call.resolve();
+            return;
+        }
+
+        SharedPreferences prefs = context.getSharedPreferences(
+            StudyTrackerWidgetProvider.PREFS_NAME,
+            Context.MODE_PRIVATE
+        );
+        SharedPreferences.Editor editor = prefs.edit();
+
+        Integer todaySeconds = call.getInt("todaySeconds");
+        if (todaySeconds != null) {
+            editor.putLong(StudyTrackerWidgetProvider.KEY_TODAY_SECONDS, Math.max(0L, todaySeconds.longValue()));
+        }
+
+        Integer goalSeconds = call.getInt("goalSeconds");
+        if (goalSeconds != null) {
+            editor.putLong(StudyTrackerWidgetProvider.KEY_GOAL_SECONDS, Math.max(60L, goalSeconds.longValue()));
+        }
+
+        Integer streakDays = call.getInt("streakDays");
+        if (streakDays != null) {
+            editor.putInt(StudyTrackerWidgetProvider.KEY_STREAK_DAYS, Math.max(0, streakDays));
+        }
+
+        String nextExamLabel = call.getString("nextExamLabel");
+        if (nextExamLabel != null) {
+            editor.putString(StudyTrackerWidgetProvider.KEY_NEXT_EXAM, nextExamLabel);
+        }
+
+        String updatedDateKey = call.getString("updatedDateKey");
+        if (updatedDateKey != null) {
+            editor.putString(StudyTrackerWidgetProvider.KEY_UPDATED_DATE, updatedDateKey);
+        }
+
+        editor.apply();
+        StudyTrackerWidgetProvider.triggerUpdate(context);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void consumePendingWidgetRoute(PluginCall call) {
+        Context context = getContext();
+        JSObject ret = new JSObject();
+        if (context == null) {
+            ret.put("route", JSONObject.NULL);
+            call.resolve(ret);
+            return;
+        }
+
+        SharedPreferences prefs = context.getSharedPreferences(
+            StudyTrackerWidgetProvider.PREFS_NAME,
+            Context.MODE_PRIVATE
+        );
+        String route = prefs.getString(StudyTrackerWidgetProvider.KEY_PENDING_ROUTE, null);
+        if (route != null) {
+            prefs.edit().remove(StudyTrackerWidgetProvider.KEY_PENDING_ROUTE).apply();
+            ret.put("route", route);
+        } else {
+            ret.put("route", JSONObject.NULL);
+        }
         call.resolve(ret);
     }
 }

@@ -16,6 +16,7 @@ import { useNotifications } from "@/components/notification-provider";
 import ProfileEffectOverlay, {
   ProfileEffectPill,
 } from "@/components/profile-effect-overlay";
+import { ProfileSkeleton } from "@/components/page-skeletons";
 import { ProBadge, ProChartGate } from "@/components/pro-gate-badge";
 
 const ProfileEffectPicker = dynamic(
@@ -1183,13 +1184,7 @@ function ProfilePageContent() {
   });
 
   if (isLoading) {
-    return (
-      <main className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-10">
-        <div className="rounded-2xl border border-white/[0.08] bg-[#111113] p-8 text-center">
-          <p className="text-sm text-white/55">Loading profile...</p>
-        </div>
-      </main>
-    );
+    return <ProfileSkeleton />;
   }
 
   if (notFound || !profile) {
@@ -2463,15 +2458,7 @@ function ProfilePageContent() {
 
 export default function ProfilePage() {
   return (
-    <Suspense
-      fallback={
-        <main className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-10">
-          <div className="rounded-2xl border border-white/[0.08] bg-[#111113] p-8 text-center">
-            <p className="text-sm text-white/55">Loading profile...</p>
-          </div>
-        </main>
-      }
-    >
+    <Suspense fallback={<ProfileSkeleton />}>
       <ProfilePageContent />
     </Suspense>
   );

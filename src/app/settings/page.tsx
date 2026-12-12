@@ -57,6 +57,14 @@ import {
 } from "@/lib/profile-effects";
 import { exportSessionsToCsv, type CsvSessionRow } from "@/lib/csv-export";
 import {
+  loadHapticsEnabled,
+  loadSoundCuesEnabled,
+  playSubtleCue,
+  saveHapticsEnabled,
+  saveSoundCuesEnabled,
+  triggerHaptic,
+} from "@/lib/haptics-audio";
+import {
   DEFAULT_NOTIFICATION_PREFS,
   getExactAlarmPermissionState,
   getLocalDateKey,
@@ -141,6 +149,8 @@ export default function SettingsPage() {
   const [isPro, setIsPro] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [accentTheme, setAccentTheme] = useState<ProAccentThemeId>("emerald");
+  const [hapticsEnabled, setHapticsEnabled] = useState(true);
+  const [soundCuesEnabled, setSoundCuesEnabled] = useState(true);
 
   const handleSignOut = async () => {
     if (isSigningOut) return;
@@ -311,6 +321,8 @@ export default function SettingsPage() {
         toast.success("Email updated!", user.email ?? "");
       }
       setNotifPrefs(loadNotificationPrefs());
+      setHapticsEnabled(loadHapticsEnabled());
+      setSoundCuesEnabled(loadSoundCuesEnabled());
       setNotifPermission(await getNotificationPermissionState());
       setExactAlarmPerm(await getExactAlarmPermissionState());
       void loadUserBillingProfile(user.id).then((billing) => {
@@ -1533,6 +1545,70 @@ export default function SettingsPage() {
               </button>
             );
           })}
+        </div>
+      </section>
+
+      {/* TOUCH & SOUND FEEDBACK */}
+      <section className="mt-4 rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-6">
+        <h2 className="text-base font-semibold">Touch &amp; Sound Feedback</h2>
+        <p className="mt-0.5 text-xs text-white/50">
+          Subtle haptics on Android/mobile and crisp synthesized tones when starting or finishing sessions.
+        </p>
+
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.07] bg-[#09090b] p-3.5">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-white">Haptic Touch</p>
+              <p className="mt-0.5 text-[11px] text-white/45">
+                Tactile tap feedback on timer &amp; tabs
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={hapticsEnabled}
+              onClick={() => {
+                const next = !hapticsEnabled;
+                setHapticsEnabled(next);
+                saveHapticsEnabled(next);
+                if (next) triggerHaptic("medium");
+              }}
+              className={`inline-flex h-8 shrink-0 items-center rounded-xl border px-3 text-xs font-semibold transition ${
+                hapticsEnabled
+                  ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                  : "border-white/15 bg-[#111113] text-white/60 hover:text-white"
+              }`}
+            >
+              {hapticsEnabled ? "On" : "Off"}
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.07] bg-[#09090b] p-3.5">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-white">UI Sound Cues</p>
+              <p className="mt-0.5 text-[11px] text-white/45">
+                Soft chime on start, finish &amp; cheers
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={soundCuesEnabled}
+              onClick={() => {
+                const next = !soundCuesEnabled;
+                setSoundCuesEnabled(next);
+                saveSoundCuesEnabled(next);
+                if (next) playSubtleCue("start");
+              }}
+              className={`inline-flex h-8 shrink-0 items-center rounded-xl border px-3 text-xs font-semibold transition ${
+                soundCuesEnabled
+                  ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                  : "border-white/15 bg-[#111113] text-white/60 hover:text-white"
+              }`}
+            >
+              {soundCuesEnabled ? "On" : "Off"}
+            </button>
+          </div>
         </div>
       </section>
 

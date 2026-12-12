@@ -64,6 +64,7 @@ for (const androidFile of [
   "android/app/src/main/AndroidManifest.xml",
   "android/app/src/main/java/com/studytracker/app/ScreenTimePlugin.java",
   "android/app/src/main/java/com/studytracker/app/FocusBlockerService.java",
+  "android/app/src/main/java/com/studytracker/app/StudyTrackerWidgetProvider.java",
 ]) {
   assert.ok(fs.existsSync(path.join(root, androidFile)), `Missing Android file: ${androidFile}`);
 }

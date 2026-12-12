@@ -4,6 +4,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { STUDY_TIMER_UPDATED_EVENT } from "@/components/floating-mini-timer";
 import { useNotifications } from "@/components/notification-provider";
 import LiveStudyingFriendsCard from "@/components/live-studying-friends-card";
 
@@ -31,7 +32,10 @@ import {
   startAndroidFocusBlocker,
   stopAndroidFocusBlocker,
   syncAndroidUsageToSupabase,
+  syncAndroidWidgetData,
 } from "@/lib/android-screen-time";
+import { playSubtleCue, triggerHaptic } from "@/lib/haptics-audio";
+import { setLiveTabFavicon } from "@/lib/live-tab-indicator";
 import {
   cancelPomodoroFinishNotification,
   clearOngoingTimerNotification,
@@ -41,6 +45,10 @@ import {
   sendInstantSystemNotification,
   showOngoingTimerNotification,
 } from "@/lib/notifications";
+import {
+  enqueueOfflineSession,
+  isLikelyNetworkError,
+} from "@/lib/offline-session-queue";
 import type { TrackedAppEntry } from "@/lib/screen-time";
 import {
   buildSessionReport,
@@ -52,6 +60,14 @@ import {
   type ScreenTimeBaseline,
   type SessionReportData,
 } from "@/lib/session-report";
+import { detectSessionPersonalRecords } from "@/lib/study-insights";
+import {
+  DEFAULT_STUDY_PRESETS,
+  deleteCustomStudyPreset,
+  loadStudyPresets,
+  saveCustomStudyPreset,
+  type StudyPreset,
+} from "@/lib/study-presets";
 import { resolveSubjectColor } from "@/lib/subject-colors";
 import { sanitizeMultilineText, sanitizeText } from "@/lib/sanitize";
 import { getFastSessionUser, supabase } from "@/lib/supabase";
@@ -60,6 +76,14 @@ import {
   closeTimerWindow,
   openTimerWindow,
 } from "@/lib/timer-windows";
+
+interface DocumentPictureInPictureApi {
+  requestWindow: (options?: {
+    width?: number;
+    height?: number;
+  }) => Promise<Window>;
+  window?: Window | null;
+}
 
 type TimerMode = "stopwatch" | "pomodoro";
 type PomodoroPhase = "focus" | "break";
@@ -286,12 +310,21 @@ async function insertSessionWithOptionalNote(payload: {
   duration: number;
   note: string | null;
   created_at?: string;
-}) {
+}): Promise<{ id: number | null; error: { message: string } | null }> {
   if (payload.note) {
-    const withNote = await supabase.from("study_sessions").insert(payload);
-    if (!withNote.error) return { error: null };
+    const withNote = await supabase
+      .from("study_sessions")
+      .insert(payload)
+      .select("id")
+      .single();
+    if (!withNote.error) {
+      return {
+        id: typeof withNote.data?.id === "number" ? withNote.data.id : null,
+        error: null,
+      };
+    }
     if (!withNote.error.message.includes("note")) {
-      return { error: withNote.error };
+      return { id: null, error: withNote.error };
     }
   }
 
@@ -311,9 +344,17 @@ async function insertSessionWithOptionalNote(payload: {
 
   const withoutNote = await supabase
     .from("study_sessions")
-    .insert(fallbackPayload);
+    .insert(fallbackPayload)
+    .select("id")
+    .single();
 
-  return { error: withoutNote.error };
+  return {
+    id:
+      !withoutNote.error && typeof withoutNote.data?.id === "number"
+        ? withoutNote.data.id
+        : null,
+    error: withoutNote.error,
+  };
 }
 
 export default function TimerPage() {
@@ -371,8 +412,15 @@ export default function TimerPage() {
     null
   );
   const [isPro, setIsPro] = useState(false);
+  const [studyPresets, setStudyPresets] = useState<StudyPreset[]>(
+    DEFAULT_STUDY_PRESETS
+  );
+  const [pipSupported, setPipSupported] = useState(false);
+  const [isPipOpen, setIsPipOpen] = useState(false);
 
   const isSavingRef = useRef(false);
+  const pipWindowRef = useRef<Window | null>(null);
+  const longestPriorSessionSecondsRef = useRef(0);
   const autoCompletingRef = useRef(false);
   const newTaskInputRef = useRef<HTMLInputElement | null>(null);
   const currentUserIdRef = useRef<string | null>(null);
@@ -386,6 +434,7 @@ export default function TimerPage() {
   const dailyGoalCelebratedRef = useRef(false);
   const subjectGoalCelebratedRef = useRef<string | null>(null);
   const isProRef = useRef(false);
+  const subjectTotalsRef = useRef<Record<string, number>>({});
   const liveExtAppsRef = useRef<TrackedAppEntry[]>([]);
   const sessionStartedAtRef = useRef<number | null>(null);
   const sessionBaselineRef = useRef<ScreenTimeBaseline | null>(null);
@@ -393,6 +442,10 @@ export default function TimerPage() {
   useEffect(() => {
     isProRef.current = isPro;
   }, [isPro]);
+
+  useEffect(() => {
+    subjectTotalsRef.current = subjectTotals;
+  }, [subjectTotals]);
 
   useEffect(() => {
     sessionBaselineRef.current = loadSessionBaseline();
@@ -958,10 +1011,16 @@ export default function TimerPage() {
         });
       }
 
-      const querySubject =
+      setStudyPresets(loadStudyPresets(user?.id ?? null));
+
+      const searchParams =
         typeof window !== "undefined"
-          ? new URLSearchParams(window.location.search).get("subject")?.trim() || ""
-          : "";
+          ? new URLSearchParams(window.location.search)
+          : null;
+      const querySubject = searchParams?.get("subject")?.trim() || "";
+      if (searchParams?.get("focus") === "1") {
+        setIsMinimalFocus(true);
+      }
 
       const publicSubjects = ["Study", "Deep Work", "Reading", "Other"];
 
@@ -1021,11 +1080,13 @@ export default function TimerPage() {
 
       if (!allSessRes.error && Array.isArray(allSessRes.data)) {
         let summedToday = 0;
+        let maxPriorDuration = 0;
         const totals: Record<string, number> = {};
         const todayTotals: Record<string, number> = {};
 
         for (const row of allSessRes.data) {
           const dur = Math.max(0, Number(row.duration) || 0);
+          if (dur > maxPriorDuration) maxPriorDuration = dur;
           const subj = typeof row.subject === "string" ? row.subject : "";
           if (subj) {
             totals[subj] = (totals[subj] || 0) + dur;
@@ -1041,6 +1102,7 @@ export default function TimerPage() {
           }
         }
 
+        longestPriorSessionSecondsRef.current = maxPriorDuration;
         setTodayPriorSeconds(summedToday);
         setSubjectTotals(totals);
         setTodaySubjectTotals(todayTotals);
@@ -1225,6 +1287,7 @@ export default function TimerPage() {
       timerMode === "stopwatch"
     ) {
       localStorage.removeItem("studyTimer");
+      window.dispatchEvent(new CustomEvent(STUDY_TIMER_UPDATED_EVENT));
       return;
     }
 
@@ -1249,6 +1312,7 @@ export default function TimerPage() {
         selectedSubject,
       })
     );
+    window.dispatchEvent(new CustomEvent(STUDY_TIMER_UPDATED_EVENT));
   }, [
     timerMode,
     pomodoroPhase,
@@ -1360,15 +1424,31 @@ export default function TimerPage() {
         } = await supabase.auth.getUser();
 
         if (user && finishedSubject && completedDurationSeconds > 0) {
-          const { error } = await insertSessionWithOptionalNote({
-            subject: finishedSubject,
-            duration: completedDurationSeconds,
-            user_id: user.id,
-            note: finishedNote,
-            created_at: locked.createdAtIso,
-          });
+          const priorLongest = longestPriorSessionSecondsRef.current;
+          const priorSubSecs = subjectTotalsRef.current[finishedSubject] || 0;
+          const { id: insertedSessionId, error } =
+            await insertSessionWithOptionalNote({
+              subject: finishedSubject,
+              duration: completedDurationSeconds,
+              user_id: user.id,
+              note: finishedNote,
+              created_at: locked.createdAtIso,
+            });
 
-          if (!error) {
+          const savedOffline = Boolean(error && isLikelyNetworkError(error));
+          if (savedOffline) {
+            enqueueOfflineSession({
+              user_id: user.id,
+              subject: finishedSubject,
+              duration: completedDurationSeconds,
+              note: finishedNote,
+              created_at: locked.createdAtIso,
+            });
+          }
+
+          if (!error || savedOffline) {
+            triggerHaptic("success");
+            playSubtleCue("complete");
             const finishedAt = Date.now();
             closeTimerWindow(finishedAt);
             if (typeof window !== "undefined") {
@@ -1378,33 +1458,41 @@ export default function TimerPage() {
               );
             }
 
+            if (completedDurationSeconds > longestPriorSessionSecondsRef.current) {
+              longestPriorSessionSecondsRef.current = completedDurationSeconds;
+            }
+
             let report: SessionReportData | null = null;
-            try {
-              report = await buildSessionReport({
-                userId: user.id,
-                subject: finishedSubject,
-                subjectColor: finishedColor,
-                durationSeconds: completedDurationSeconds,
-                mode: "pomodoro",
-                pomodoroMinutes: focusMinutes,
-                note: finishedNote,
-                baseline: sessionBaselineRef.current,
-                liveExtApps: liveExtAppsRef.current,
-                isPomodoroBreakNext: true,
-                breakMinutes,
-                trackDistractions: isProRef.current,
-                sessionCreatedAtIso: locked.createdAtIso,
-              });
-            } catch (reportErr) {
-              console.warn("Could not build session report:", reportErr);
+            if (!savedOffline) {
+              try {
+                report = await buildSessionReport({
+                  userId: user.id,
+                  subject: finishedSubject,
+                  subjectColor: finishedColor,
+                  durationSeconds: completedDurationSeconds,
+                  mode: "pomodoro",
+                  pomodoroMinutes: focusMinutes,
+                  note: finishedNote,
+                  baseline: sessionBaselineRef.current,
+                  liveExtApps: liveExtAppsRef.current,
+                  isPomodoroBreakNext: true,
+                  breakMinutes,
+                  trackDistractions: isProRef.current,
+                  sessionCreatedAtIso: locked.createdAtIso,
+                });
+              } catch (reportErr) {
+                console.warn("Could not build session report:", reportErr);
+              }
             }
 
             sessionBaselineRef.current = null;
             clearSessionBaseline();
 
-            const msg = locked.isStartDayToday
-              ? `Focus block complete (${focusMinutes}m saved)! Time for a ${breakMinutes}m break.`
-              : `Focus block complete (${focusMinutes}m saved to ${locked.startDayLabel})! Time for a ${breakMinutes}m break.`;
+            const msg = savedOffline
+              ? `Focus block (${focusMinutes}m) queued offline — will sync automatically.`
+              : locked.isStartDayToday
+                ? `Focus block complete (${focusMinutes}m saved)! Time for a ${breakMinutes}m break.`
+                : `Focus block complete (${focusMinutes}m saved to ${locked.startDayLabel})! Time for a ${breakMinutes}m break.`;
             setStatusBanner(msg);
 
             if (finishedSubject) {
@@ -1422,21 +1510,40 @@ export default function TimerPage() {
               }
             }
 
+            const records = detectSessionPersonalRecords({
+              durationSeconds: completedDurationSeconds,
+              subject: finishedSubject,
+              priorLongestSeconds: priorLongest,
+              priorSubjectSeconds: priorSubSecs,
+              goalPercentBefore: report?.goalPercentBefore ?? 0,
+              goalPercentAfter: report?.goalPercentAfter ?? 0,
+            });
+
             if (report) {
               setTodayPriorSeconds(report.todayStudySeconds);
               setDailyGoalMinutes(
                 Math.max(1, Math.round(report.dailyGoalSeconds / 60))
               );
-              setSessionReport(report);
+              setSessionReport({
+                ...report,
+                sessionId: insertedSessionId,
+                personalRecords: records,
+              });
+              void syncAndroidWidgetData({
+                todaySeconds: report.todayStudySeconds,
+                goalSeconds: report.dailyGoalSeconds,
+              });
             } else {
               if (locked.isStartDayToday) {
                 setTodayPriorSeconds((prev) => prev + completedDurationSeconds);
               }
               toast.success(
-                "🍅 Focus Block Saved!",
-                locked.isStartDayToday
-                  ? `Take a ${breakMinutes}m break.`
-                  : `Saved to ${locked.startDayLabel} · Take a ${breakMinutes}m break.`
+                savedOffline ? "🍅 Focus Saved Offline!" : "🍅 Focus Block Saved!",
+                savedOffline
+                  ? "Will sync automatically when back online."
+                  : locked.isStartDayToday
+                    ? `Take a ${breakMinutes}m break.`
+                    : `Saved to ${locked.startDayLabel} · Take a ${breakMinutes}m break.`
               );
             }
 
@@ -1459,8 +1566,10 @@ export default function TimerPage() {
               }
             }
 
-            await checkNewAchievements();
-          } else {
+            if (!savedOffline) {
+              await checkNewAchievements();
+            }
+          } else if (error) {
             setStatusBanner(
               `Focus block complete! Could not auto-save session: ${error.message}`
             );
@@ -1591,6 +1700,8 @@ export default function TimerPage() {
       return;
     if (timerMode === "stopwatch" && !selectedSubject) return;
 
+    triggerHaptic("light");
+    playSubtleCue("start");
     setStatusBanner("");
     const now = Date.now();
     const isFreshFocusStart =
@@ -1665,6 +1776,8 @@ export default function TimerPage() {
 
   const pauseTimer = () => {
     if (startedAt === null) return;
+    triggerHaptic("light");
+    playSubtleCue("pause");
     const totalMs = accumulatedMs + Math.max(0, Date.now() - startedAt);
     setAccumulatedMs(totalMs);
     setStartedAt(null);
@@ -1686,6 +1799,7 @@ export default function TimerPage() {
     clearSessionBaseline();
     if (timerMode === "stopwatch") {
       localStorage.removeItem("studyTimer");
+      window.dispatchEvent(new CustomEvent(STUDY_TIMER_UPDATED_EVENT));
     }
     clearOngoingTimerNotification();
     cancelPomodoroFinishNotification();
@@ -1782,21 +1896,51 @@ export default function TimerPage() {
       const cleanedNote = activeTask
         ? sanitizeMultilineText(activeTask.text, 500) || null
         : null;
-      const { error } = await insertSessionWithOptionalNote({
-        subject: cleanedSubject,
-        duration: finalSeconds,
-        user_id: user.id,
-        note: cleanedNote,
-        created_at: locked.createdAtIso,
-      });
+      const priorLongest = longestPriorSessionSecondsRef.current;
+      const priorSubSecs = subjectTotals[finishedSubject] || 0;
+      const goalSecs = Math.max(60, dailyGoalMinutes * 60);
+      const goalPctBefore = Math.min(
+        100,
+        Math.round((todayPriorSeconds / goalSecs) * 100)
+      );
+      const goalPctAfter = Math.min(
+        100,
+        Math.round(((todayPriorSeconds + finalSeconds) / goalSecs) * 100)
+      );
 
-      if (error) {
+      const { id: insertedSessionId, error } =
+        await insertSessionWithOptionalNote({
+          subject: cleanedSubject,
+          duration: finalSeconds,
+          user_id: user.id,
+          note: cleanedNote,
+          created_at: locked.createdAtIso,
+        });
+
+      const savedOffline = Boolean(error && isLikelyNetworkError(error));
+      if (savedOffline) {
+        enqueueOfflineSession({
+          user_id: user.id,
+          subject: cleanedSubject,
+          duration: finalSeconds,
+          note: cleanedNote,
+          created_at: locked.createdAtIso,
+        });
+      } else if (error) {
         console.error(error);
+        triggerHaptic("warning");
         toast.error(
           "Could not save session",
           "Your elapsed time is kept — please try again."
         );
         return;
+      }
+
+      triggerHaptic("success");
+      playSubtleCue(goalPctBefore < 100 && goalPctAfter >= 100 ? "goal" : "complete");
+
+      if (finalSeconds > longestPriorSessionSecondsRef.current) {
+        longestPriorSessionSecondsRef.current = finalSeconds;
       }
 
       const finishedAt = Date.now();
@@ -1815,31 +1959,36 @@ export default function TimerPage() {
       setSeconds(0);
       if (timerMode === "stopwatch") {
         localStorage.removeItem("studyTimer");
+        window.dispatchEvent(new CustomEvent(STUDY_TIMER_UPDATED_EVENT));
       }
 
       setStatusBanner(
-        locked.isStartDayToday
-          ? "Study session saved!"
-          : `Study session saved to ${locked.startDayLabel}!`
+        savedOffline
+          ? "Saved offline! Will sync automatically when connected."
+          : locked.isStartDayToday
+            ? "Study session saved!"
+            : `Study session saved to ${locked.startDayLabel}!`
       );
 
       let report: SessionReportData | null = null;
-      try {
-        report = await buildSessionReport({
-          userId: user.id,
-          subject: finishedSubject,
-          subjectColor: finishedColor,
-          durationSeconds: finalSeconds,
-          mode: finishedMode,
-          pomodoroMinutes: finishedPomodoroMinutes,
-          note: cleanedNote,
-          baseline: sessionBaselineRef.current,
-          liveExtApps: liveExtAppsRef.current,
-          trackDistractions: isProRef.current,
-          sessionCreatedAtIso: locked.createdAtIso,
-        });
-      } catch (reportErr) {
-        console.warn("Could not build session report:", reportErr);
+      if (!savedOffline) {
+        try {
+          report = await buildSessionReport({
+            userId: user.id,
+            subject: finishedSubject,
+            subjectColor: finishedColor,
+            durationSeconds: finalSeconds,
+            mode: finishedMode,
+            pomodoroMinutes: finishedPomodoroMinutes,
+            note: cleanedNote,
+            baseline: sessionBaselineRef.current,
+            liveExtApps: liveExtAppsRef.current,
+            trackDistractions: isProRef.current,
+            sessionCreatedAtIso: locked.createdAtIso,
+          });
+        } catch (reportErr) {
+          console.warn("Could not build session report:", reportErr);
+        }
       }
 
       sessionBaselineRef.current = null;
@@ -1858,25 +2007,91 @@ export default function TimerPage() {
         }
       }
 
+      const records = detectSessionPersonalRecords({
+        durationSeconds: finalSeconds,
+        subject: finishedSubject,
+        priorLongestSeconds: priorLongest,
+        priorSubjectSeconds: priorSubSecs,
+        goalPercentBefore: report?.goalPercentBefore ?? goalPctBefore,
+        goalPercentAfter: report?.goalPercentAfter ?? goalPctAfter,
+      });
+
       if (report) {
         setTodayPriorSeconds(report.todayStudySeconds);
         setDailyGoalMinutes(
           Math.max(1, Math.round(report.dailyGoalSeconds / 60))
         );
-        setSessionReport(report);
+        setSessionReport({
+          ...report,
+          sessionId: insertedSessionId,
+          personalRecords: records,
+        });
+        void syncAndroidWidgetData({
+          todaySeconds: report.todayStudySeconds,
+          goalSeconds: report.dailyGoalSeconds,
+        });
       } else {
         if (locked.isStartDayToday) {
           setTodayPriorSeconds((prev) => prev + finalSeconds);
         }
         toast.success(
-          locked.isStartDayToday
-            ? "Study session saved!"
-            : `Study session locked to ${locked.startDayLabel}!`,
+          savedOffline
+            ? "Saved offline — auto-sync pending"
+            : locked.isStartDayToday
+              ? "Study session saved!"
+              : `Study session locked to ${locked.startDayLabel}!`,
           `${finishedSubject} · ${formatTime(finalSeconds)}`
         );
+        if (savedOffline) {
+          setSessionReport({
+            subject: finishedSubject,
+            subjectColor: finishedColor,
+            durationSeconds: finalSeconds,
+            mode: finishedMode,
+            pomodoroMinutes: finishedPomodoroMinutes,
+            note: cleanedNote,
+            completedAtIso: locked.createdAtIso,
+            sessionsTodayCount: 1,
+            todayStudySeconds: todayPriorSeconds + finalSeconds,
+            beforeSessionStudySeconds: todayPriorSeconds,
+            dailyGoalSeconds: goalSecs,
+            goalPercentBefore: goalPctBefore,
+            goalPercentAfter: goalPctAfter,
+            goalDeltaPercent: Math.max(0, goalPctAfter - goalPctBefore),
+            remainingGoalSeconds: Math.max(
+              0,
+              goalSecs - (todayPriorSeconds + finalSeconds)
+            ),
+            overGoalSeconds: Math.max(
+              0,
+              todayPriorSeconds + finalSeconds - goalSecs
+            ),
+            distractionTracked: false,
+            sessionDistractingSeconds: 0,
+            todayDistractingSeconds: 0,
+            pureFocusSeconds: finalSeconds,
+            focusPurityPercent: 100,
+            topDistractions: [],
+            grade: {
+              code: "A",
+              label: "Saved Offline",
+              accentColor: "#f59e0b",
+              badgeClass: "border-amber-500/35 bg-amber-500/15 text-amber-200",
+              ringColor: "#f59e0b",
+              summaryLine:
+                "Session safely stored locally and will sync as soon as you're back online.",
+            },
+            isPomodoroBreakNext: false,
+            breakMinutes: 5,
+            queuedOffline: true,
+            personalRecords: records,
+          });
+        }
       }
 
-      await checkNewAchievements();
+      if (!savedOffline) {
+        await checkNewAchievements();
+      }
     } finally {
       isSavingRef.current = false;
       setIsSaving(false);
@@ -1942,21 +2157,23 @@ export default function TimerPage() {
   ]);
 
   useEffect(() => {
-    const label =
-      timerMode === "pomodoro" && pomodoroPhase === "break"
-        ? "Break"
-        : selectedSubject || "Study";
+    const isBreak = timerMode === "pomodoro" && pomodoroPhase === "break";
+    const label = isBreak ? "Break" : selectedSubject || "Study";
 
     if (isRunning) {
       document.title = `${formatTime(displaySeconds)} - ${label}`;
+      setLiveTabFavicon(isBreak ? "break" : "studying");
     } else if (seconds > 0) {
       document.title = `${formatTime(displaySeconds)} - Paused`;
+      setLiveTabFavicon("paused");
     } else {
       document.title = "StudyTracker";
+      setLiveTabFavicon("idle");
     }
 
     return () => {
       document.title = "StudyTracker";
+      setLiveTabFavicon("idle");
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
@@ -1980,6 +2197,257 @@ export default function TimerPage() {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isMinimalFocus]);
+
+  useEffect(() => {
+    let active = true;
+    const detectPip = async () => {
+      await Promise.resolve();
+      if (!active || typeof window === "undefined") return;
+      if (!isAndroidNative() && "documentPictureInPicture" in window) {
+        setPipSupported(true);
+      }
+    };
+    void detectPip();
+    return () => {
+      active = false;
+      if (pipWindowRef.current && !pipWindowRef.current.closed) {
+        pipWindowRef.current.close();
+      }
+    };
+  }, []);
+
+  const timerShortcutsRef = useRef({
+    isRunning: false,
+    hasSubject: false,
+    start: () => {},
+    pause: () => {},
+    toggleFocus: () => {},
+    togglePip: () => {},
+    finish: () => {},
+    canFinish: false,
+  });
+
+  const syncPipDom = useCallback(
+    (
+      pipWin: Window,
+      clockText: string,
+      running: boolean,
+      subj: string,
+      dotColor: string,
+      canSave: boolean
+    ) => {
+      const doc = pipWin.document;
+      const clockEl = doc.getElementById("st-pip-clock");
+      const subjEl = doc.getElementById("st-pip-subject");
+      const dotEl = doc.getElementById("st-pip-dot");
+      const toggleBtn = doc.getElementById(
+        "st-pip-toggle"
+      ) as HTMLButtonElement | null;
+      const finishBtn = doc.getElementById(
+        "st-pip-finish"
+      ) as HTMLButtonElement | null;
+
+      if (clockEl) clockEl.textContent = clockText;
+      if (subjEl) subjEl.textContent = subj;
+      if (dotEl) dotEl.style.backgroundColor = dotColor;
+      if (toggleBtn) toggleBtn.textContent = running ? "Pause" : "Start";
+      if (finishBtn) finishBtn.disabled = !canSave;
+    },
+    []
+  );
+
+  const togglePipWindow = useCallback(async () => {
+    if (typeof window === "undefined") return;
+    const pipApi = (
+      window as unknown as {
+        documentPictureInPicture?: DocumentPictureInPictureApi;
+      }
+    ).documentPictureInPicture;
+    if (!pipApi) return;
+
+    if (pipWindowRef.current && !pipWindowRef.current.closed) {
+      pipWindowRef.current.close();
+      pipWindowRef.current = null;
+      setIsPipOpen(false);
+      return;
+    }
+
+    try {
+      const pipWin = await pipApi.requestWindow({ width: 296, height: 156 });
+      pipWindowRef.current = pipWin;
+      setIsPipOpen(true);
+
+      const doc = pipWin.document;
+      doc.title = "StudyTracker Mini Timer";
+      doc.body.style.margin = "0";
+      doc.body.style.padding = "14px";
+      doc.body.style.background = "#09090b";
+      doc.body.style.color = "#f4f4f5";
+      doc.body.style.fontFamily =
+        "system-ui, -apple-system, BlinkMacSystemFont, sans-serif";
+      doc.body.style.display = "flex";
+      doc.body.style.flexDirection = "column";
+      doc.body.style.justifyContent = "space-between";
+      doc.body.style.height = "100vh";
+      doc.body.style.boxSizing = "border-box";
+
+      doc.body.innerHTML = `
+        <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+          <span id="st-pip-dot" style="width:9px;height:9px;border-radius:999px;flex-shrink:0;background:#10b981;"></span>
+          <span id="st-pip-subject" style="font-size:12px;font-weight:600;color:#e4e4e7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Study</span>
+        </div>
+        <div id="st-pip-clock" style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:34px;font-weight:700;letter-spacing:-0.02em;font-variant-numeric:tabular-nums;color:#ffffff;">00:00</div>
+        <div style="display:flex;gap:8px;">
+          <button id="st-pip-toggle" style="flex:1;height:32px;border-radius:10px;border:none;background:#ffffff;color:#09090b;font-size:12px;font-weight:700;cursor:pointer;">Start</button>
+          <button id="st-pip-finish" style="height:32px;padding:0 12px;border-radius:10px;border:1px solid rgba(255,255,255,0.2);background:transparent;color:#f4f4f5;font-size:12px;font-weight:600;cursor:pointer;">Finish</button>
+        </div>
+      `;
+
+      doc.getElementById("st-pip-toggle")?.addEventListener("click", () => {
+        if (timerShortcutsRef.current.isRunning) {
+          timerShortcutsRef.current.pause();
+        } else {
+          timerShortcutsRef.current.start();
+        }
+      });
+      doc.getElementById("st-pip-finish")?.addEventListener("click", () => {
+        timerShortcutsRef.current.finish();
+      });
+      pipWin.addEventListener("pagehide", () => {
+        pipWindowRef.current = null;
+        setIsPipOpen(false);
+      });
+
+      syncPipDom(
+        pipWin,
+        formatTime(displaySeconds),
+        isRunning,
+        timerMode === "pomodoro" && pomodoroPhase === "break"
+          ? "Break"
+          : selectedSubject || "Study",
+        selectedColor,
+        seconds > 0 && Boolean(selectedSubject) && !isSaving
+      );
+    } catch {
+      setIsPipOpen(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    timerShortcutsRef.current = {
+      isRunning,
+      hasSubject: Boolean(selectedSubject) || (timerMode === "pomodoro" && pomodoroPhase === "break"),
+      start: startTimer,
+      pause: pauseTimer,
+      toggleFocus: () => setIsMinimalFocus((prev) => !prev),
+      togglePip: () => {
+        void togglePipWindow();
+      },
+      finish: () => {
+        void finishSession();
+      },
+      canFinish:
+        seconds > 0 &&
+        Boolean(selectedSubject) &&
+        !isSaving &&
+        !(timerMode === "pomodoro" && pomodoroPhase === "break"),
+    };
+
+    const pipWin = pipWindowRef.current;
+    if (pipWin && !pipWin.closed) {
+      syncPipDom(
+        pipWin,
+        formatTime(displaySeconds),
+        isRunning,
+        timerMode === "pomodoro" && pomodoroPhase === "break"
+          ? "Break"
+          : selectedSubject || "Study",
+        selectedColor,
+        seconds > 0 && Boolean(selectedSubject) && !isSaving
+      );
+    }
+  });
+
+  useEffect(() => {
+    const handleGlobalShortcuts = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (event.code === "Space") {
+        event.preventDefault();
+        if (timerShortcutsRef.current.isRunning) {
+          timerShortcutsRef.current.pause();
+        } else if (timerShortcutsRef.current.hasSubject) {
+          timerShortcutsRef.current.start();
+        }
+      } else if (event.key.toLowerCase() === "f") {
+        event.preventDefault();
+        timerShortcutsRef.current.toggleFocus();
+      } else if (event.key.toLowerCase() === "p" && pipSupported) {
+        event.preventDefault();
+        timerShortcutsRef.current.togglePip();
+      }
+    };
+
+    window.addEventListener("keydown", handleGlobalShortcuts);
+    return () => window.removeEventListener("keydown", handleGlobalShortcuts);
+  }, [pipSupported]);
+
+  const handleApplyStudyPreset = (item: StudyPreset) => {
+    if (hasSessionProgress) return;
+    triggerHaptic("light");
+    setPomodoroPhase("focus");
+    setTimerMode(item.timerMode);
+    if (item.timerMode === "pomodoro") {
+      setFocusMinutes(item.focusMinutes);
+      setBreakMinutes(item.breakMinutes);
+      if (item.focusMinutes === 25 && item.breakMinutes === 5) {
+        setPreset("25-5");
+      } else if (item.focusMinutes === 50 && item.breakMinutes === 10) {
+        setPreset("50-10");
+      } else {
+        setPreset("custom");
+      }
+    }
+    if (item.subject && subjects.includes(item.subject)) {
+      setSelectedSubject(item.subject);
+    }
+    setStatusBanner(`Preset "${item.name}" applied`);
+  };
+
+  const handleSaveCurrentPreset = () => {
+    if (hasSessionProgress) return;
+    const defaultLabel =
+      timerMode === "pomodoro"
+        ? `${selectedSubject ? `${selectedSubject} ` : ""}${focusMinutes}/${breakMinutes}`
+        : `${selectedSubject || "Flow"} Stopwatch`;
+    const nextList = saveCustomStudyPreset(currentUserId, {
+      name: defaultLabel.slice(0, 28),
+      emoji: timerMode === "pomodoro" ? "🍅" : "⚡",
+      timerMode,
+      focusMinutes,
+      breakMinutes,
+      subject: selectedSubject || null,
+    });
+    setStudyPresets(nextList);
+    triggerHaptic("success");
+    toast.success("Study preset pinned!", defaultLabel);
+  };
+
+  const handleDeleteStudyPreset = (id: string) => {
+    const nextList = deleteCustomStudyPreset(currentUserId, id);
+    setStudyPresets(nextList);
+  };
 
   const toggleTodoDrawer = () => {
     setIsTodoOpen((prev) => {
@@ -2412,7 +2880,23 @@ export default function TimerPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {pipSupported && (
+            <button
+              type="button"
+              onClick={() => void togglePipWindow()}
+              title="Pop out always-on-top mini timer (Shortcut: P)"
+              className={`hidden h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition md:inline-flex ${
+                isPipOpen
+                  ? "border-emerald-400/45 bg-emerald-500/15 text-emerald-200"
+                  : "border-white/12 bg-[#111113] text-white/80 hover:border-white/25 hover:text-white"
+              }`}
+            >
+              <span aria-hidden="true">⧉</span>
+              <span>{isPipOpen ? "Close Pop-Out" : "Pop Out"}</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={enterMinimalFocus}
@@ -2462,6 +2946,50 @@ export default function TimerPage() {
           {statusBanner}
         </div>
       )}
+
+      {/* One-Tap Study Presets Strip */}
+      <div className="mt-4 flex flex-wrap items-center gap-1.5">
+        {studyPresets.map((item) => (
+          <div key={item.id} className="inline-flex items-center">
+            <button
+              type="button"
+              disabled={hasSessionProgress}
+              onClick={() => handleApplyStudyPreset(item)}
+              className={`inline-flex h-8 items-center gap-1.5 border border-white/10 bg-[#111113] px-2.5 text-[11px] font-medium text-white/75 transition hover:border-white/25 hover:text-white disabled:cursor-not-allowed disabled:opacity-45 ${
+                item.isBuiltIn ? "rounded-xl" : "rounded-l-xl border-r-0"
+              }`}
+            >
+              <span aria-hidden="true">{item.emoji}</span>
+              <span>{item.name}</span>
+              {item.timerMode === "pomodoro" && (
+                <span className="font-mono text-[10px] text-white/45">
+                  {item.focusMinutes}/{item.breakMinutes}
+                </span>
+              )}
+            </button>
+            {!item.isBuiltIn && (
+              <button
+                type="button"
+                disabled={hasSessionProgress}
+                onClick={() => handleDeleteStudyPreset(item.id)}
+                aria-label={`Remove ${item.name} preset`}
+                className="inline-flex h-8 items-center rounded-r-xl border border-white/10 bg-[#111113] px-1.5 text-[11px] text-white/40 transition hover:text-rose-300 disabled:opacity-45"
+              >
+                &times;
+              </button>
+            )}
+          </div>
+        ))}
+        <button
+          type="button"
+          disabled={hasSessionProgress}
+          onClick={handleSaveCurrentPreset}
+          title="Pin current mode & subject as a 1-tap preset"
+          className="inline-flex h-8 items-center gap-1 rounded-xl border border-dashed border-white/15 px-2.5 text-[11px] font-medium text-white/55 transition hover:border-white/30 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <span>+ Save Preset</span>
+        </button>
+      </div>
 
       {/* Main Timer Card (Fits cleanly on 1 mobile screen without scrolling) */}
       <div className="mt-5 rounded-3xl border border-white/[0.08] bg-[#111113] p-4 sm:mt-6 sm:p-8">
@@ -3185,6 +3713,19 @@ export default function TimerPage() {
             </button>
           )}
         </div>
+
+        <p className="mt-4 hidden text-center text-[11px] text-white/35 md:block">
+          Shortcuts: <span className="font-mono text-white/55">Space</span> Start/Pause ·{" "}
+          <span className="font-mono text-white/55">F</span> Focus Mode
+          {pipSupported && (
+            <>
+              {" · "}
+              <span className="font-mono text-white/55">P</span> Pop Out
+            </>
+          )}
+          {" · "}
+          <span className="font-mono text-white/55">⌘K</span> Jump
+        </p>
       </div>
       <LiveStudyingFriendsCard userId={currentUserId} />
       <FocusSoundscapeMixer isPro={isPro} />

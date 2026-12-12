@@ -30,7 +30,17 @@ const BreakCountdownPill = dynamic(
     ),
   { ssr: false }
 );
+const FloatingMiniTimer = dynamic(
+  () => import("@/components/floating-mini-timer"),
+  { ssr: false }
+);
 import { evaluateAchievements } from "@/lib/achievements";
+import {
+  consumeAndroidWidgetRoute,
+  isAndroidNative,
+} from "@/lib/android-screen-time";
+import { playSubtleCue, triggerHaptic } from "@/lib/haptics-audio";
+import { flushOfflineSessionQueue } from "@/lib/offline-session-queue";
 import {
   analyzeExamFocusCheck,
   formatFocusCheckDuration,
@@ -2466,12 +2476,68 @@ export default function NotificationProvider({
                 void announceCompletedReferralRewards(uid, [row]);
               }
             }
+          )
+          .on(
+            "postgres_changes",
+            {
+              event: "INSERT",
+              schema: "public",
+              table: "friend_cheers",
+              filter: `recipient_id=eq.${uid}`,
+            },
+            async (payload) => {
+              if (isUnmounted || gen !== setupGeneration) return;
+              const row = payload.new as {
+                id: number;
+                sender_id: string;
+                emoji?: string;
+                message?: string;
+                subject?: string | null;
+              };
+              let senderName = friendUsernamesRef.current[row.sender_id];
+              if (!senderName) {
+                const { data: senderProfile } = await supabase
+                  .from("profiles")
+                  .select("username")
+                  .eq("user_id", row.sender_id)
+                  .maybeSingle();
+                senderName = senderProfile?.username || "A friend";
+                friendUsernamesRef.current[row.sender_id] = senderName;
+              }
+              if (isUnmounted || gen !== setupGeneration) return;
+              const emoji = row.emoji || "🔥";
+              const msg = row.message || "Cheered your study session!";
+              const title = `${emoji} @${senderName} cheered you!`;
+              const body = row.subject ? `${msg} (${row.subject})` : msg;
+
+              triggerHaptic("success");
+              playSubtleCue("cheer");
+              pushToast("friend_live", title, body, "/friends");
+              upsertNotification(uid, {
+                id: `cheer_${row.id}`,
+                icon: emoji,
+                title,
+                body,
+                href: "/friends",
+              });
+              sendInstantSystemNotification({ title, body });
+            }
           );
 
         realtimeChannel = baseChannel.subscribe();
       };
 
       await subscribeRealtimeChannel();
+
+      void flushOfflineSessionQueue(uid).then((res) => {
+        if (res.syncedCount > 0 && !isUnmounted && gen === setupGeneration) {
+          pushToast(
+            "success",
+            `Synced ${res.syncedCount} offline ${res.syncedCount === 1 ? "session" : "sessions"}!`,
+            "Your study progress is now saved to your account."
+          );
+        }
+      });
 
       // Lightweight fallback check every 45s while app is open in foreground
       friendLivePollInterval = window.setInterval(() => {
@@ -2576,6 +2642,65 @@ export default function NotificationProvider({
     upsertNotification,
   ]);
 
+  // Offline session queue auto-sync on reconnect / resume
+  useEffect(() => {
+    const tryFlushOfflineQueue = async () => {
+      const uid = userIdRef.current;
+      if (!uid) return;
+      const res = await flushOfflineSessionQueue(uid);
+      if (res.syncedCount > 0) {
+        pushToast(
+          "success",
+          `Synced ${res.syncedCount} offline ${res.syncedCount === 1 ? "session" : "sessions"}!`,
+          "Your study history is up to date."
+        );
+        await checkNewAchievements();
+      }
+    };
+
+    const handleOnline = () => {
+      void tryFlushOfflineQueue();
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void tryFlushOfflineQueue();
+      }
+    };
+
+    window.addEventListener("online", handleOnline);
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, [pushToast, checkNewAchievements]);
+
+  // Android Home-Screen Widget deep-link route consumer
+  useEffect(() => {
+    if (!isAndroidNative()) return;
+    let active = true;
+
+    const checkPendingWidgetRoute = async () => {
+      const route = await consumeAndroidWidgetRoute();
+      if (active && route) {
+        router.push(route);
+      }
+    };
+
+    void checkPendingWidgetRoute();
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void checkPendingWidgetRoute();
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => {
+      active = false;
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, [router]);
+
   const unreadCount = useMemo(
     () => notifications.filter((n) => !n.read).length,
     [notifications]
@@ -2639,6 +2764,8 @@ export default function NotificationProvider({
           onCancel={cancelBreakAlarm}
         />
       )}
+
+      <FloatingMiniTimer />
 
       {breakAlarm?.status === "ringing" && (
         <BreakAlarmOverlay

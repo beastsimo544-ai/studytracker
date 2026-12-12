@@ -65,6 +65,9 @@ export type SessionReportData = {
   grade: SessionGrade;
   isPomodoroBreakNext: boolean;
   breakMinutes: number;
+  sessionId?: number | null;
+  personalRecords?: Array<{ icon: string; title: string; detail: string }>;
+  queuedOffline?: boolean;
 };
 
 export function formatReportDuration(totalSeconds: number): string {

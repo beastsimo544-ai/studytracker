@@ -13,6 +13,7 @@ import {
   GOAL_COLOR_SCALE_SWATCHES,
 } from "@/lib/goal-color";
 import { useNotifications } from "@/components/notification-provider";
+import { DashboardSkeleton } from "@/components/page-skeletons";
 import {
   ProBadge,
   ProChartGate,
@@ -22,6 +23,12 @@ import ReferralHubCard from "@/components/referral-hub-card";
 import ScreenTimeCard from "@/components/screen-time-card";
 import StudyHeatmap from "@/components/study-heatmap";
 import StudyHoursByDayChart from "@/components/study-hours-by-day-chart";
+import { syncAndroidWidgetData } from "@/lib/android-screen-time";
+import { triggerHaptic } from "@/lib/haptics-audio";
+import {
+  computeExamReadinessForecast,
+  computePersonalRecords,
+} from "@/lib/study-insights";
 
 const ProfileEffectPicker = dynamic(
   () => import("@/components/profile-effect-picker"),
@@ -574,6 +581,7 @@ export default function Dashboard() {
     if (res.state) {
       setStreakFreezes(res.state);
     }
+    triggerHaptic("success");
     toast.success(
       "❄️ Streak Freeze Activated!",
       `${targetDateKey} is now protected (${res.state?.remainingThisMonth ?? 0}/${res.state?.monthlyLimit ?? 2} left this month).`
@@ -703,6 +711,7 @@ export default function Dashboard() {
     setExamDate("");
     setExamTargetHours("");
     setShowAddExam(false);
+    triggerHaptic("success");
     toast.success("Exam countdown added!", cleanedTitle);
     refreshSchedules();
   };
@@ -1399,14 +1408,62 @@ export default function Dashboard() {
     },
   ];
 
+  const personalRecords = useMemo(
+    () => computePersonalRecords(sessions),
+    [sessions]
+  );
+
+  const recent7DaySubjectPaceHours = useMemo(() => {
+    const now = new Date();
+    const cutoff = new Date(now);
+    cutoff.setDate(now.getDate() - 6);
+    cutoff.setHours(0, 0, 0, 0);
+    const bySubject: Record<string, number> = {};
+    for (const s of sessions) {
+      if (s.duration <= 0 || !s.subject) continue;
+      if (new Date(s.created_at) >= cutoff) {
+        bySubject[s.subject] = (bySubject[s.subject] || 0) + s.duration;
+      }
+    }
+    const pace: Record<string, number> = {};
+    for (const [sub, secs] of Object.entries(bySubject)) {
+      pace[sub] = secs / 3600 / 7;
+    }
+    return pace;
+  }, [sessions]);
+
+  useEffect(() => {
+    if (isLoading || !currentUserId) return;
+    const upcoming = exams
+      .filter((ex) => getExamDaysRemaining(ex.exam_date) >= 0)
+      .sort((a, b) => a.exam_date.localeCompare(b.exam_date));
+    const nearest = upcoming[0];
+    const nextExamLabel = nearest
+      ? (() => {
+          const days = getExamDaysRemaining(nearest.exam_date);
+          const dayText =
+            days === 0 ? "Today!" : days === 1 ? "Tomorrow" : `${days}d left`;
+          return `${nearest.title}: ${dayText}`;
+        })()
+      : "No upcoming exams";
+
+    void syncAndroidWidgetData({
+      todaySeconds,
+      goalSeconds: dailyGoalMinutes * 60,
+      streakDays: currentStreak,
+      nextExamLabel,
+    });
+  }, [
+    isLoading,
+    currentUserId,
+    todaySeconds,
+    dailyGoalMinutes,
+    currentStreak,
+    exams,
+  ]);
+
   if (isLoading) {
-    return (
-      <main className="mx-auto w-full max-w-6xl overflow-x-clip px-4 py-6 sm:px-6 sm:py-10">
-        <div className="rounded-2xl border border-white/[0.08] bg-[#111113] p-8 text-center">
-          <p className="text-sm text-white/55">Loading dashboard...</p>
-        </div>
-      </main>
-    );
+    return <DashboardSkeleton />;
   }
 
   return (
@@ -1491,6 +1548,63 @@ export default function Dashboard() {
       </section>
 
       <FreeTrialBanner userId={currentUserId} />
+
+      {sessions.length > 0 && (
+        <section className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+          <div className="flex items-center justify-between gap-3 rounded-2xl border border-white/[0.07] bg-[#111113]/85 px-4 py-3">
+            <div className="min-w-0">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-white/45">
+                🏆 Longest Session PR
+              </p>
+              <p className="mt-0.5 truncate text-sm font-bold text-white tabular-nums">
+                {personalRecords.longestSession
+                  ? `${formatDuration(personalRecords.longestSession.seconds)} · ${personalRecords.longestSession.subject}`
+                  : "—"}
+              </p>
+            </div>
+            {personalRecords.longestSession && (
+              <span className="shrink-0 text-[11px] text-white/40">
+                {personalRecords.longestSession.dateLabel}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between gap-3 rounded-2xl border border-white/[0.07] bg-[#111113]/85 px-4 py-3">
+            <div className="min-w-0">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-white/45">
+                ⚡ Best Week PR
+              </p>
+              <p className="mt-0.5 truncate text-sm font-bold text-white tabular-nums">
+                {personalRecords.bestWeekSeconds > 0
+                  ? formatDuration(personalRecords.bestWeekSeconds)
+                  : "—"}
+              </p>
+            </div>
+            <span className="shrink-0 text-[11px] text-emerald-300/80">
+              {personalRecords.totalHours}h total
+            </span>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 rounded-2xl border border-white/[0.07] bg-[#111113]/85 px-4 py-3">
+            <div className="min-w-0">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-white/45">
+                🎖️ Top Subject
+              </p>
+              <p className="mt-0.5 truncate text-sm font-bold text-white tabular-nums">
+                {personalRecords.topSubject
+                  ? `${personalRecords.topSubject.subject} · ${formatDuration(personalRecords.topSubject.seconds)}`
+                  : "—"}
+              </p>
+            </div>
+            {personalRecords.topSubject &&
+              personalRecords.topSubject.milestoneHours > 0 && (
+                <span className="shrink-0 rounded-full border border-amber-400/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-200 tabular-nums">
+                  {personalRecords.topSubject.milestoneHours}h+
+                </span>
+              )}
+          </div>
+        </section>
+      )}
 
       {/* STREAKS (2x3 BENTO) & DAILY GOAL */}
       <section className="mt-4 grid grid-cols-1 gap-4 sm:mt-6 lg:grid-cols-2">
@@ -2399,6 +2513,36 @@ export default function Dashboard() {
                               style={{ width: `${Math.max(4, examPct)}%` }}
                             />
                           </div>
+                          {(() => {
+                            const fallbackPaceHours =
+                              activePlannedExamCount > 0
+                                ? dailyAverageSeconds /
+                                  3600 /
+                                  activePlannedExamCount
+                                : dailyAverageSeconds / 3600;
+                            const subjectPace = exam.subject
+                              ? recent7DaySubjectPaceHours[exam.subject] || 0
+                              : 0;
+                            const forecast = computeExamReadinessForecast({
+                              targetHours,
+                              loggedHours,
+                              daysLeft,
+                              recent7DayPaceHoursPerDay:
+                                subjectPace > 0 ? subjectPace : fallbackPaceHours,
+                            });
+                            return (
+                              <div className="mt-2 flex items-center justify-between gap-2 text-[10px]">
+                                <span
+                                  className={`rounded-full border px-2 py-0.5 font-semibold ${forecast.toneClass}`}
+                                >
+                                  {forecast.badgeLabel}
+                                </span>
+                                <span className="truncate text-white/55">
+                                  {forecast.detailLabel}
+                                </span>
+                              </div>
+                            );
+                          })()}
                         </div>
                       ) : daysLeft >= 0 ? (
                         canAddNewExamTarget ? (

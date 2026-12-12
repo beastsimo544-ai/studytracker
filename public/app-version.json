@@ -1,8 +1,8 @@
 {
-  "version": "1.6.12",
-  "buildCode": 26,
+  "version": "1.7.0",
+  "buildCode": 27,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Performance optimization release: eliminated 1-second full-page re-renders, lazy-loaded heavy modals and secondary tabs, memoized Dashboard and Profile analytics, and optimized effects and image decoding with zero features removed.",
-  "releasedAt": "2026-12-10T08:37:00Z"
+  "notes": "Major experience update: skeleton loaders, haptics & UI sound cues, live tab favicon, Cmd/Ctrl+K command palette & timer shortcuts, Exam Readiness Forecast, 1-tap Study Presets, Personal Records & Milestones, Focus Journal reflection tags, Floating Mini-Timer & Pop-Out PiP, Offline Session Queue, Native Android Home-Screen Widget, and Friend Cheers.",
+  "releasedAt": "2026-12-12T09:47:00Z"
 }

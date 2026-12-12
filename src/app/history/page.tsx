@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
+import { HistorySkeleton } from "@/components/page-skeletons";
 import { ProBadge } from "@/components/pro-gate-badge";
 import {
   BILLING_UPDATED_EVENT,
@@ -14,6 +15,13 @@ import {
 } from "@/lib/calendar-export";
 import { exportSessionsToCsv } from "@/lib/csv-export";
 import { sanitizeMultilineText, sanitizeText } from "@/lib/sanitize";
+import {
+  encodeSessionNoteWithTags,
+  getReflectionTagMeta,
+  parseSessionNoteAndTags,
+  SESSION_REFLECTION_TAGS,
+  type SessionReflectionTagId,
+} from "@/lib/session-tags";
 import { resolveSubjectColor } from "@/lib/subject-colors";
 import { getFastSessionUser, supabase } from "@/lib/supabase";
 
@@ -47,9 +55,14 @@ export default function HistoryPage() {
   const [editingSessionId, setEditingSessionId] = useState<number | null>(null);
   const [editSubject, setEditSubject] = useState("");
   const [editNote, setEditNote] = useState("");
+  const [editTags, setEditTags] = useState<SessionReflectionTagId[]>([]);
 
   const [selectedSubject, setSelectedSubject] = useState("All");
   const [selectedPeriod, setSelectedPeriod] = useState("All");
+  const [selectedTag, setSelectedTag] = useState<SessionReflectionTagId | "All">(
+    "All"
+  );
+  const [searchQuery, setSearchQuery] = useState("");
 
   // Manual past session logging
   const [showManualForm, setShowManualForm] = useState(false);
@@ -60,6 +73,7 @@ export default function HistoryPage() {
     getCurrentLocalDateTimeInput()
   );
   const [manualNote, setManualNote] = useState("");
+  const [manualTags, setManualTags] = useState<SessionReflectionTagId[]>([]);
   const [isSavingManual, setIsSavingManual] = useState(false);
 
   const router = useRouter();
@@ -261,7 +275,8 @@ export default function HistoryPage() {
       return;
     }
 
-    const cleanedNote = sanitizeMultilineText(manualNote, 500) || null;
+    const cleanedNoteText = sanitizeMultilineText(manualNote, 420) || null;
+    const cleanedNote = encodeSessionNoteWithTags(cleanedNoteText, manualTags);
 
     const fullInsert = await supabase
       .from("study_sessions")
@@ -319,6 +334,7 @@ export default function HistoryPage() {
     }
 
     setManualNote("");
+    setManualTags([]);
     setShowManualForm(false);
     toast.success("Past study session logged!", cleanedSubject);
     await checkNewAchievements();
@@ -357,7 +373,7 @@ export default function HistoryPage() {
 
   const saveEdit = async (id: number) => {
     const cleanedSubject = editSubject.trim();
-    const cleanedNote = editNote.trim() || null;
+    const cleanedNote = encodeSessionNoteWithTags(editNote, editTags);
 
     if (!cleanedSubject) {
       alert("Subject cannot be empty.");
@@ -422,6 +438,7 @@ export default function HistoryPage() {
   );
 
   const today = new Date();
+  const normalizedQuery = searchQuery.trim().toLowerCase();
 
   const filteredSessions = sessions.filter((session) => {
     const matchesSubject =
@@ -429,6 +446,18 @@ export default function HistoryPage() {
 
     if (!matchesSubject) {
       return false;
+    }
+
+    const parsed = parseSessionNoteAndTags(session.note);
+    if (selectedTag !== "All" && !parsed.tags.includes(selectedTag)) {
+      return false;
+    }
+
+    if (normalizedQuery) {
+      const hay = `${session.subject} ${parsed.cleanNote}`.toLowerCase();
+      if (!hay.includes(normalizedQuery)) {
+        return false;
+      }
     }
 
     if (selectedPeriod === "All") {
@@ -642,6 +671,36 @@ export default function HistoryPage() {
                 className="mt-1 h-10 w-full rounded-xl border border-white/10 bg-[#09090b] px-3.5 text-sm outline-none"
               />
             </div>
+
+            <div className="sm:col-span-2">
+              <p className="text-xs text-white/60">Reflection tags</p>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {SESSION_REFLECTION_TAGS.map((tag) => {
+                  const active = manualTags.includes(tag.id);
+                  return (
+                    <button
+                      key={tag.id}
+                      type="button"
+                      onClick={() =>
+                        setManualTags((prev) =>
+                          prev.includes(tag.id)
+                            ? prev.filter((id) => id !== tag.id)
+                            : [...prev, tag.id]
+                        )
+                      }
+                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                        active
+                          ? tag.activeClass
+                          : "border-white/10 bg-[#09090b] text-white/60 hover:text-white"
+                      }`}
+                    >
+                      <span aria-hidden="true">{tag.emoji}</span>
+                      <span>{tag.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
 
           <div className="mt-4 flex justify-end">
@@ -657,12 +716,12 @@ export default function HistoryPage() {
       )}
 
       {/* FILTERS & SUMMARY BAR */}
-      <div className="mt-5 grid gap-3 sm:grid-cols-[auto_auto_1fr] sm:items-center">
-        <div className="grid grid-cols-2 gap-2.5 sm:contents">
+      <div className="mt-5 grid gap-3 sm:grid-cols-[auto_auto_auto_1fr_auto] sm:items-center">
+        <div className="grid grid-cols-3 gap-2 sm:contents">
           <select
             value={selectedSubject}
             onChange={(e) => setSelectedSubject(e.target.value)}
-            className="h-10 rounded-xl border border-white/[0.08] bg-[#111113] px-3.5 text-xs font-medium text-white outline-none sm:min-w-[160px] sm:text-sm"
+            className="h-10 rounded-xl border border-white/[0.08] bg-[#111113] px-3 text-xs font-medium text-white outline-none sm:min-w-[145px] sm:text-sm"
           >
             <option value="All">All subjects</option>
 
@@ -676,14 +735,37 @@ export default function HistoryPage() {
           <select
             value={selectedPeriod}
             onChange={(e) => setSelectedPeriod(e.target.value)}
-            className="h-10 rounded-xl border border-white/[0.08] bg-[#111113] px-3.5 text-xs font-medium text-white outline-none sm:min-w-[140px] sm:text-sm"
+            className="h-10 rounded-xl border border-white/[0.08] bg-[#111113] px-3 text-xs font-medium text-white outline-none sm:min-w-[125px] sm:text-sm"
           >
             <option value="All">All time</option>
             <option value="Today">Today</option>
             <option value="Week">This week</option>
             <option value="Month">This month</option>
           </select>
+
+          <select
+            value={selectedTag}
+            onChange={(e) =>
+              setSelectedTag(e.target.value as SessionReflectionTagId | "All")
+            }
+            className="h-10 rounded-xl border border-white/[0.08] bg-[#111113] px-3 text-xs font-medium text-white outline-none sm:min-w-[130px] sm:text-sm"
+          >
+            <option value="All">All tags</option>
+            {SESSION_REFLECTION_TAGS.map((tag) => (
+              <option key={tag.id} value={tag.id}>
+                {tag.emoji} {tag.label}
+              </option>
+            ))}
+          </select>
         </div>
+
+        <input
+          type="search"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder="Search notes..."
+          className="h-10 w-full rounded-xl border border-white/[0.08] bg-[#111113] px-3.5 text-xs text-white placeholder-white/40 outline-none focus:border-white/25 sm:text-sm"
+        />
 
         <div className="flex h-10 items-center justify-between rounded-xl border border-white/[0.08] bg-[#111113] px-3.5 sm:justify-self-end sm:gap-4 sm:px-4">
           <span className="text-xs text-white/50">
@@ -698,9 +780,7 @@ export default function HistoryPage() {
       {/* HISTORY LIST */}
       <div className="mt-4">
         {isLoading ? (
-          <div className="rounded-2xl border border-white/[0.08] bg-[#111113] p-6 text-center">
-            <p className="text-sm text-white/55">Loading study history...</p>
-          </div>
+          <HistorySkeleton />
         ) : filteredSessions.length === 0 ? (
           <div className="rounded-2xl border border-white/[0.08] bg-[#111113] p-6 text-center">
             <p className="text-sm text-white/55">
@@ -721,56 +801,88 @@ export default function HistoryPage() {
                   className="border-b border-white/[0.06] px-4 py-3.5 last:border-b-0 sm:px-5 sm:py-4"
                 >
                   {editingSessionId === session.id ? (
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="flex flex-1 flex-col gap-2 sm:flex-row">
-                        <select
-                          value={editSubject}
-                          onChange={(e) => setEditSubject(e.target.value)}
-                          className="h-9 rounded-lg border border-white/12 bg-[#09090b] px-3 text-xs text-white sm:text-sm"
-                        >
-                          {Array.from(
-                            new Set([session.subject, ...availableSubjects])
-                          ).map((subject) => (
-                            <option key={subject} value={subject}>
-                              {subject}
-                            </option>
-                          ))}
-                        </select>
+                    <div className="space-y-3">
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="flex flex-1 flex-col gap-2 sm:flex-row">
+                          <select
+                            value={editSubject}
+                            onChange={(e) => setEditSubject(e.target.value)}
+                            className="h-9 rounded-lg border border-white/12 bg-[#09090b] px-3 text-xs text-white sm:text-sm"
+                          >
+                            {Array.from(
+                              new Set([session.subject, ...availableSubjects])
+                            ).map((subject) => (
+                              <option key={subject} value={subject}>
+                                {subject}
+                              </option>
+                            ))}
+                          </select>
 
-                        <input
-                          type="text"
-                          value={editNote}
-                          onChange={(e) => setEditNote(e.target.value)}
-                          maxLength={140}
-                          placeholder="Session note (optional)"
-                          className="h-9 flex-1 rounded-lg border border-white/12 bg-[#09090b] px-3 text-xs text-white outline-none sm:max-w-sm sm:text-sm"
-                        />
+                          <input
+                            type="text"
+                            value={editNote}
+                            onChange={(e) => setEditNote(e.target.value)}
+                            maxLength={140}
+                            placeholder="Session note (optional)"
+                            className="h-9 flex-1 rounded-lg border border-white/12 bg-[#09090b] px-3 text-xs text-white outline-none sm:max-w-sm sm:text-sm"
+                          />
+                        </div>
+
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            onClick={() => saveEdit(session.id)}
+                            className="h-8 rounded-lg border border-emerald-500/25 bg-emerald-500/15 px-3 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/25"
+                          >
+                            Save
+                          </button>
+
+                          <button
+                            onClick={() => {
+                              setEditingSessionId(null);
+                              setEditSubject("");
+                              setEditNote("");
+                              setEditTags([]);
+                            }}
+                            className="h-8 rounded-lg border border-white/12 px-3 text-xs text-white/65 transition hover:text-white"
+                          >
+                            Cancel
+                          </button>
+                        </div>
                       </div>
 
-                      <div className="flex items-center justify-end gap-2">
-                        <button
-                          onClick={() => saveEdit(session.id)}
-                          className="h-8 rounded-lg border border-emerald-500/25 bg-emerald-500/15 px-3 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/25"
-                        >
-                          Save
-                        </button>
-
-                        <button
-                          onClick={() => {
-                            setEditingSessionId(null);
-                            setEditSubject("");
-                            setEditNote("");
-                          }}
-                          className="h-8 rounded-lg border border-white/12 px-3 text-xs text-white/65 transition hover:text-white"
-                        >
-                          Cancel
-                        </button>
+                      <div className="flex flex-wrap gap-1.5">
+                        {SESSION_REFLECTION_TAGS.map((tag) => {
+                          const active = editTags.includes(tag.id);
+                          return (
+                            <button
+                              key={tag.id}
+                              type="button"
+                              onClick={() =>
+                                setEditTags((prev) =>
+                                  prev.includes(tag.id)
+                                    ? prev.filter((id) => id !== tag.id)
+                                    : [...prev, tag.id]
+                                )
+                              }
+                              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium transition ${
+                                active
+                                  ? tag.activeClass
+                                  : "border-white/10 bg-[#09090b] text-white/55 hover:text-white"
+                              }`}
+                            >
+                              <span aria-hidden="true">{tag.emoji}</span>
+                              <span>{tag.label}</span>
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
-                  ) : (
+                  ) : (() => {
+                    const parsedRow = parseSessionNoteAndTags(session.note);
+                    return (
                     <div className="flex items-center justify-between gap-3">
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span
                             className="h-2.5 w-2.5 shrink-0 rounded-full"
                             style={{ backgroundColor: dotColor }}
@@ -778,11 +890,24 @@ export default function HistoryPage() {
                           <p className="truncate text-sm font-semibold sm:text-base">
                             {session.subject}
                           </p>
+                          {parsedRow.tags.map((tagId) => {
+                            const meta = getReflectionTagMeta(tagId);
+                            if (!meta) return null;
+                            return (
+                              <span
+                                key={tagId}
+                                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${meta.badgeClass}`}
+                              >
+                                <span aria-hidden="true">{meta.emoji}</span>
+                                <span>{meta.label}</span>
+                              </span>
+                            );
+                          })}
                         </div>
 
-                        {session.note && (
+                        {parsedRow.cleanNote && (
                           <p className="mt-0.5 truncate text-xs text-white/70">
-                            {session.note}
+                            {parsedRow.cleanNote}
                           </p>
                         )}
 
@@ -826,9 +951,11 @@ export default function HistoryPage() {
 
                         <button
                           onClick={() => {
+                            const parsed = parseSessionNoteAndTags(session.note);
                             setEditingSessionId(session.id);
                             setEditSubject(session.subject);
-                            setEditNote(session.note ?? "");
+                            setEditNote(parsed.cleanNote);
+                            setEditTags(parsed.tags);
                           }}
                           className="h-8 rounded-lg border border-white/10 bg-white/[0.03] px-2.5 text-xs text-white/75 transition hover:border-white/20 hover:text-white"
                         >
@@ -843,7 +970,8 @@ export default function HistoryPage() {
                         </button>
                       </div>
                     </div>
-                  )}
+                    );
+                  })()}
                 </div>
               );
             })}

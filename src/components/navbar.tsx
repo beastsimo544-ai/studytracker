@@ -7,7 +7,11 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
+import { triggerHaptic } from "@/lib/haptics-audio";
 
+const CommandPalette = dynamic(() => import("@/components/command-palette"), {
+  ssr: false,
+});
 const FeedbackModal = dynamic(() => import("@/components/feedback-modal"), {
   ssr: false,
 });
@@ -50,7 +54,20 @@ export default function Navbar() {
   const [displayName, setDisplayName] = useState<string>("?");
   const [bellOpen, setBellOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
   const bellContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const handleGlobalKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setBellOpen(false);
+        setCommandOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", handleGlobalKey);
+    return () => window.removeEventListener("keydown", handleGlobalKey);
+  }, []);
 
   const normalizedPath =
     pathname && pathname !== "/" ? pathname.replace(/\/+$/, "") : "/";
@@ -498,6 +515,19 @@ export default function Navbar() {
 
           {/* Desktop Right Actions */}
           <div className="hidden shrink-0 items-center gap-2 md:flex lg:gap-2.5">
+            {isLoggedIn && (
+              <button
+                type="button"
+                onClick={() => setCommandOpen(true)}
+                title="Quick Command Palette (Ctrl/Cmd + K)"
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.03] px-2.5 text-[11px] font-medium text-white/65 transition hover:border-white/25 hover:text-white"
+              >
+                <span>Jump</span>
+                <kbd className="rounded border border-white/15 bg-black/50 px-1 py-0.5 font-mono text-[9px] text-white/55">
+                  ⌘K
+                </kbd>
+              </button>
+            )}
             {renderFeedbackButton()}
             {isLoggedIn ? (
               <>
@@ -701,6 +731,7 @@ export default function Navbar() {
               <Link
                 key={tab.href}
                 href={tab.href}
+                onClick={() => triggerHaptic("light")}
                 className={`flex flex-col items-center justify-center gap-1 py-1 text-[10px] font-medium leading-none transition ${
                   active ? "text-white" : "text-white/45 active:text-white/80"
                 }`}
@@ -723,6 +754,13 @@ export default function Navbar() {
         <FeedbackModal
           open={feedbackOpen}
           onClose={() => setFeedbackOpen(false)}
+        />
+      )}
+
+      {commandOpen && (
+        <CommandPalette
+          open={commandOpen}
+          onClose={() => setCommandOpen(false)}
         />
       )}
     </>
