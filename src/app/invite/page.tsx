@@ -130,9 +130,9 @@ export default function InvitePage() {
               )}
             </div>
             <p className="mt-1.5 text-xs leading-relaxed text-white/60 sm:text-sm">
-              Activate your free Pro month with no credit card, earn another free month when a friend joins and studies, and unlock the golden{" "}
-              <span className="font-mono font-semibold text-amber-300">STUDY1</span>{" "}
-              $1/month Pro reward at 5 active friends.
+              Activate your free Pro month with no credit card, earn another free month when a friend joins and studies, and unlock the{" "}
+              <strong className="text-amber-300">golden $1/month Pro coupon</strong>{" "}
+              at 5 active friends.
             </p>
           </div>
 
@@ -167,7 +167,7 @@ export default function InvitePage() {
               3. Golden 5 Friends ($1/mo)
             </p>
             <p className="mt-0.5 text-[11px] text-white/65">
-              Unlock STUDY1 coupon for $1/month Pro.
+              Unlock a secret $1/month Pro coupon.
             </p>
           </div>
         </div>

@@ -239,9 +239,8 @@ export default function FreeTrialPopupModal() {
             </h2>
             <p className="mt-2 text-xs leading-relaxed text-white/65 sm:text-sm">
               30 days of StudyTracker Pro are active with no card required
-              {formattedExpiry ? ` (until ${formattedExpiry})` : ""}. Invite a friend for +1 more month or unlock the Golden{" "}
-              <span className="font-mono font-semibold text-amber-300">STUDY1</span>{" "}
-              $1/mo reward!
+              {formattedExpiry ? ` (until ${formattedExpiry})` : ""}. Invite a friend for +1 more month or unlock the{" "}
+              <strong className="text-amber-300">Golden $1/mo Pro coupon</strong>!
             </p>
 
             <div className="mt-6 flex flex-col gap-2.5">

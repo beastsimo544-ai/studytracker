@@ -205,11 +205,22 @@ export default function GoldenCouponCard({
           </h2>
           <p className="mt-1 max-w-2xl text-xs leading-relaxed text-amber-100/75 sm:text-sm">
             Add or invite <strong className="text-amber-200">5 active friends</strong>{" "}
-            (friends who have tracked study time in the last 30 days) to unlock the golden{" "}
-            <code className="rounded bg-amber-400/20 px-1.5 py-0.5 font-mono font-bold text-amber-200">
-              {PRO_DISCOUNT_CODE}
-            </code>{" "}
-            coupon &mdash; dropping Pro from $3/month to <strong className="text-white">$1/month</strong>.
+            (friends who have tracked study time in the last 30 days) to unlock{" "}
+            {unlocked ? (
+              <>
+                the golden{" "}
+                <code className="rounded bg-amber-400/20 px-1.5 py-0.5 font-mono font-bold text-amber-200">
+                  {PRO_DISCOUNT_CODE}
+                </code>{" "}
+                coupon
+              </>
+            ) : (
+              <strong className="text-amber-200">
+                the golden $1/month Pro coupon
+              </strong>
+            )}{" "}
+            &mdash; dropping Pro from $3/month to{" "}
+            <strong className="text-white">$1/month</strong>.
           </p>
         </div>
       </div>
@@ -311,10 +322,10 @@ export default function GoldenCouponCard({
                 🔒
               </span>
               <span>
-                <strong className="font-mono text-amber-300">
-                  {PRO_DISCOUNT_CODE}
-                </strong>{" "}
-                unlocks at 5/5 active friends &middot;{" "}
+                <code className="mr-1.5 rounded border border-amber-400/25 bg-amber-400/10 px-2 py-0.5 font-mono text-[11px] font-bold tracking-widest text-amber-200/70">
+                  ••••••
+                </code>
+                Golden $1/mo coupon unlocks at 5/5 active friends &middot;{" "}
                 <span className="text-amber-200">
                   {remaining} more active {remaining === 1 ? "friend" : "friends"} to go
                 </span>

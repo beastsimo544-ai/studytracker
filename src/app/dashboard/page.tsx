@@ -4,7 +4,6 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import FreeTrialBanner from "@/components/free-trial-banner";
 import {
   computeWeeklyChartScale,
   getGoalProgressColor,
@@ -55,10 +54,6 @@ import {
   ProChartGate,
   ProFeatureLockCard,
 } from "@/components/pro-gate-badge";
-const ReferralHubCard = dynamic(
-  () => import("@/components/referral-hub-card"),
-  { ssr: false }
-);
 const ScreenTimeCard = dynamic(() => import("@/components/screen-time-card"), {
   ssr: false,
 });
@@ -2164,8 +2159,6 @@ export default function Dashboard() {
         )}
       </section>
 
-      <FreeTrialBanner userId={currentUserId} />
-
       {dashboardDensity === "full" && sessions.length > 0 && (
         <section className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
           <div className="flex items-center justify-between gap-3 rounded-2xl border border-white/[0.07] bg-[#111113]/85 px-4 py-3">
@@ -4156,10 +4149,6 @@ export default function Dashboard() {
           })}
         </div>
       </section>
-      )}
-
-      {dashboardDensity === "full" && (
-        <ReferralHubCard userId={currentUserId} compact />
       )}
 
       {/* RECENT SESSIONS */}
