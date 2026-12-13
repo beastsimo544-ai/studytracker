@@ -1,8 +1,8 @@
 {
-  "version": "2.2.5",
-  "buildCode": 41,
+  "version": "2.2.6",
+  "buildCode": 42,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Profile country detection, 4 AM daily reset across stats and leaderboards, break types (Rest, Toilet, Meal, etc.), and custom study rewards.",
-  "releasedAt": "2026-12-13T10:45:00Z"
+  "notes": "Fixed app sound cues for start, pause, stop, Pomodoro finish, and break reminders on Android & Web, plus automatic break-end alarms.",
+  "releasedAt": "2026-12-13T11:25:00Z"
 }

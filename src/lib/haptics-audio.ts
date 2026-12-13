@@ -2,11 +2,20 @@ const HAPTICS_ENABLED_KEY = "studytracker_haptics_enabled_v1";
 const SOUND_CUES_ENABLED_KEY = "studytracker_sound_cues_enabled_v1";
 
 export type HapticStyle = "light" | "medium" | "success" | "warning";
-export type SoundCueType = "start" | "pause" | "complete" | "goal" | "cheer";
+export type SoundCueType =
+  | "start"
+  | "pause"
+  | "stop"
+  | "complete"
+  | "goal"
+  | "cheer"
+  | "break_start"
+  | "break_end";
 
 let sharedAudioCtx: AudioContext | null = null;
+let audioEnginePrimed = false;
 
-function getAudioContext(): AudioContext | null {
+export function getSharedAudioContext(): AudioContext | null {
   if (typeof window === "undefined") return null;
   if (sharedAudioCtx && sharedAudioCtx.state !== "closed") {
     return sharedAudioCtx;
@@ -22,6 +31,48 @@ function getAudioContext(): AudioContext | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Unlocks/warms the shared AudioContext inside a user gesture so later
+ * timer-triggered chimes (Pomodoro end, goal reached, break alarm) play cleanly.
+ */
+export function primeAudioEngine(): void {
+  try {
+    const ctx = getSharedAudioContext();
+    if (!ctx) return;
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => {});
+    }
+    if (!audioEnginePrimed) {
+      audioEnginePrimed = true;
+      const buffer = ctx.createBuffer(1, 1, 22050);
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(ctx.destination);
+      source.start(0);
+    }
+  } catch {
+    // Ignore audio context errors on restricted environments
+  }
+}
+
+export function attachGlobalAudioUnlock(): () => void {
+  if (typeof window === "undefined") return () => {};
+  const unlock = () => {
+    primeAudioEngine();
+    const ctx = getSharedAudioContext();
+    if (ctx && ctx.state === "running") {
+      window.removeEventListener("pointerdown", unlock, true);
+      window.removeEventListener("keydown", unlock, true);
+    }
+  };
+  window.addEventListener("pointerdown", unlock, true);
+  window.addEventListener("keydown", unlock, true);
+  return () => {
+    window.removeEventListener("pointerdown", unlock, true);
+    window.removeEventListener("keydown", unlock, true);
+  };
 }
 
 export function loadHapticsEnabled(): boolean {
@@ -86,6 +137,33 @@ export function triggerHaptic(style: HapticStyle = "light"): void {
   }
 }
 
+function runWithAudioContext(fn: (ctx: AudioContext) => void): void {
+  const ctx = getSharedAudioContext();
+  if (!ctx) return;
+
+  if (ctx.state === "running") {
+    try {
+      fn(ctx);
+    } catch {
+      // Ignore Web Audio scheduling errors
+    }
+    return;
+  }
+
+  if (ctx.state === "suspended") {
+    void ctx
+      .resume()
+      .then(() => {
+        if (ctx.state === "running") {
+          fn(ctx);
+        }
+      })
+      .catch(() => {
+        // Ignore Web Audio policy errors
+      });
+  }
+}
+
 function scheduleTone(
   ctx: AudioContext,
   freq: number,
@@ -94,7 +172,7 @@ function scheduleTone(
   peakGain: number,
   type: OscillatorType = "sine"
 ) {
-  const startAt = ctx.currentTime + startOffset;
+  const startAt = ctx.currentTime + 0.015 + startOffset;
   const osc = ctx.createOscillator();
   const gain = ctx.createGain();
   osc.type = type;
@@ -107,39 +185,51 @@ function scheduleTone(
   osc.connect(gain);
   gain.connect(ctx.destination);
   osc.start(startAt);
-  osc.stop(startAt + duration + 0.01);
+  osc.stop(startAt + duration + 0.02);
 }
 
 export function playSubtleCue(cue: SoundCueType): void {
   if (typeof window === "undefined") return;
   if (!loadSoundCuesEnabled()) return;
 
-  try {
-    const ctx = getAudioContext();
-    if (!ctx) return;
-    if (ctx.state === "suspended") {
-      void ctx.resume().catch(() => {});
-    }
-
+  runWithAudioContext((ctx) => {
     if (cue === "start") {
-      scheduleTone(ctx, 523.25, 0, 0.11, 0.045, "sine");
-      scheduleTone(ctx, 659.25, 0.055, 0.14, 0.05, "sine");
+      scheduleTone(ctx, 523.25, 0, 0.11, 0.24, "triangle");
+      scheduleTone(ctx, 659.25, 0.06, 0.13, 0.26, "sine");
+      scheduleTone(ctx, 783.99, 0.12, 0.16, 0.22, "sine");
     } else if (cue === "pause") {
-      scheduleTone(ctx, 493.88, 0, 0.09, 0.035, "triangle");
-      scheduleTone(ctx, 392.0, 0.045, 0.11, 0.03, "triangle");
+      scheduleTone(ctx, 392.0, 0, 0.1, 0.22, "triangle");
+      scheduleTone(ctx, 293.66, 0.06, 0.14, 0.2, "triangle");
+    } else if (cue === "stop") {
+      scheduleTone(ctx, 329.63, 0, 0.11, 0.24, "triangle");
+      scheduleTone(ctx, 261.63, 0.07, 0.16, 0.22, "triangle");
+    } else if (cue === "break_start") {
+      scheduleTone(ctx, 440.0, 0, 0.12, 0.22, "sine");
+      scheduleTone(ctx, 329.63, 0.08, 0.14, 0.22, "sine");
+      scheduleTone(ctx, 523.25, 0.16, 0.2, 0.2, "sine");
+    } else if (cue === "break_end") {
+      scheduleTone(ctx, 659.25, 0, 0.12, 0.28, "triangle");
+      scheduleTone(ctx, 830.61, 0.08, 0.14, 0.28, "triangle");
+      scheduleTone(ctx, 987.77, 0.16, 0.24, 0.3, "triangle");
     } else if (cue === "complete") {
-      scheduleTone(ctx, 523.25, 0, 0.12, 0.045, "sine");
-      scheduleTone(ctx, 659.25, 0.07, 0.14, 0.05, "sine");
-      scheduleTone(ctx, 783.99, 0.14, 0.22, 0.055, "sine");
+      scheduleTone(ctx, 523.25, 0, 0.16, 0.26, "sine");
+      scheduleTone(ctx, 523.25, 0, 0.14, 0.08, "triangle");
+      scheduleTone(ctx, 659.25, 0.11, 0.18, 0.27, "sine");
+      scheduleTone(ctx, 659.25, 0.11, 0.15, 0.08, "triangle");
+      scheduleTone(ctx, 783.99, 0.22, 0.22, 0.28, "sine");
+      scheduleTone(ctx, 1046.5, 0.33, 0.34, 0.3, "sine");
     } else if (cue === "goal") {
-      scheduleTone(ctx, 587.33, 0, 0.11, 0.05, "sine");
-      scheduleTone(ctx, 783.99, 0.06, 0.13, 0.055, "sine");
-      scheduleTone(ctx, 1046.5, 0.12, 0.24, 0.06, "sine");
+      scheduleTone(ctx, 587.33, 0, 0.14, 0.26, "sine");
+      scheduleTone(ctx, 739.99, 0.1, 0.16, 0.27, "sine");
+      scheduleTone(ctx, 880.0, 0.2, 0.2, 0.28, "sine");
+      scheduleTone(ctx, 1174.66, 0.3, 0.34, 0.3, "sine");
     } else if (cue === "cheer") {
-      scheduleTone(ctx, 659.25, 0, 0.09, 0.045, "sine");
-      scheduleTone(ctx, 880.0, 0.055, 0.14, 0.05, "sine");
+      scheduleTone(ctx, 659.25, 0, 0.1, 0.24, "sine");
+      scheduleTone(ctx, 880.0, 0.07, 0.18, 0.26, "sine");
     }
-  } catch {
-    // Ignore Web Audio policy errors
-  }
+  });
+}
+
+export function playCompletionChime(): void {
+  playSubtleCue("complete");
 }

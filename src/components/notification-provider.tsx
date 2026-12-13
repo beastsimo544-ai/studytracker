@@ -51,7 +51,11 @@ import {
   consumeAndroidWidgetRoute,
   isAndroidNative,
 } from "@/lib/android-screen-time";
-import { playSubtleCue, triggerHaptic } from "@/lib/haptics-audio";
+import {
+  attachGlobalAudioUnlock,
+  playSubtleCue,
+  triggerHaptic,
+} from "@/lib/haptics-audio";
 import { flushOfflineSessionQueue } from "@/lib/offline-session-queue";
 import {
   analyzeExamFocusCheck,
@@ -129,6 +133,7 @@ import { LOCAL_PREF_CHANGED_EVENT } from "@/lib/pref-sync-signal";
 import { getUpcomingBlockWithinMinutes } from "@/lib/time-blocks";
 import {
   LIVE_BREAK_STATUS_TOKEN,
+  encodeLiveBreakStatus,
   isLiveBreakStatus,
   loadActiveBreak,
   recordBreakSeconds,
@@ -950,6 +955,8 @@ export default function NotificationProvider({
       commitBreakAlarm(ringingState);
       setAudioBlocked(false);
 
+      triggerHaptic("warning");
+      playSubtleCue("break_end");
       startCalmAlarmMusic({
         onBlocked: () => setAudioBlocked(true),
       });
@@ -1002,10 +1009,14 @@ export default function NotificationProvider({
         }
 
         if (breakStartedAtMs !== null) {
+          const activeBreak = loadActiveBreak(resolvedUid);
           await supabase
             .from("profiles")
             .update({
-              studying_subject: LIVE_BREAK_STATUS_TOKEN,
+              studying_subject: encodeLiveBreakStatus(
+                activeBreak?.breakType ?? "rest",
+                activeBreak?.customLabel ?? null
+              ),
               studying_started_at: new Date(breakStartedAtMs).toISOString(),
             })
             .eq("user_id", resolvedUid);
@@ -1133,6 +1144,10 @@ export default function NotificationProvider({
     startCalmAlarmMusic({
       onBlocked: () => setAudioBlocked(true),
     });
+  }, []);
+
+  useEffect(() => {
+    return attachGlobalAudioUnlock();
   }, []);
 
   useEffect(() => {

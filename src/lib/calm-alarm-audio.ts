@@ -1,56 +1,27 @@
-type WindowWithWebkitAudio = Window & {
-  webkitAudioContext?: typeof AudioContext;
-};
+import {
+  getSharedAudioContext,
+  primeAudioEngine,
+} from "@/lib/haptics-audio";
 
-let sharedAudioCtx: AudioContext | null = null;
 let loopIntervalId: number | null = null;
 let autoStopTimeoutId: number | null = null;
 let masterGainNode: GainNode | null = null;
+let compressorNode: DynamicsCompressorNode | null = null;
 let activeNodes: OscillatorNode[] = [];
 let isPlayingCalmAlarm = false;
-
-function getAudioContextConstructor(): typeof AudioContext | null {
-  if (typeof window === "undefined") return null;
-  const win = window as WindowWithWebkitAudio;
-  return window.AudioContext ?? win.webkitAudioContext ?? null;
-}
-
-function getOrCreateAudioContext(): AudioContext | null {
-  const Ctor = getAudioContextConstructor();
-  if (!Ctor) return null;
-
-  if (!sharedAudioCtx || sharedAudioCtx.state === "closed") {
-    sharedAudioCtx = new Ctor();
-  }
-  return sharedAudioCtx;
-}
 
 /**
  * Unlocks / warms the browser AudioContext inside a user gesture (e.g. clicking
  * "Start Break Alarm") so calm music can play when the break timer finishes.
  */
 export function primeCalmAlarmAudio(): void {
-  try {
-    const ctx = getOrCreateAudioContext();
-    if (!ctx) return;
-
-    if (ctx.state === "suspended") {
-      void ctx.resume().catch(() => {});
-    }
-
-    const buffer = ctx.createBuffer(1, 1, 22050);
-    const source = ctx.createBufferSource();
-    source.buffer = buffer;
-    source.connect(ctx.destination);
-    source.start(0);
-  } catch {
-    // Ignore audio context errors on restricted environments
-  }
+  primeAudioEngine();
 }
 
 export function isCalmAlarmAudioBlocked(): boolean {
-  if (!sharedAudioCtx) return false;
-  return sharedAudioCtx.state === "suspended";
+  const ctx = getSharedAudioContext();
+  if (!ctx) return false;
+  return ctx.state === "suspended";
 }
 
 function clearTimers() {
@@ -99,7 +70,7 @@ function scheduleWarmNote(
   osc.frequency.setValueAtTime(freq, startTime);
 
   filter.type = "lowpass";
-  filter.frequency.setValueAtTime(1400, startTime);
+  filter.frequency.setValueAtTime(2600, startTime);
   filter.Q.setValueAtTime(0.7, startTime);
 
   const attack = Math.min(0.18, durationSec * 0.25);
@@ -200,7 +171,7 @@ export function startCalmAlarmMusic(options?: {
 
   stopCalmAlarmMusic();
 
-  const ctx = getOrCreateAudioContext();
+  const ctx = getSharedAudioContext();
   if (!ctx) {
     options?.onBlocked?.();
     return;
@@ -208,14 +179,22 @@ export function startCalmAlarmMusic(options?: {
 
   isPlayingCalmAlarm = true;
 
-  const master = ctx.createGain();
-  master.gain.setValueAtTime(0.0001, ctx.currentTime);
-  master.gain.linearRampToValueAtTime(0.18, ctx.currentTime + 0.6);
-  master.connect(ctx.destination);
-  masterGainNode = master;
-
   const beginLoop = () => {
-    if (!isPlayingCalmAlarm || masterGainNode !== master) return;
+    if (!isPlayingCalmAlarm) return;
+
+    const compressor = ctx.createDynamicsCompressor();
+    compressor.threshold.setValueAtTime(-16, ctx.currentTime);
+    compressor.knee.setValueAtTime(12, ctx.currentTime);
+    compressor.ratio.setValueAtTime(4, ctx.currentTime);
+    compressor.connect(ctx.destination);
+    compressorNode = compressor;
+
+    const master = ctx.createGain();
+    master.gain.setValueAtTime(0.0001, ctx.currentTime);
+    master.gain.linearRampToValueAtTime(0.7, ctx.currentTime + 0.35);
+    master.connect(compressor);
+    masterGainNode = master;
+
     playCalmPhrase(ctx, master);
     clearTimers();
 
@@ -254,9 +233,11 @@ export function stopCalmAlarmMusic(): void {
   isPlayingCalmAlarm = false;
   clearTimers();
 
-  const ctx = sharedAudioCtx;
+  const ctx = getSharedAudioContext();
   const master = masterGainNode;
+  const compressor = compressorNode;
   masterGainNode = null;
+  compressorNode = null;
 
   if (ctx && master) {
     try {
@@ -270,4 +251,14 @@ export function stopCalmAlarmMusic(): void {
   }
 
   stopActiveOscillators(ctx);
+
+  if (compressor) {
+    window.setTimeout(() => {
+      try {
+        compressor.disconnect();
+      } catch {
+        // Ignore disconnect errors
+      }
+    }, 300);
+  }
 }

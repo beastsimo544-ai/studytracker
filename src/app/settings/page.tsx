@@ -85,7 +85,9 @@ import {
 import {
   loadHapticsEnabled,
   loadSoundCuesEnabled,
+  playCompletionChime,
   playSubtleCue,
+  primeAudioEngine,
   saveHapticsEnabled,
   saveSoundCuesEnabled,
   triggerHaptic,
@@ -2037,27 +2039,49 @@ export default function SettingsPage() {
             <div className="min-w-0">
               <p className="text-sm font-medium text-white">UI Sound Cues</p>
               <p className="mt-0.5 text-[11px] text-white/45">
-                Soft chime on start, finish &amp; cheers
+                Start, pause, stop, break &amp; finish chimes
               </p>
             </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={soundCuesEnabled}
-              onClick={() => {
-                const next = !soundCuesEnabled;
-                setSoundCuesEnabled(next);
-                saveSoundCuesEnabled(next);
-                if (next) playSubtleCue("start");
-              }}
-              className={`inline-flex h-8 shrink-0 items-center rounded-xl border px-3 text-xs font-semibold transition ${
-                soundCuesEnabled
-                  ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-                  : "border-white/15 bg-[#111113] text-white/60 hover:text-white"
-              }`}
-            >
-              {soundCuesEnabled ? "On" : "Off"}
-            </button>
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                disabled={!soundCuesEnabled}
+                onClick={() => {
+                  primeAudioEngine();
+                  triggerHaptic("success");
+                  playCompletionChime();
+                }}
+                title={
+                  soundCuesEnabled
+                    ? "Play a sample finish chime"
+                    : "Turn UI Sound Cues On to test"
+                }
+                className="inline-flex h-8 items-center rounded-xl border border-white/15 bg-[#111113] px-2.5 text-xs font-medium text-white/80 transition hover:border-white/30 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                Test Sound
+              </button>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={soundCuesEnabled}
+                onClick={() => {
+                  const next = !soundCuesEnabled;
+                  setSoundCuesEnabled(next);
+                  saveSoundCuesEnabled(next);
+                  if (next) {
+                    primeAudioEngine();
+                    playSubtleCue("start");
+                  }
+                }}
+                className={`inline-flex h-8 shrink-0 items-center rounded-xl border px-3 text-xs font-semibold transition ${
+                  soundCuesEnabled
+                    ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                    : "border-white/15 bg-[#111113] text-white/60 hover:text-white"
+                }`}
+              >
+                {soundCuesEnabled ? "On" : "Off"}
+              </button>
+            </div>
           </div>
         </div>
       </section>

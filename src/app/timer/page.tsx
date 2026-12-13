@@ -46,7 +46,12 @@ import {
   syncAndroidUsageToSupabase,
   syncAndroidWidgetData,
 } from "@/lib/android-screen-time";
-import { playSubtleCue, triggerHaptic } from "@/lib/haptics-audio";
+import {
+  playCompletionChime,
+  playSubtleCue,
+  primeAudioEngine,
+  triggerHaptic,
+} from "@/lib/haptics-audio";
 import { trackFunnelEvent } from "@/lib/funnel-analytics";
 import { useScreenWakeLock } from "@/lib/wake-lock";
 import {
@@ -294,45 +299,8 @@ function writeLocalTasks(userId: string | null, state: StoredTaskState) {
   localStorage.setItem(getTasksStorageKey(userId), JSON.stringify(state));
 }
 
-function playCompletionChime() {
-  if (typeof window === "undefined") return;
-
-  try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext })
-        .webkitAudioContext;
-    if (!AudioCtx) return;
-
-    const ctx = new AudioCtx();
-    const notes = [523.25, 659.25, 783.99, 1046.5];
-
-    notes.forEach((freq, index) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-
-      osc.type = "sine";
-      osc.frequency.value = freq;
-
-      const startTime = ctx.currentTime + index * 0.14;
-      gain.gain.setValueAtTime(0.0001, startTime);
-      gain.gain.exponentialRampToValueAtTime(0.18, startTime + 0.03);
-      gain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.42);
-
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-
-      osc.start(startTime);
-      osc.stop(startTime + 0.45);
-    });
-
-    setTimeout(() => {
-      ctx.close().catch(() => {});
-    }, 1500);
-  } catch {
-    // Ignore audio errors if blocked by browser autoplay policy
-  }
-}
+const BREAK_REMINDER_MINS_KEY = "studytracker_break_reminder_mins_v1";
+const BREAK_REMINDER_OPTIONS = [0, 5, 10, 15, 20] as const;
 
 async function insertSessionWithOptionalNote(payload: {
   user_id: string;
@@ -527,6 +495,7 @@ export default function TimerPage() {
     useState<BreakTypeId>("rest");
   const [customBreakLabel, setCustomBreakLabel] = useState("");
   const [showBreakPicker, setShowBreakPicker] = useState(false);
+  const [breakReminderMinutes, setBreakReminderMinutes] = useState<number>(10);
 
   const [accumulatedMs, setAccumulatedMs] = useState(0);
   const [startedAt, setStartedAt] = useState<number | null>(null);
@@ -1316,6 +1285,19 @@ export default function TimerPage() {
       setDueReviews(getDueReviewItems(user?.id ?? null));
       setBreakMap(loadDailyBreakMap(user?.id ?? null));
       setBreakTypeMap(loadDailyBreakTypeMap(user?.id ?? null));
+      if (typeof window !== "undefined") {
+        const storedReminder = Number(
+          window.localStorage.getItem(BREAK_REMINDER_MINS_KEY)
+        );
+        if (
+          Number.isFinite(storedReminder) &&
+          BREAK_REMINDER_OPTIONS.includes(
+            storedReminder as (typeof BREAK_REMINDER_OPTIONS)[number]
+          )
+        ) {
+          setBreakReminderMinutes(storedReminder);
+        }
+      }
 
       const searchParams =
         typeof window !== "undefined"
@@ -1801,7 +1783,13 @@ export default function TimerPage() {
       setStartedAt(null);
       setAccumulatedMs(0);
       setSeconds(0);
-      playCompletionChime();
+      if (pomodoroPhase === "break") {
+        triggerHaptic("success");
+        playSubtleCue("break_end");
+      } else {
+        triggerHaptic("success");
+        playCompletionChime();
+      }
       await clearOngoingTimerNotification();
       await cancelPomodoroFinishNotification();
       await broadcastLiveStatus(null);
@@ -1831,8 +1819,6 @@ export default function TimerPage() {
           });
 
           if (!error || savedOffline) {
-            triggerHaptic("success");
-            playSubtleCue("complete");
             const finishedAt = Date.now();
             closeTimerWindow(finishedAt);
             if (typeof window !== "undefined") {
@@ -2123,6 +2109,7 @@ export default function TimerPage() {
       return;
     if (timerMode !== "pomodoro" && !selectedSubject) return;
 
+    primeAudioEngine();
     triggerHaptic("light");
     playSubtleCue("start");
     setStatusBanner("");
@@ -2205,10 +2192,12 @@ export default function TimerPage() {
     }
   };
 
-  const pauseTimerInternal = (keepLiveStatus: boolean) => {
+  const pauseTimerInternal = (keepLiveStatus: boolean, silentCue = false) => {
     if (startedAt === null) return;
-    triggerHaptic("light");
-    playSubtleCue("pause");
+    if (!silentCue) {
+      triggerHaptic("light");
+      playSubtleCue("pause");
+    }
     const now = getNowMs();
     if (
       (timerMode !== "pomodoro" || pomodoroPhase === "focus") &&
@@ -2269,10 +2258,14 @@ export default function TimerPage() {
   };
 
   const confirmResetTimer = () => {
+    triggerHaptic("light");
+    playSubtleCue("stop");
     resetTimer();
   };
 
   const skipBreak = () => {
+    triggerHaptic("light");
+    playSubtleCue("break_end");
     if (seconds >= 10) {
       setBreakMap(recordBreakSeconds(currentUserIdRef.current, seconds));
     }
@@ -2336,6 +2329,7 @@ export default function TimerPage() {
     customArg?: string
   ) => {
     if (activeBreakStartedAtMs !== null) return;
+    primeAudioEngine();
     const targetType = breakTypeArg ?? selectedBreakType;
     const targetCustom = customArg ?? customBreakLabel;
     const resolvedType: BreakTypeId =
@@ -2351,11 +2345,10 @@ export default function TimerPage() {
     const wasRunningStudy =
       startedAt !== null && !(timerMode === "pomodoro" && pomodoroPhase === "break");
     if (startedAt !== null) {
-      pauseTimerInternal(true);
-    } else {
-      triggerHaptic("light");
-      playSubtleCue("pause");
+      pauseTimerInternal(true, true);
     }
+    triggerHaptic("light");
+    playSubtleCue("break_start");
     const now = getNowMs();
     const token = encodeLiveBreakStatus(resolvedType, cleanCustom);
     const parsedBreak = parseLiveBreakStatus(token);
@@ -2368,6 +2361,13 @@ export default function TimerPage() {
       breakType: resolvedType,
       customLabel: cleanCustom,
     });
+    if (breakReminderMinutes > 0) {
+      startBreakAlarm({
+        durationMinutes: breakReminderMinutes,
+        subject: selectedSubject || "Study",
+        subjectColor: selectedColor,
+      });
+    }
     setStatusBanner(
       `${parsedBreak.emoji} ${parsedBreak.label} started — your break time is being tracked.`
     );
@@ -2400,6 +2400,7 @@ export default function TimerPage() {
 
   const endTrackedBreak = (resumeStudy: boolean) => {
     if (activeBreakStartedAtMs === null) return;
+    primeAudioEngine();
     const elapsedSecs = Math.max(
       0,
       Math.floor((getNowMs() - activeBreakStartedAtMs) / 1000)
@@ -2436,6 +2437,7 @@ export default function TimerPage() {
     } else {
       void broadcastLiveStatus(null);
       triggerHaptic("light");
+      playSubtleCue("break_end");
     }
   };
 
@@ -5203,6 +5205,38 @@ export default function TimerPage() {
                   <span>{opt.label}</span>
                 </button>
               ))}
+            </div>
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-2.5">
+              <span className="text-[11px] font-medium text-white/55">
+                🔔 Break Reminder
+              </span>
+              <div className="flex flex-wrap gap-1">
+                {BREAK_REMINDER_OPTIONS.map((mins) => {
+                  const selected = breakReminderMinutes === mins;
+                  return (
+                    <button
+                      key={mins}
+                      type="button"
+                      onClick={() => {
+                        setBreakReminderMinutes(mins);
+                        if (typeof window !== "undefined") {
+                          window.localStorage.setItem(
+                            BREAK_REMINDER_MINS_KEY,
+                            String(mins)
+                          );
+                        }
+                      }}
+                      className={`h-6 rounded-lg border px-2 text-[11px] font-medium transition ${
+                        selected
+                          ? "border-blue-400/60 bg-blue-500/25 text-blue-100"
+                          : "border-white/10 bg-[#111113] text-white/55 hover:text-white"
+                      }`}
+                    >
+                      {mins === 0 ? "Off" : `${mins}m`}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
             <form
               onSubmit={(e) => {

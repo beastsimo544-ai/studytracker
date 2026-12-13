@@ -55,7 +55,7 @@ const ID_QUOTE_MAX = 2230;
 const ID_EXAM_BASE = 3000;
 const ID_EXAM_MAX = 3099;
 
-export const BREAK_ALARM_CHANNEL_ID = "studytracker_break_alarm_v1";
+export const BREAK_ALARM_CHANNEL_ID = "studytracker_break_alarm_v2";
 export const STUDY_REMINDERS_CHANNEL_ID = "studytracker_reminders_v1";
 
 export function formatBreakDurationLabel(totalMinutes: number): string {
@@ -413,14 +413,15 @@ export async function schedulePomodoroFinishNotification(options: {
 
     if (options.endTimestampMs <= Date.now() + 1000) return;
 
-    await ensureStudyRemindersChannel();
+    await ensureBreakAlarmChannel();
     const canExact = (await getExactAlarmPermissionState()) === "granted";
 
     await LocalNotifications.schedule({
       notifications: [
         {
           id: ID_POMODORO_END,
-          channelId: STUDY_REMINDERS_CHANNEL_ID,
+          channelId: BREAK_ALARM_CHANNEL_ID,
+          sound: "calm_break_alarm.wav",
           title: options.isBreak
             ? "Break Finished! ⏰"
             : `Focus Complete (${options.durationMinutes}m)! 🍅`,
