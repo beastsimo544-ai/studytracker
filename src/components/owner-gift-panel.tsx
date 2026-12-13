@@ -1,16 +1,31 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
-import { dispatchBillingUpdated } from "@/lib/billing";
+import { ProBadge } from "@/components/pro-gate-badge";
+import UserAvatar from "@/components/user-avatar";
+import { dispatchBillingUpdated, isProfileRowPro } from "@/lib/billing";
+import { formatCountryBadge } from "@/lib/country-format";
 import {
   adminCreatePromoCode,
   adminGiftProToUser,
+  adminListAllUsers,
   adminListPromoCodes,
   adminTogglePromoCode,
+  type AdminUserDirectoryRow,
   type PromoCodeRow,
 } from "@/lib/promo-codes";
 import { SITE_URL } from "@/lib/site-config";
+
+function formatDirectoryStudyTime(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+  if (safe < 60) return "0m";
+  const hours = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  if (hours > 0) return `${hours}h ${mins}m`;
+  return `${mins}m`;
+}
 
 const DURATION_OPTIONS = [
   { label: "7 Days", days: 7, lifetime: false },
@@ -41,6 +56,14 @@ export default function OwnerGiftPanel({ userId }: { userId: string }) {
   const [isLoadingCodes, setIsLoadingCodes] = useState(true);
   const [togglingCode, setTogglingCode] = useState<string | null>(null);
 
+  // All users & countries directory
+  const [directoryUsers, setDirectoryUsers] = useState<AdminUserDirectoryRow[]>(
+    []
+  );
+  const [userSearch, setUserSearch] = useState("");
+  const [isLoadingDirectory, setIsLoadingDirectory] = useState(true);
+  const [directorySchemaMissing, setDirectorySchemaMissing] = useState(false);
+
   const loadCodes = useCallback(async () => {
     setIsLoadingCodes(true);
     const res = await adminListPromoCodes();
@@ -50,18 +73,30 @@ export default function OwnerGiftPanel({ userId }: { userId: string }) {
     setIsLoadingCodes(false);
   }, []);
 
+  const loadDirectory = useCallback(async (searchTerm = "") => {
+    setIsLoadingDirectory(true);
+    const res = await adminListAllUsers(searchTerm, 200);
+    if (res.ok) {
+      setDirectoryUsers(res.users);
+      setDirectorySchemaMissing(false);
+    } else if (res.schemaMissing) {
+      setDirectorySchemaMissing(true);
+    }
+    setIsLoadingDirectory(false);
+  }, []);
+
   useEffect(() => {
     let active = true;
     const init = async () => {
       await Promise.resolve();
       if (!active) return;
-      await loadCodes();
+      await Promise.all([loadCodes(), loadDirectory("")]);
     };
     void init();
     return () => {
       active = false;
     };
-  }, [loadCodes, userId]);
+  }, [loadCodes, loadDirectory, userId]);
 
   const handleGiftUser = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -174,7 +209,10 @@ export default function OwnerGiftPanel({ userId }: { userId: string }) {
 
         <button
           type="button"
-          onClick={() => void loadCodes()}
+          onClick={() => {
+            void loadCodes();
+            void loadDirectory(userSearch);
+          }}
           className="h-8 rounded-lg border border-white/15 bg-[#09090b] px-3 text-xs font-medium text-white/80 transition hover:border-white/30 hover:text-white"
         >
           Refresh
@@ -411,6 +449,99 @@ export default function OwnerGiftPanel({ userId }: { userId: string }) {
                       {row.active ? "Disable" : "Enable"}
                     </button>
                   </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* 4. All Users & Countries Directory */}
+      <div className="mt-4 rounded-xl border border-white/[0.08] bg-[#09090b] p-3.5 sm:p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="text-xs font-semibold text-white">
+              🌍 All Users &amp; Countries ({directoryUsers.length})
+            </p>
+            <p className="mt-0.5 text-[11px] text-white/50">
+              Browse and open any user&apos;s profile and country even if you are not friends.
+            </p>
+          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void loadDirectory(userSearch);
+            }}
+            className="flex w-full items-center gap-1.5 sm:w-auto"
+          >
+            <input
+              type="text"
+              value={userSearch}
+              onChange={(e) => setUserSearch(e.target.value)}
+              placeholder="Search @username or country (e.g. MA)..."
+              className="h-8 min-w-0 flex-1 rounded-lg border border-white/10 bg-[#111113] px-2.5 text-xs text-white placeholder-white/35 outline-none focus:border-white/25 sm:w-56"
+            />
+            <button
+              type="submit"
+              className="h-8 shrink-0 rounded-lg border border-white/15 bg-[#111113] px-2.5 text-xs font-medium text-white/85 transition hover:border-white/30 hover:text-white"
+            >
+              Search
+            </button>
+          </form>
+        </div>
+
+        {directorySchemaMissing ? (
+          <p className="mt-3 text-xs text-amber-200/80">
+            Run migration <span className="font-mono">20261213_owner_full_profile_access.sql</span> in Supabase to enable the full user directory.
+          </p>
+        ) : isLoadingDirectory ? (
+          <p className="mt-3 text-xs text-white/45">Loading users...</p>
+        ) : directoryUsers.length === 0 ? (
+          <p className="mt-3 text-xs text-white/45">No matching users found.</p>
+        ) : (
+          <div className="mt-3 max-h-80 space-y-2 overflow-y-auto pr-1">
+            {directoryUsers.map((u) => {
+              const badge = formatCountryBadge(u.country_code);
+              const isProUser = isProfileRowPro(u);
+              return (
+                <div
+                  key={u.user_id}
+                  className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-white/[0.07] bg-[#111113] px-3 py-2"
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                    <UserAvatar
+                      avatarUrl={u.avatar_url}
+                      name={u.username}
+                      size="sm"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="truncate font-mono text-xs font-semibold text-white">
+                          @{u.username}
+                        </span>
+                        {isProUser && <ProBadge size="xs" />}
+                        {badge ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-white/12 bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-white/80">
+                            <span aria-hidden="true">{badge.flag}</span>
+                            <span>{badge.name}</span>
+                          </span>
+                        ) : (
+                          <span className="rounded-full border border-white/10 bg-white/[0.02] px-2 py-0.5 text-[10px] text-white/35">
+                            No country yet
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-white/45 tabular-nums">
+                        {formatDirectoryStudyTime(u.total_study_seconds)} studied total
+                      </p>
+                    </div>
+                  </div>
+                  <Link
+                    href={`/profile?id=${encodeURIComponent(u.user_id)}`}
+                    className="inline-flex h-7 shrink-0 items-center rounded-lg border border-white/15 bg-[#09090b] px-2.5 text-[11px] font-medium text-white/85 transition hover:border-white/30 hover:text-white"
+                  >
+                    View Profile →
+                  </Link>
                 </div>
               );
             })}

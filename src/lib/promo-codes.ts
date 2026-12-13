@@ -250,3 +250,59 @@ export async function adminGiftProToUser(
     return { ok: false, error: "Network error while gifting Pro." };
   }
 }
+
+export interface AdminUserDirectoryRow {
+  user_id: string;
+  username: string;
+  avatar_url: string | null;
+  country_code: string | null;
+  plan: string | null;
+  is_comped: boolean | null;
+  premium_expires_at: string | null;
+  studying_subject: string | null;
+  studying_started_at: string | null;
+  total_study_seconds: number;
+}
+
+export async function adminListAllUsers(
+  search = "",
+  limit = 150
+): Promise<{
+  ok: boolean;
+  users: AdminUserDirectoryRow[];
+  error?: string;
+  schemaMissing?: boolean;
+}> {
+  try {
+    const { data, error } = await supabase.rpc("admin_list_all_users", {
+      p_search: search.trim(),
+      p_limit: limit,
+    });
+    if (error) {
+      return {
+        ok: false,
+        users: [],
+        schemaMissing: isRpcMissing(error.message),
+        error: error.message,
+      };
+    }
+    const payload = data as {
+      ok?: boolean;
+      users?: AdminUserDirectoryRow[];
+      error?: string;
+    } | null;
+    if (!payload?.ok) {
+      return {
+        ok: false,
+        users: [],
+        error: payload?.error || "Could not load users directory.",
+      };
+    }
+    return {
+      ok: true,
+      users: Array.isArray(payload.users) ? payload.users : [],
+    };
+  } catch {
+    return { ok: false, users: [], error: "Network error." };
+  }
+}

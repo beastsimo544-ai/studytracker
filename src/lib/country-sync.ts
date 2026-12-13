@@ -20,7 +20,7 @@ let countrySchemaMissing = false;
 type CachedCountry = { code: string | null; checkedAt: number };
 
 function cacheKey(userId: string): string {
-  return `studytracker_country_synced_v1_${userId}`;
+  return `studytracker_country_synced_v2_${userId}`;
 }
 
 function readCache(userId: string): CachedCountry | null {
@@ -111,21 +111,26 @@ export async function syncUserCountryFromIp(
   }
 
   if (!detected) {
-    writeCache(userId, { code: cached?.code ?? null, checkedAt: Date.now() });
     return cached?.code ?? null;
   }
 
+  let dbSaved = true;
   if (options?.force || detected !== cached?.code) {
     const { error } = await supabase
       .from("profiles")
       .update({ country_code: detected })
       .eq("user_id", userId);
-    if (isMissingColumn(error)) {
-      countrySchemaMissing = true;
+    if (error) {
+      dbSaved = false;
+      if (isMissingColumn(error)) {
+        countrySchemaMissing = true;
+      }
     }
   }
 
-  writeCache(userId, { code: detected, checkedAt: Date.now() });
+  if (dbSaved) {
+    writeCache(userId, { code: detected, checkedAt: Date.now() });
+  }
   dispatchUpdate(userId, detected);
   return detected;
 }

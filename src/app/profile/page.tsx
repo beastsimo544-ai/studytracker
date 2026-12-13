@@ -93,6 +93,7 @@ import {
   formatCountryBadge,
   loadCachedCountryCode,
   PROFILE_COUNTRY_UPDATED_EVENT,
+  syncUserCountryFromIp,
 } from "@/lib/country-sync";
 import {
   loadPrivacyPrefs,
@@ -242,6 +243,7 @@ function ProfilePageContent() {
   const [isLoading, setIsLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [viewerIsPro, setViewerIsPro] = useState(false);
+  const [viewerIsAdmin, setViewerIsAdmin] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const loadProfileData = useCallback(async () => {
@@ -253,9 +255,6 @@ function ProfilePageContent() {
     }
 
     setViewerId(user.id);
-    void loadUserBillingProfile(user.id).then((billing) => {
-      setViewerIsPro(billing.isPro);
-    });
 
     const resolveTargetRow = async (): Promise<TargetProfileRow | null> => {
       const selectAttempts = [
@@ -300,6 +299,7 @@ function ProfilePageContent() {
     let prefetchedSelfSessions: StudySession[] | null = null;
     let prefetchedSelfSubjects: { name: string; color?: string | null }[] | null =
       null;
+    const billingPromise = loadUserBillingProfile(user.id);
 
     if (likelySelfView) {
       const [profileRow, sessionsRes, subjectsRes] = await Promise.all([
@@ -328,6 +328,10 @@ function ProfilePageContent() {
       resolvedProfile = await resolveTargetRow();
     }
 
+    const billing = await billingPromise;
+    setViewerIsPro(billing.isPro);
+    setViewerIsAdmin(billing.isAdmin);
+
     if (!resolvedProfile) {
       setProfile(null);
       setNotFound(true);
@@ -339,6 +343,9 @@ function ProfilePageContent() {
     setProfile(resolvedProfile);
 
     const targetIsSelf = resolvedProfile.user_id === user.id;
+    if (targetIsSelf && !resolvedProfile.country_code) {
+      void syncUserCountryFromIp(user.id, { force: true });
+    }
     const resolvedBundle = resolvedProfile.profile_effect
       ? parseProfileEffectBundle(resolvedProfile.profile_effect)
       : targetIsSelf
@@ -428,7 +435,8 @@ function ProfilePageContent() {
     setPendingDirection(nextPendingDirection);
     setFriendshipId(nextFriendshipId);
 
-    const allowedToView = targetIsSelf || nextIsFriend || nextIsGroupMate;
+    const allowedToView =
+      targetIsSelf || nextIsFriend || nextIsGroupMate || billing.isAdmin;
     if (allowedToView) {
       if (targetIsSelf && prefetchedSelfSessions && prefetchedSelfSubjects) {
         setSessions(prefetchedSelfSessions);
@@ -685,7 +693,7 @@ function ProfilePageContent() {
   }, [loadProfileData]);
 
   const isSelf = Boolean(viewerId && profile && profile.user_id === viewerId);
-  const canViewStats = isSelf || isFriend || isGroupMate;
+  const canViewStats = isSelf || isFriend || isGroupMate || viewerIsAdmin;
 
   const [countryTick, setCountryTick] = useState(0);
   useEffect(() => {
@@ -1376,6 +1384,10 @@ function ProfilePageContent() {
                   ) : isGroupMate ? (
                     <span className="rounded-full border border-sky-500/30 bg-sky-500/12 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-sky-300">
                       Study Group
+                    </span>
+                  ) : viewerIsAdmin ? (
+                    <span className="rounded-full border border-amber-400/35 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber-200">
+                      Owner View
                     </span>
                   ) : null}
 

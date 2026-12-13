@@ -6,6 +6,7 @@ export interface GlobalRankEntry {
   username: string;
   has_custom_username: boolean;
   avatar_url: string | null;
+  country_code?: string | null;
   profile_effect: string | null;
   champion_quote?: string | null;
   is_pro?: boolean;

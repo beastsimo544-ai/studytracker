@@ -53,6 +53,7 @@ const WeeklyPledgeCard = dynamic(
   { ssr: false }
 );
 import { isProfileRowPro } from "@/lib/billing";
+import { formatCountryBadge } from "@/lib/country-format";
 import { evaluateAchievements, type Achievement } from "@/lib/achievements";
 import { notifyAvatarUpdated, resizeAvatarFile } from "@/lib/avatar";
 import { uploadImageDataUrlToStorage } from "@/lib/media-storage";
@@ -90,6 +91,7 @@ import { markSocialVisited } from "@/lib/app-guide";
 type ProfileRow = {
   user_id: string;
   username: string | null;
+  country_code?: string | null;
   avatar_url?: string | null;
   daily_goal_minutes?: number | null;
   studying_subject?: string | null;
@@ -141,6 +143,7 @@ type SubjectSummary = {
 
 type ProfileMeta = {
   username: string;
+  countryCode?: string | null;
   avatarUrl: string | null;
   studyingSubject: string | null;
   studyingStartedAt: string | null;
@@ -153,6 +156,7 @@ type ProfileMeta = {
 type LeaderboardEntry = {
   user_id: string;
   username: string;
+  country_code?: string | null;
   avatar_url: string | null;
   is_self: boolean;
   is_pro: boolean;
@@ -413,6 +417,7 @@ function buildLeaderboardEntries(
     return {
       user_id: memberId,
       username: meta?.username || (memberId === currentUserId ? "you" : "student"),
+      country_code: meta?.countryCode ?? null,
       avatar_url: meta?.avatarUrl ?? null,
       is_self: memberId === currentUserId,
       is_pro: Boolean(meta?.isPro),
@@ -618,6 +623,21 @@ export default function FriendsPage() {
         profile: ProfileRow | null;
         setupMissing: boolean;
       }> => {
+        const countryProfileRes = await supabase
+          .from("profiles")
+          .select(
+            "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, champion_quote, profile_effect, plan, is_comped, premium_expires_at, country_code"
+          )
+          .eq("user_id", userId)
+          .maybeSingle();
+
+        if (!countryProfileRes.error) {
+          return {
+            profile: countryProfileRes.data as ProfileRow | null,
+            setupMissing: false,
+          };
+        }
+
         const billingProfileRes = await supabase
           .from("profiles")
           .select(
@@ -899,6 +919,7 @@ export default function FriendsPage() {
       const profileLookup: Record<string, ProfileMeta> = {
         [userId]: {
           username: resolvedMyUsername || "you",
+          countryCode: myProfile?.country_code ?? null,
           avatarUrl: resolvedMyAvatar,
           studyingSubject: effectiveMySubject,
           studyingStartedAt: effectiveMyStartedAt,
@@ -913,6 +934,17 @@ export default function FriendsPage() {
 
       const fetchRelatedProfiles = async (): Promise<ProfileRow[]> => {
         if (otherUserIds.length === 0) return [];
+        const countryRelatedRes = await supabase
+          .from("profiles")
+          .select(
+            "user_id, username, avatar_url, studying_subject, studying_started_at, champion_quote, profile_effect, plan, is_comped, premium_expires_at, country_code"
+          )
+          .in("user_id", otherUserIds);
+
+        if (!countryRelatedRes.error) {
+          return (countryRelatedRes.data || []) as ProfileRow[];
+        }
+
         const billingRelatedRes = await supabase
           .from("profiles")
           .select(
@@ -1015,6 +1047,7 @@ export default function FriendsPage() {
         avatarMap[p.user_id] = p.avatar_url ?? null;
         profileLookup[p.user_id] = {
           username: p.username || "student",
+          countryCode: p.country_code ?? null,
           avatarUrl: p.avatar_url ?? null,
           studyingSubject: p.studying_subject ?? null,
           studyingStartedAt: p.studying_started_at ?? null,
@@ -2487,7 +2520,7 @@ export default function FriendsPage() {
                       />
                     </Link>
 
-                    <div className="flex min-w-0 items-center gap-1.5">
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                       <Link
                         href={profileHref}
                         className="truncate font-mono text-sm font-bold text-white transition hover:underline sm:text-base"
@@ -2495,6 +2528,19 @@ export default function FriendsPage() {
                         @{entry.username}
                       </Link>
                       {entry.is_pro && <ProBadge size="xs" />}
+                      {(() => {
+                        const badge = formatCountryBadge(entry.country_code);
+                        if (!badge) return null;
+                        return (
+                          <span
+                            title={badge.name}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-full border border-white/12 bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-white/75"
+                          >
+                            <span aria-hidden="true">{badge.flag}</span>
+                            <span>{badge.name}</span>
+                          </span>
+                        );
+                      })()}
                       {entry.is_self && (
                         <span className="shrink-0 rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-semibold text-white/90">
                           You

@@ -13,6 +13,7 @@ import { ProBadge } from "@/components/pro-gate-badge";
 import { useEffectsDisabled } from "@/components/use-effects-disabled";
 import UserAvatar from "@/components/user-avatar";
 import { isLiveBreakStatus, parseLiveBreakStatus } from "@/lib/break-tracker";
+import { formatCountryBadge } from "@/lib/country-format";
 import { getStudyDayDate, toCalendarDateKey } from "@/lib/study-day";
 import {
   encodeDailyChampionQuote,
@@ -806,6 +807,19 @@ export default function GlobalDailyLeaderboard({
                               @{entry.username}
                             </Link>
                             {entry.is_pro && <ProBadge size="xs" />}
+                            {(() => {
+                              const badge = formatCountryBadge(entry.country_code);
+                              if (!badge) return null;
+                              return (
+                                <span
+                                  title={badge.name}
+                                  className="inline-flex items-center gap-1 rounded-full border border-white/12 bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-white/75"
+                                >
+                                  <span aria-hidden="true">{badge.flag}</span>
+                                  <span>{badge.name}</span>
+                                </span>
+                              );
+                            })()}
                             {entry.is_self && (
                               <span className="rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-semibold text-white/90">
                                 You
