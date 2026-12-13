@@ -90,12 +90,12 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
   userId: string | null;
   variant?: "card" | "minimal";
 }) {
-  const [scope, setScope] = useState<"friends" | "global">("friends");
+  const [scope, setScope] = useState<"friends" | "global">("global");
   const [liveFriends, setLiveFriends] = useState<LiveStudyingFriend[]>([]);
   const [liveGlobal, setLiveGlobal] = useState<LiveStudyingFriend[]>([]);
   const [friendIds, setFriendIds] = useState<string[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [isLoadingGlobal, setIsLoadingGlobal] = useState(false);
+  const [isLoadingGlobal, setIsLoadingGlobal] = useState(true);
   const [hasLoadedGlobal, setHasLoadedGlobal] = useState(false);
   const [showAllGlobal, setShowAllGlobal] = useState(false);
   const [showSelfOnGlobalLive, setShowSelfOnGlobalLive] = useState(true);
@@ -116,7 +116,7 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
     };
   }, [userId]);
 
-  const scopeRef = useRef<"friends" | "global">("friends");
+  const scopeRef = useRef<"friends" | "global">("global");
   const friendIdsRef = useRef<Set<string>>(new Set());
   const profileMetaCacheRef = useRef<
     Map<string, { username: string; avatarUrl: string | null; isPro: boolean }>
@@ -319,6 +319,7 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
 
     const initialTimer = window.setTimeout(() => {
       void loadLiveFriends();
+      void loadLiveGlobal();
     }, 0);
 
     const refreshInterval = window.setInterval(() => {
@@ -553,17 +554,6 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
           <div className="inline-flex items-center rounded-lg border border-white/10 bg-[#09090b] p-0.5 text-[11px]">
             <button
               type="button"
-              onClick={() => handleSwitchScope("friends")}
-              className={`rounded-md px-2 py-0.5 font-semibold transition ${
-                scope === "friends"
-                  ? "bg-white text-black"
-                  : "text-white/60 hover:text-white"
-              }`}
-            >
-              Friends
-            </button>
-            <button
-              type="button"
               onClick={() => handleSwitchScope("global")}
               className={`rounded-md px-2 py-0.5 font-semibold transition ${
                 scope === "global"
@@ -572,6 +562,17 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
               }`}
             >
               Global
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSwitchScope("friends")}
+              className={`rounded-md px-2 py-0.5 font-semibold transition ${
+                scope === "friends"
+                  ? "bg-white text-black"
+                  : "text-white/60 hover:text-white"
+              }`}
+            >
+              Friends
             </button>
           </div>
 
