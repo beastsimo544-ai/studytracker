@@ -1,8 +1,8 @@
 {
-  "version": "2.2.6",
-  "buildCode": 42,
+  "version": "2.2.7",
+  "buildCode": 43,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Fixed app sound cues for start, pause, stop, Pomodoro finish, and break reminders on Android & Web, plus automatic break-end alarms.",
-  "releasedAt": "2026-12-13T11:25:00Z"
+  "notes": "Cleaner timer UI, reliable friend country badges across profiles and leaderboards, and full owner user directory.",
+  "releasedAt": "2026-12-13T13:00:00Z"
 }
