@@ -124,6 +124,7 @@ import {
 } from "@/lib/pro-theme";
 import { hydrateCloudPreferences, scheduleCloudPreferencesPush } from "@/lib/cloud-prefs-sync";
 import { migrateOwnBase64MediaToStorage } from "@/lib/media-storage";
+import { syncUserCountryFromIp } from "@/lib/country-sync";
 import { LOCAL_PREF_CHANGED_EVENT } from "@/lib/pref-sync-signal";
 import { getUpcomingBlockWithinMinutes } from "@/lib/time-blocks";
 import {
@@ -1016,7 +1017,7 @@ export default function NotificationProvider({
               studying_started_at: null,
             })
             .eq("user_id", resolvedUid)
-            .eq("studying_subject", LIVE_BREAK_STATUS_TOKEN);
+            .like("studying_subject", `${LIVE_BREAK_STATUS_TOKEN}%`);
         }
       } catch {
         // Optional live status columns may not exist yet
@@ -2986,6 +2987,7 @@ export default function NotificationProvider({
 
       void hydrateCloudPreferences(uid);
       void migrateOwnBase64MediaToStorage(uid);
+      void syncUserCountryFromIp(uid);
 
       // Lightweight fallback check every 10m while app is open in foreground (Realtime handles instant events)
       friendLivePollInterval = window.setInterval(() => {

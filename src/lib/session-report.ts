@@ -12,8 +12,9 @@ import {
   type TrackedAppEntry,
 } from "@/lib/screen-time";
 import { supabase } from "@/lib/supabase";
+import { getStudyDayStartDate } from "@/lib/study-day";
 
-export { computeSessionFocusScore };
+export { computeSessionFocusScore, getStudyDayStartDate };
 
 const BASELINE_STORAGE_KEY = "studytracker_session_baseline_v1";
 
@@ -409,8 +410,7 @@ export async function buildSessionReport({
   const safeDuration = Math.max(1, Math.floor(durationSeconds));
   const now = new Date();
   const todayKey = getTodayLocalDateKey(now);
-  const startOfToday = new Date(now);
-  startOfToday.setHours(0, 0, 0, 0);
+  const startOfToday = getStudyDayStartDate(now);
   const isSessionForToday =
     !sessionCreatedAtIso ||
     getTodayLocalDateKey(new Date(sessionCreatedAtIso)) === todayKey;

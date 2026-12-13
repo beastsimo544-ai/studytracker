@@ -24,6 +24,11 @@ import {
   SESSION_REFLECTION_TAGS,
   type SessionReflectionTagId,
 } from "@/lib/session-tags";
+import {
+  getStudyMonthInfo,
+  getStudyWeekStartDate,
+  toStudyDayKey,
+} from "@/lib/study-day";
 import { resolveSubjectColor } from "@/lib/subject-colors";
 import { getFastSessionUser, supabase } from "@/lib/supabase";
 
@@ -488,28 +493,17 @@ export default function HistoryPage() {
     const sessionDate = new Date(session.created_at);
 
     if (selectedPeriod === "Today") {
-      return (
-        sessionDate.getFullYear() === today.getFullYear() &&
-        sessionDate.getMonth() === today.getMonth() &&
-        sessionDate.getDate() === today.getDate()
-      );
+      return toStudyDayKey(sessionDate) === toStudyDayKey(today);
     }
 
     if (selectedPeriod === "Week") {
-      const startOfWeek = new Date(today);
-      const day = today.getDay();
-      const daysSinceMonday = day === 0 ? 6 : day - 1;
-      startOfWeek.setDate(today.getDate() - daysSinceMonday);
-      startOfWeek.setHours(0, 0, 0, 0);
-
-      return sessionDate >= startOfWeek;
+      return sessionDate >= getStudyWeekStartDate(today);
     }
 
     if (selectedPeriod === "Month") {
-      return (
-        sessionDate.getFullYear() === today.getFullYear() &&
-        sessionDate.getMonth() === today.getMonth()
-      );
+      const sMonth = getStudyMonthInfo(sessionDate);
+      const tMonth = getStudyMonthInfo(today);
+      return sMonth.year === tMonth.year && sMonth.month === tMonth.month;
     }
 
     return true;

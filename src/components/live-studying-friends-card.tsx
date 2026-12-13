@@ -5,7 +5,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ProBadge } from "@/components/pro-gate-badge";
 import UserAvatar from "@/components/user-avatar";
 import { isProfileRowPro } from "@/lib/billing";
-import { isLiveBreakStatus } from "@/lib/break-tracker";
+import { isLiveBreakStatus, parseLiveBreakStatus } from "@/lib/break-tracker";
 import { CLOUD_PREFS_HYDRATED_EVENT } from "@/lib/cloud-prefs-sync";
 import {
   loadPrivacyPrefs,
@@ -457,7 +457,11 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
     const summaryTitle = liveFriends
       .map(
         (friend) =>
-          `@${friend.username} (${friend.isOnBreak ? "On Break" : friend.subject})`
+          `@${friend.username} (${
+            friend.isOnBreak
+              ? parseLiveBreakStatus(friend.subject).label
+              : friend.subject
+          })`
       )
       .join(", ");
 
@@ -646,11 +650,14 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
                           className="h-1.5 w-1.5 shrink-0 rounded-full"
                           style={{ backgroundColor: subjectColor }}
                         />
-                        {entry.isOnBreak ? (
-                          <span className="truncate text-[11px] font-medium text-blue-300">
-                            ☕ On Break
-                          </span>
-                        ) : (
+                        {entry.isOnBreak ? (() => {
+                          const brk = parseLiveBreakStatus(entry.subject);
+                          return (
+                            <span className="truncate text-[11px] font-medium text-blue-300">
+                              {brk.emoji} {brk.label}
+                            </span>
+                          );
+                        })() : (
                           <span className="truncate text-[11px] text-white/65">
                             {entry.subject}
                           </span>

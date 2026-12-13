@@ -8,12 +8,14 @@ export type PrivacyPrefs = {
   showOnGlobalLive: boolean;
   showOnGlobalLeaderboard: boolean;
   allowFriendRequests: boolean;
+  showCountryOnProfile: boolean;
 };
 
 export const DEFAULT_PRIVACY_PREFS: PrivacyPrefs = {
   showOnGlobalLive: true,
   showOnGlobalLeaderboard: true,
   allowFriendRequests: true,
+  showCountryOnProfile: true,
 };
 
 function getPrivacyStorageKey(userId: string | null): string {
@@ -40,6 +42,10 @@ export function loadPrivacyPrefs(userId: string | null): PrivacyPrefs {
       allowFriendRequests:
         typeof parsed.allowFriendRequests === "boolean"
           ? parsed.allowFriendRequests
+          : true,
+      showCountryOnProfile:
+        typeof parsed.showCountryOnProfile === "boolean"
+          ? parsed.showCountryOnProfile
           : true,
     };
   } catch {

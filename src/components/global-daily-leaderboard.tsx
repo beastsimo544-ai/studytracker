@@ -12,7 +12,8 @@ import ProfileEffectOverlay, {
 import { ProBadge } from "@/components/pro-gate-badge";
 import { useEffectsDisabled } from "@/components/use-effects-disabled";
 import UserAvatar from "@/components/user-avatar";
-import { isLiveBreakStatus } from "@/lib/break-tracker";
+import { isLiveBreakStatus, parseLiveBreakStatus } from "@/lib/break-tracker";
+import { getStudyDayDate, toCalendarDateKey } from "@/lib/study-day";
 import {
   encodeDailyChampionQuote,
   parseDailyChampionQuote,
@@ -54,46 +55,36 @@ function formatLiveElapsed(startedAtIso: string, nowMs: number): string {
 
 const MAX_GLOBAL_PAST_DAYS = 89;
 
-function getUtcOffsetDate(daysAgo: number): Date {
-  const now = new Date();
-  return new Date(
-    Date.UTC(
-      now.getUTCFullYear(),
-      now.getUTCMonth(),
-      now.getUTCDate() - Math.max(0, Math.floor(daysAgo)),
-      12,
-      0,
-      0,
-      0
-    )
-  );
+function getStudyOffsetDate(daysAgo: number): Date {
+  const base = getStudyDayDate(new Date());
+  base.setHours(12, 0, 0, 0);
+  base.setDate(base.getDate() - Math.max(0, Math.floor(daysAgo)));
+  return base;
 }
 
-function getUtcDateKey(daysAgo: number): string {
-  return getUtcOffsetDate(daysAgo).toISOString().slice(0, 10);
+function getStudyDateKeyForOffset(daysAgo: number): string {
+  return toCalendarDateKey(getStudyOffsetDate(daysAgo));
 }
 
-function formatUtcDayShort(daysAgo: number): string {
+function formatStudyDayShort(daysAgo: number): string {
   if (daysAgo === 0) return "Today";
   if (daysAgo === 1) return "Yesterday";
-  return getUtcOffsetDate(daysAgo).toLocaleDateString("en-US", {
-    timeZone: "UTC",
+  return getStudyOffsetDate(daysAgo).toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
   });
 }
 
-function formatUtcDayFull(daysAgo: number): string {
-  const dateObj = getUtcOffsetDate(daysAgo);
+function formatStudyDayFull(daysAgo: number): string {
+  const dateObj = getStudyOffsetDate(daysAgo);
   const formatted = dateObj.toLocaleDateString("en-US", {
-    timeZone: "UTC",
     weekday: "short",
     month: "short",
     day: "numeric",
   });
   if (daysAgo === 0) return "Today";
-  if (daysAgo === 1) return `Yesterday · ${formatted} UTC`;
-  return `${formatted} UTC`;
+  if (daysAgo === 1) return `Yesterday · ${formatted}`;
+  return formatted;
 }
 
 function resolveExplicitEffectId(
@@ -192,12 +183,12 @@ export default function GlobalDailyLeaderboard({
     [fetchLeaderboard]
   );
 
-  const handlePickUtcDate = useCallback(
+  const handlePickStudyDate = useCallback(
     (dateValue: string) => {
       const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateValue.trim());
       if (!match) return;
-      const todayNoonMs = getUtcOffsetDate(0).getTime();
-      const pickedNoonMs = Date.UTC(
+      const todayNoonMs = getStudyOffsetDate(0).getTime();
+      const pickedNoonMs = new Date(
         Number(match[1]),
         Number(match[2]) - 1,
         Number(match[3]),
@@ -205,7 +196,7 @@ export default function GlobalDailyLeaderboard({
         0,
         0,
         0
-      );
+      ).getTime();
       if (Number.isNaN(pickedNoonMs)) return;
       const diffDays = Math.round((todayNoonMs - pickedNoonMs) / 86_400_000);
       handleSelectDay(diffDays);
@@ -449,11 +440,11 @@ export default function GlobalDailyLeaderboard({
   }
 
   const isViewingPastDay = selectedDayOffset > 0;
-  const selectedDateKey = getUtcDateKey(selectedDayOffset);
-  const todayUtcDateKey = getUtcDateKey(0);
-  const minUtcDateKey = getUtcDateKey(MAX_GLOBAL_PAST_DAYS);
-  const selectedDayShortLabel = formatUtcDayShort(selectedDayOffset);
-  const selectedDayFullLabel = formatUtcDayFull(selectedDayOffset);
+  const selectedDateKey = getStudyDateKeyForOffset(selectedDayOffset);
+  const todayStudyDateKey = getStudyDateKeyForOffset(0);
+  const minStudyDateKey = getStudyDateKeyForOffset(MAX_GLOBAL_PAST_DAYS);
+  const selectedDayShortLabel = formatStudyDayShort(selectedDayOffset);
+  const selectedDayFullLabel = formatStudyDayFull(selectedDayOffset);
 
   const myRank = data.my_rank;
   const secondsBehindNext =
@@ -474,7 +465,7 @@ export default function GlobalDailyLeaderboard({
                 Global Daily Rank
               </h2>
               <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
-                Resets daily at 00:00 UTC
+                Resets daily at 4:00 AM
               </span>
             </div>
             <p className="mt-1 text-xs text-white/55 sm:text-sm">
@@ -502,7 +493,7 @@ export default function GlobalDailyLeaderboard({
               disabled={selectedDayOffset >= MAX_GLOBAL_PAST_DAYS || isRefreshing}
               onClick={() => handleSelectDay(selectedDayOffset + 1)}
               aria-label="Previous day"
-              title="Previous UTC day"
+              title="Previous day"
               className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 bg-[#111113] text-xs font-semibold text-white/80 transition hover:border-white/25 hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
             >
               &larr;
@@ -510,12 +501,12 @@ export default function GlobalDailyLeaderboard({
 
             <input
               type="date"
-              aria-label="Global leaderboard UTC date"
+              aria-label="Global leaderboard date"
               value={selectedDateKey}
-              min={minUtcDateKey}
-              max={todayUtcDateKey}
+              min={minStudyDateKey}
+              max={todayStudyDateKey}
               disabled={isRefreshing}
-              onChange={(e) => handlePickUtcDate(e.target.value)}
+              onChange={(e) => handlePickStudyDate(e.target.value)}
               className="h-7 rounded-lg border border-white/10 bg-[#111113] px-2 text-xs font-medium text-white outline-none transition [color-scheme:dark] focus:border-white/30"
             />
 
@@ -524,7 +515,7 @@ export default function GlobalDailyLeaderboard({
               disabled={selectedDayOffset === 0 || isRefreshing}
               onClick={() => handleSelectDay(selectedDayOffset - 1)}
               aria-label="Next day"
-              title="Next UTC day"
+              title="Next day"
               className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 bg-[#111113] text-xs font-semibold text-white/80 transition hover:border-white/25 hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
             >
               &rarr;
@@ -836,16 +827,19 @@ export default function GlobalDailyLeaderboard({
                           <div className="mt-1 flex flex-wrap items-center gap-1.5">
                             {isLive &&
                               entry.studying_started_at &&
-                              (isLiveBreakStatus(entry.studying_subject) ? (
+                              (isLiveBreakStatus(entry.studying_subject) ? (() => {
+                                const brk = parseLiveBreakStatus(entry.studying_subject);
+                                return (
                                 <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-500/35 bg-blue-500/12 px-2 py-0.5 text-[11px] text-blue-300 tabular-nums">
                                   <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-blue-400" />
-                                  ☕ <strong>On Break</strong> &middot;{" "}
+                                  {brk.emoji} <strong>{brk.label}</strong> &middot;{" "}
                                   {formatLiveElapsed(
                                     entry.studying_started_at,
                                     nowMs
                                   )}
                                 </span>
-                              ) : (
+                                );
+                              })() : (
                                 <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-300 tabular-nums">
                                   <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
                                   Studying <strong>{entry.studying_subject}</strong>{" "}

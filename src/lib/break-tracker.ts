@@ -1,27 +1,144 @@
+import {
+  getStudyDayDate,
+  toCalendarDateKey,
+  toStudyDayKey,
+} from "./study-day.ts";
+
 export const BREAK_LOGS_UPDATED_EVENT = "studytracker-break-logs-updated";
 export const LIVE_BREAK_STATUS_TOKEN = "__BREAK__";
 
+export type BreakTypeId =
+  | "rest"
+  | "toilet"
+  | "meal"
+  | "water"
+  | "walk"
+  | "custom";
+
+export const BREAK_TYPE_PRESETS: Array<{
+  id: Exclude<BreakTypeId, "custom">;
+  emoji: string;
+  label: string;
+  shortLabel: string;
+}> = [
+  { id: "rest", emoji: "🛋️", label: "Rest Break", shortLabel: "Rest" },
+  { id: "toilet", emoji: "🚻", label: "Toilet Break", shortLabel: "Toilet" },
+  { id: "meal", emoji: "🍽️", label: "Meal / Snack", shortLabel: "Meal" },
+  { id: "water", emoji: "💧", label: "Water / Coffee", shortLabel: "Water" },
+  { id: "walk", emoji: "🚶", label: "Walk / Stretch", shortLabel: "Walk" },
+];
+
 export function isLiveBreakStatus(subject: string | null | undefined): boolean {
-  return (subject || "").trim() === LIVE_BREAK_STATUS_TOKEN;
+  const trimmed = (subject || "").trim();
+  return (
+    trimmed === LIVE_BREAK_STATUS_TOKEN ||
+    trimmed.startsWith(`${LIVE_BREAK_STATUS_TOKEN}:`)
+  );
+}
+
+export function encodeLiveBreakStatus(
+  type?: BreakTypeId | null,
+  customLabel?: string | null
+): string {
+  if (type === "custom") {
+    const cleaned = (customLabel || "")
+      .replace(/:/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 24);
+    if (cleaned) {
+      return `${LIVE_BREAK_STATUS_TOKEN}:custom:${cleaned}`;
+    }
+    return LIVE_BREAK_STATUS_TOKEN;
+  }
+  const preset = BREAK_TYPE_PRESETS.find((p) => p.id === type);
+  return preset
+    ? `${LIVE_BREAK_STATUS_TOKEN}:${preset.id}`
+    : LIVE_BREAK_STATUS_TOKEN;
+}
+
+export function parseLiveBreakStatus(subject: string | null | undefined): {
+  isBreak: boolean;
+  type: BreakTypeId;
+  emoji: string;
+  label: string;
+  shortLabel: string;
+  customLabel: string | null;
+} {
+  const trimmed = (subject || "").trim();
+  if (!isLiveBreakStatus(trimmed)) {
+    return {
+      isBreak: false,
+      type: "rest",
+      emoji: "☕",
+      label: "On Break",
+      shortLabel: "On Break",
+      customLabel: null,
+    };
+  }
+  if (trimmed === LIVE_BREAK_STATUS_TOKEN) {
+    return {
+      isBreak: true,
+      type: "rest",
+      emoji: "☕",
+      label: "On Break",
+      shortLabel: "On Break",
+      customLabel: null,
+    };
+  }
+  const restPart = trimmed.slice(LIVE_BREAK_STATUS_TOKEN.length + 1);
+  if (restPart.startsWith("custom:")) {
+    const custom = restPart.slice("custom:".length).trim().slice(0, 24);
+    if (custom) {
+      return {
+        isBreak: true,
+        type: "custom",
+        emoji: "☕",
+        label: custom,
+        shortLabel: custom,
+        customLabel: custom,
+      };
+    }
+  }
+  const preset = BREAK_TYPE_PRESETS.find((p) => p.id === restPart);
+  if (preset) {
+    return {
+      isBreak: true,
+      type: preset.id,
+      emoji: preset.emoji,
+      label: preset.label,
+      shortLabel: preset.shortLabel,
+      customLabel: null,
+    };
+  }
+  return {
+    isBreak: true,
+    type: "rest",
+    emoji: "☕",
+    label: "On Break",
+    shortLabel: "On Break",
+    customLabel: null,
+  };
 }
 
 export type DailyBreakMap = Record<string, number>;
+export type DailyBreakTypeMap = Record<string, Record<string, number>>;
 
 export type ActiveBreakState = {
   startedAtMs: number;
   autoResumeStudy: boolean;
+  breakType?: BreakTypeId;
+  customLabel?: string | null;
 };
 
 const BREAK_LOGS_STORAGE_PREFIX = "studytracker_break_logs_v1_";
+const BREAK_TYPES_STORAGE_PREFIX = "studytracker_break_types_v1_";
 const ACTIVE_BREAK_STORAGE_PREFIX = "studytracker_active_break_v1_";
 const MAX_STORED_DAYS = 60;
 const MAX_ACTIVE_BREAK_AGE_MS = 8 * 60 * 60 * 1000;
 
 export function toBreakDateKey(date: Date = new Date()): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const d = String(date.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
+  return toStudyDayKey(date);
 }
 
 export function pruneBreakMap(
@@ -50,8 +167,56 @@ function getBreakLogsKey(userId: string | null): string {
   return `${BREAK_LOGS_STORAGE_PREFIX}${userId || "guest"}`;
 }
 
+function getBreakTypesKey(userId: string | null): string {
+  return `${BREAK_TYPES_STORAGE_PREFIX}${userId || "guest"}`;
+}
+
 function getActiveBreakKey(userId: string | null): string {
   return `${ACTIVE_BREAK_STORAGE_PREFIX}${userId || "guest"}`;
+}
+
+export function loadDailyBreakTypeMap(
+  userId: string | null
+): DailyBreakTypeMap {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(getBreakTypesKey(userId));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    const clean: DailyBreakTypeMap = {};
+    const sortedKeys = Object.keys(parsed as Record<string, unknown>)
+      .filter((k) => /^\d{4}-\d{2}-\d{2}$/.test(k))
+      .sort()
+      .slice(-30);
+    for (const dayKey of sortedKeys) {
+      const dayVal = (parsed as Record<string, unknown>)[dayKey];
+      if (!dayVal || typeof dayVal !== "object" || Array.isArray(dayVal)) {
+        continue;
+      }
+      const bucket: Record<string, number> = {};
+      for (const [labelKey, secs] of Object.entries(
+        dayVal as Record<string, unknown>
+      )) {
+        if (
+          typeof secs === "number" &&
+          Number.isFinite(secs) &&
+          secs > 0 &&
+          labelKey.trim()
+        ) {
+          bucket[labelKey.trim().slice(0, 36)] = Math.round(secs);
+        }
+      }
+      if (Object.keys(bucket).length > 0) {
+        clean[dayKey] = bucket;
+      }
+    }
+    return clean;
+  } catch {
+    return {};
+  }
 }
 
 export function loadDailyBreakMap(userId: string | null): DailyBreakMap {
@@ -72,7 +237,8 @@ export function loadDailyBreakMap(userId: string | null): DailyBreakMap {
 export function recordBreakSeconds(
   userId: string | null,
   seconds: number,
-  date: Date = new Date()
+  date: Date = new Date(),
+  breakMeta?: { breakType?: BreakTypeId; customLabel?: string | null }
 ): DailyBreakMap {
   const safeSeconds = Math.round(seconds);
   const current = loadDailyBreakMap(userId);
@@ -92,6 +258,28 @@ export function recordBreakSeconds(
         getBreakLogsKey(userId),
         JSON.stringify(updated)
       );
+      if (breakMeta?.breakType) {
+        const typeKey =
+          breakMeta.breakType === "custom" && breakMeta.customLabel?.trim()
+            ? `custom:${breakMeta.customLabel.replace(/:/g, " ").trim().slice(0, 24)}`
+            : breakMeta.breakType;
+        const typeMap = loadDailyBreakTypeMap(userId);
+        const dayBucket = { ...(typeMap[key] || {}) };
+        dayBucket[typeKey] = (dayBucket[typeKey] || 0) + safeSeconds;
+        const nextTypeMap: DailyBreakTypeMap = {
+          ...typeMap,
+          [key]: dayBucket,
+        };
+        const prunedKeys = Object.keys(nextTypeMap).sort().slice(-30);
+        const finalTypeMap: DailyBreakTypeMap = {};
+        for (const k of prunedKeys) {
+          finalTypeMap[k] = nextTypeMap[k];
+        }
+        window.localStorage.setItem(
+          getBreakTypesKey(userId),
+          JSON.stringify(finalTypeMap)
+        );
+      }
       window.dispatchEvent(new CustomEvent(BREAK_LOGS_UPDATED_EVENT));
       if (userId) {
         window.dispatchEvent(
@@ -117,21 +305,22 @@ export function getBreakSummary(
   monthSeconds: number;
   totalSeconds: number;
 } {
-  const todayKey = toBreakDateKey(referenceNow);
+  const studyToday = getStudyDayDate(referenceNow);
+  const todayKey = toCalendarDateKey(studyToday);
   const monthPrefix = todayKey.slice(0, 7);
 
   // Monday-start current week matching Dashboard
-  const weekStart = new Date(referenceNow);
-  const dayOfWeek = referenceNow.getDay();
+  const weekStart = new Date(studyToday);
+  const dayOfWeek = studyToday.getDay();
   const daysSinceMonday = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
-  weekStart.setDate(referenceNow.getDate() - daysSinceMonday);
+  weekStart.setDate(studyToday.getDate() - daysSinceMonday);
   weekStart.setHours(0, 0, 0, 0);
 
   const weekKeys = new Set<string>();
   for (let i = 0; i < 7; i += 1) {
     const d = new Date(weekStart);
     d.setDate(weekStart.getDate() + i);
-    weekKeys.add(toBreakDateKey(d));
+    weekKeys.add(toCalendarDateKey(d));
   }
 
   let todaySeconds = 0;
@@ -193,6 +382,12 @@ export function loadActiveBreak(
     return {
       startedAtMs: parsed.startedAtMs,
       autoResumeStudy: Boolean(parsed.autoResumeStudy),
+      breakType:
+        typeof parsed.breakType === "string"
+          ? (parsed.breakType as BreakTypeId)
+          : undefined,
+      customLabel:
+        typeof parsed.customLabel === "string" ? parsed.customLabel : null,
     };
   } catch {
     return null;

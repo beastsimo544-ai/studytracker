@@ -1,8 +1,11 @@
+import {
+  getStudyDayDate,
+  toCalendarDateKey,
+  toStudyDayKey,
+} from "./study-day.ts";
+
 export function toLocalIsoDateKey(date: Date): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const d = String(date.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
+  return toCalendarDateKey(date);
 }
 
 export function fromIsoDateKey(dateKey: string): Date {
@@ -30,7 +33,7 @@ export function computeStreaksWithFreezes(
   frozenSet: Set<string>;
 } {
   const studiedKeys = new Set<string>(
-    sessionDates.map((iso) => toLocalIsoDateKey(new Date(iso)))
+    sessionDates.map((iso) => toStudyDayKey(new Date(iso)))
   );
   const frozenSet = new Set<string>(freezeDateKeys);
   const activeKeySet = new Set<string>([...studiedKeys, ...frozenSet]);
@@ -56,16 +59,15 @@ export function computeStreaksWithFreezes(
     prevTs = ts;
   }
 
-  const today = new Date(referenceNow);
-  today.setHours(0, 0, 0, 0);
+  const today = getStudyDayDate(referenceNow);
   const yesterday = new Date(today);
   yesterday.setDate(today.getDate() - 1);
   const twoDaysAgo = new Date(today);
   twoDaysAgo.setDate(today.getDate() - 2);
 
-  const todayKey = toLocalIsoDateKey(today);
-  const yesterdayKey = toLocalIsoDateKey(yesterday);
-  const twoDaysAgoKey = toLocalIsoDateKey(twoDaysAgo);
+  const todayKey = toCalendarDateKey(today);
+  const yesterdayKey = toCalendarDateKey(yesterday);
+  const twoDaysAgoKey = toCalendarDateKey(twoDaysAgo);
 
   const studiedToday = studiedKeys.has(todayKey);
   const studiedYesterday = studiedKeys.has(yesterdayKey);

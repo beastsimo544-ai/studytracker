@@ -6,7 +6,8 @@ import ProfileEffectOverlay, {
   ProfileEffectPill,
 } from "@/components/profile-effect-overlay";
 import UserAvatar from "@/components/user-avatar";
-import { isLiveBreakStatus } from "@/lib/break-tracker";
+import { isLiveBreakStatus, parseLiveBreakStatus } from "@/lib/break-tracker";
+import { formatCountryBadge } from "@/lib/country-format";
 import { parseProfileEffectBundle } from "@/lib/profile-effects";
 import { supabase } from "@/lib/supabase";
 
@@ -22,6 +23,7 @@ type PublicStudyProfilePayload = {
   avatar_url?: string | null;
   profile_quote?: string | null;
   profile_effect?: string | null;
+  country_code?: string | null;
   daily_goal_minutes?: number;
   is_studying_now?: boolean;
   studying_subject?: string | null;
@@ -154,17 +156,32 @@ export default function PublicProfileClient({
                 <h1 className="text-2xl font-bold tracking-tight text-white">
                   @{profile.username}
                 </h1>
+                {(() => {
+                  const badge = formatCountryBadge(profile.country_code);
+                  return badge ? (
+                    <span
+                      title={`Location: ${badge.name}`}
+                      className="inline-flex items-center gap-1 rounded-full border border-white/12 bg-white/[0.05] px-2 py-0.5 text-[10px] font-medium text-white/80"
+                    >
+                      <span aria-hidden="true">{badge.flag}</span>
+                      <span>{badge.name}</span>
+                    </span>
+                  ) : null;
+                })()}
                 {resolvedEffectId && (
                   <ProfileEffectPill effectId={resolvedEffectId} />
                 )}
                 {profile.is_studying_now &&
                   profile.studying_subject &&
-                  (isLiveBreakStatus(profile.studying_subject) ? (
+                  (isLiveBreakStatus(profile.studying_subject) ? (() => {
+                    const brk = parseLiveBreakStatus(profile.studying_subject);
+                    return (
                     <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-400/40 bg-blue-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-blue-200">
                       <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-blue-400" />
-                      ☕ On Break
+                      {brk.emoji} {brk.label}
                     </span>
-                  ) : (
+                    );
+                  })() : (
                     <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-200">
                       <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
                       Studying {profile.studying_subject}

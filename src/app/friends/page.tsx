@@ -14,7 +14,12 @@ import ProfileEffectOverlay, {
 import { ProBadge } from "@/components/pro-gate-badge";
 import { useEffectsDisabled } from "@/components/use-effects-disabled";
 import UserAvatar from "@/components/user-avatar";
-import { LIVE_BREAK_STATUS_TOKEN, loadActiveBreak } from "@/lib/break-tracker";
+import {
+  encodeLiveBreakStatus,
+  isLiveBreakStatus,
+  loadActiveBreak,
+  parseLiveBreakStatus,
+} from "@/lib/break-tracker";
 import {
   FRIEND_CHEER_PRESETS,
   sendFriendCheer,
@@ -48,7 +53,6 @@ const WeeklyPledgeCard = dynamic(
   { ssr: false }
 );
 import { isProfileRowPro } from "@/lib/billing";
-import { isLiveBreakStatus } from "@/lib/break-tracker";
 import { evaluateAchievements, type Achievement } from "@/lib/achievements";
 import { notifyAvatarUpdated, resizeAvatarFile } from "@/lib/avatar";
 import { uploadImageDataUrlToStorage } from "@/lib/media-storage";
@@ -79,6 +83,7 @@ import {
   type ProfileEffectId,
   type ProfileEffectPreference,
 } from "@/lib/profile-effects";
+import { getStudyDayDate, getStudyDayStartDate, getStudyWeekStartDate, toCalendarDateKey, toStudyDayKey } from "@/lib/study-day";
 import { getFastSessionUser, supabase } from "@/lib/supabase";
 import { markSocialVisited } from "@/lib/app-guide";
 
@@ -183,18 +188,17 @@ function computeCurrentStreak(sessionDates: string[]) {
   if (sessionDates.length === 0) return 0;
 
   const studiedKeys = new Set(
-    sessionDates.map((iso) => toLocalDateKey(new Date(iso)))
+    sessionDates.map((iso) => toStudyDayKey(new Date(iso)))
   );
 
-  const checkDate = new Date();
-  checkDate.setHours(0, 0, 0, 0);
+  const checkDate = getStudyDayDate(new Date());
 
-  if (!studiedKeys.has(toLocalDateKey(checkDate))) {
+  if (!studiedKeys.has(toCalendarDateKey(checkDate))) {
     checkDate.setDate(checkDate.getDate() - 1);
   }
 
   let streak = 0;
-  while (studiedKeys.has(toLocalDateKey(checkDate))) {
+  while (studiedKeys.has(toCalendarDateKey(checkDate))) {
     streak += 1;
     checkDate.setDate(checkDate.getDate() - 1);
   }
@@ -205,18 +209,9 @@ function computeCurrentStreak(sessionDates: string[]) {
 function getTimeBoundaries() {
   const now = new Date();
 
-  const todayStart = new Date(now);
-  todayStart.setHours(0, 0, 0, 0);
-
-  const weekStart = new Date(now);
-  const day = now.getDay();
-  const daysSinceMonday = day === 0 ? 6 : day - 1;
-  weekStart.setDate(now.getDate() - daysSinceMonday);
-  weekStart.setHours(0, 0, 0, 0);
-
   return {
-    todayStart,
-    weekStart,
+    todayStart: getStudyDayStartDate(now),
+    weekStart: getStudyWeekStartDate(now),
   };
 }
 
@@ -442,7 +437,7 @@ function buildLeaderboardEntries(
 const MAX_PAST_LEADERBOARD_DAYS = 89;
 
 function getLocalOffsetDate(daysAgo: number): Date {
-  const date = new Date();
+  const date = getStudyDayDate(new Date());
   date.setHours(12, 0, 0, 0);
   date.setDate(date.getDate() - Math.max(0, daysAgo));
   return date;
@@ -874,20 +869,25 @@ export default function FriendsPage() {
       ).filter((id) => id !== userId);
 
       const localActiveBreak = loadActiveBreak(userId);
+      const encodedLocalBreak = localActiveBreak
+        ? encodeLiveBreakStatus(
+            localActiveBreak.breakType,
+            localActiveBreak.customLabel
+          )
+        : null;
       const effectiveMySubject =
-        myProfile?.studying_subject ??
-        (localActiveBreak ? LIVE_BREAK_STATUS_TOKEN : null);
+        myProfile?.studying_subject ?? encodedLocalBreak;
       const effectiveMyStartedAt = myProfile?.studying_subject
         ? (myProfile?.studying_started_at ?? null)
         : localActiveBreak
           ? new Date(localActiveBreak.startedAtMs).toISOString()
           : null;
 
-      if (!myProfile?.studying_subject && localActiveBreak) {
+      if (!myProfile?.studying_subject && localActiveBreak && encodedLocalBreak) {
         void supabase
           .from("profiles")
           .update({
-            studying_subject: LIVE_BREAK_STATUS_TOKEN,
+            studying_subject: encodedLocalBreak,
             studying_started_at: new Date(
               localActiveBreak.startedAtMs
             ).toISOString(),
@@ -2167,9 +2167,9 @@ export default function FriendsPage() {
   );
 
   const selectedDateObj = getLocalOffsetDate(selectedDayOffset);
-  const selectedDateKey = toLocalDateKey(selectedDateObj);
-  const todayDateKey = toLocalDateKey(getLocalOffsetDate(0));
-  const minDateKey = toLocalDateKey(getLocalOffsetDate(MAX_PAST_LEADERBOARD_DAYS));
+  const selectedDateKey = toCalendarDateKey(selectedDateObj);
+  const todayDateKey = toCalendarDateKey(getLocalOffsetDate(0));
+  const minDateKey = toCalendarDateKey(getLocalOffsetDate(MAX_PAST_LEADERBOARD_DAYS));
   const selectedDayShortLabel =
     selectedDayOffset === 0
       ? "Today"
@@ -2575,20 +2575,23 @@ export default function FriendsPage() {
                     <ProfileEffectPill effectId={entry.active_effect} />
                     {isStudyingNow &&
                       entry.studying_started_at &&
-                      (isLiveBreakStatus(entry.studying_subject) ? (
+                      (isLiveBreakStatus(entry.studying_subject) ? (() => {
+                        const brk = parseLiveBreakStatus(entry.studying_subject);
+                        return (
                         <div className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-blue-500/35 bg-blue-500/12 px-2 py-0.5 text-[11px] text-blue-300 tabular-nums">
                           <span className="relative flex h-1.5 w-1.5 shrink-0">
                             <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-blue-400 opacity-75" />
                             <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-blue-400" />
                           </span>
                           <span className="truncate">
-                            ☕ <strong>On Break</strong> ·{" "}
+                            {brk.emoji} <strong>{brk.label}</strong> ·{" "}
                             <LiveElapsedText
                               startedAtIso={entry.studying_started_at}
                             />
                           </span>
                         </div>
-                      ) : (
+                        );
+                      })() : (
                         <div className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-300 tabular-nums">
                           <span className="relative flex h-1.5 w-1.5 shrink-0">
                             <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />

@@ -1,3 +1,10 @@
+import {
+  getNextStudyDayResetMs,
+  getStudyDayDate,
+  getStudyDayLastSecondIso,
+  toStudyDayKey,
+} from "./study-day.ts";
+
 export type StudyTimeSegment = {
   startMs: number;
   endMs: number;
@@ -12,10 +19,7 @@ export type DaySessionSlice = {
 };
 
 export function toLocalDayKey(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+  return toStudyDayKey(date);
 }
 
 export function sanitizeStudySegments(raw: unknown): StudyTimeSegment[] {
@@ -80,17 +84,15 @@ function allocateSegmentsByLocalDay(segments: StudyTimeSegment[]): DayMsBucket[]
 
     while (cursor < end) {
       const curDate = new Date(cursor);
-      const year = curDate.getFullYear();
-      const month = curDate.getMonth();
-      const day = curDate.getDate();
-      let nextMidnight = new Date(year, month, day + 1, 0, 0, 0, 0).getTime();
-      if (nextMidnight <= cursor) {
-        nextMidnight = cursor + 86_400_000;
-      }
+      const studyDate = getStudyDayDate(curDate);
+      const year = studyDate.getFullYear();
+      const month = studyDate.getMonth();
+      const day = studyDate.getDate();
+      const nextReset = getNextStudyDayResetMs(curDate);
 
-      const sliceEnd = Math.min(end, nextMidnight);
+      const sliceEnd = Math.min(end, nextReset);
       const sliceMs = sliceEnd - cursor;
-      const dayKey = toLocalDayKey(curDate);
+      const dayKey = toStudyDayKey(curDate);
 
       if (sliceMs > 0) {
         const existing = buckets.get(dayKey);
@@ -201,7 +203,7 @@ export function splitSessionByLocalDay(params: {
     const localDate = new Date(bucket.year, bucket.month, bucket.day, 12, 0, 0);
     const createdAtIso = isFinishDay
       ? finishDate.toISOString()
-      : new Date(bucket.year, bucket.month, bucket.day, 23, 59, 59, 0).toISOString();
+      : getStudyDayLastSecondIso(bucket.year, bucket.month, bucket.day);
 
     slices.push({
       dayKey: bucket.dayKey,

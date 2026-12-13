@@ -39,7 +39,7 @@ const StudyHoursByDayChart = dynamic(
 import { useEffectsDisabled } from "@/components/use-effects-disabled";
 import UserAvatar from "@/components/user-avatar";
 import { evaluateAchievements } from "@/lib/achievements";
-import { isLiveBreakStatus } from "@/lib/break-tracker";
+import { isLiveBreakStatus, parseLiveBreakStatus } from "@/lib/break-tracker";
 import {
   BILLING_UPDATED_EVENT,
   isProfileRowPro,
@@ -80,12 +80,29 @@ import {
   type ScreenTimeLogRow,
 } from "@/lib/screen-time";
 import { toLocalIsoDateKey } from "@/lib/streak-freezes";
+import {
+  getStudyDayDate,
+  getStudyMonthInfo,
+  getStudyWeekStartDate,
+  toCalendarDateKey,
+  toStudyDayKey,
+} from "@/lib/study-day";
 import { resolveSubjectColor } from "@/lib/subject-colors";
 import { getFastSessionUser, supabase } from "@/lib/supabase";
+import {
+  formatCountryBadge,
+  loadCachedCountryCode,
+  PROFILE_COUNTRY_UPDATED_EVENT,
+} from "@/lib/country-sync";
+import {
+  loadPrivacyPrefs,
+  PRIVACY_PREFS_UPDATED_EVENT,
+} from "@/lib/privacy-prefs";
 
 type TargetProfileRow = {
   user_id: string;
   username: string | null;
+  country_code?: string | null;
   avatar_url?: string | null;
   daily_goal_minutes?: number | null;
   studying_subject?: string | null;
@@ -242,6 +259,7 @@ function ProfilePageContent() {
 
     const resolveTargetRow = async (): Promise<TargetProfileRow | null> => {
       const selectAttempts = [
+        "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, profile_effect, profile_quote, unlocked_effects, plan, is_comped, premium_expires_at, country_code",
         "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, profile_effect, profile_quote, unlocked_effects, plan, is_comped, premium_expires_at",
         "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, profile_effect, unlocked_effects, plan, is_comped, premium_expires_at",
         "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, profile_effect, profile_quote, unlocked_effects",
@@ -669,6 +687,43 @@ function ProfilePageContent() {
   const isSelf = Boolean(viewerId && profile && profile.user_id === viewerId);
   const canViewStats = isSelf || isFriend || isGroupMate;
 
+  const [countryTick, setCountryTick] = useState(0);
+  useEffect(() => {
+    const handleCountry = (event: Event) => {
+      const custom = event as CustomEvent<{
+        userId?: string;
+        countryCode?: string | null;
+      }>;
+      const uid = custom.detail?.userId;
+      if (uid) {
+        setProfile((prev) =>
+          prev && prev.user_id === uid
+            ? { ...prev, country_code: custom.detail?.countryCode ?? null }
+            : prev
+        );
+      }
+      setCountryTick((t) => t + 1);
+    };
+    const handlePrivacy = () => setCountryTick((t) => t + 1);
+    window.addEventListener(PROFILE_COUNTRY_UPDATED_EVENT, handleCountry);
+    window.addEventListener(PRIVACY_PREFS_UPDATED_EVENT, handlePrivacy);
+    return () => {
+      window.removeEventListener(PROFILE_COUNTRY_UPDATED_EVENT, handleCountry);
+      window.removeEventListener(PRIVACY_PREFS_UPDATED_EVENT, handlePrivacy);
+    };
+  }, []);
+
+  const countryBadge = useMemo(() => {
+    void countryTick;
+    if (!profile) return null;
+    if (isSelf && viewerId && !loadPrivacyPrefs(viewerId).showCountryOnProfile) {
+      return null;
+    }
+    return formatCountryBadge(
+      profile.country_code ?? (isSelf ? loadCachedCountryCode(viewerId) : null)
+    );
+  }, [profile, isSelf, viewerId, countryTick]);
+
   useEffect(() => {
     if (!isSelf) return;
 
@@ -845,43 +900,33 @@ function ProfilePageContent() {
   );
 
   const statsSnapshot = useMemo(() => {
-    const today = new Date(nowMs);
-    today.setHours(0, 0, 0, 0);
+    const refNow = new Date(nowMs);
+    const today = getStudyDayDate(refNow);
+    const currentTodayKey = toCalendarDateKey(today);
 
-    const startOfWeek = new Date(today);
-    const day = today.getDay();
-    const daysSinceMonday = day === 0 ? 6 : day - 1;
-    startOfWeek.setDate(today.getDate() - daysSinceMonday);
-    startOfWeek.setHours(0, 0, 0, 0);
-
-    const endOfToday = new Date(today);
-    endOfToday.setHours(23, 59, 59, 999);
+    const startOfWeek = getStudyWeekStartDate(refNow);
+    const startOfWeekCal = new Date(
+      startOfWeek.getFullYear(),
+      startOfWeek.getMonth(),
+      startOfWeek.getDate()
+    );
+    const studyMonth = getStudyMonthInfo(refNow);
 
     const todaySeconds = sessions
-      .filter((session) => {
-        const d = new Date(session.created_at);
-        return (
-          d.getFullYear() === today.getFullYear() &&
-          d.getMonth() === today.getMonth() &&
-          d.getDate() === today.getDate()
-        );
-      })
+      .filter((session) => toStudyDayKey(new Date(session.created_at)) === currentTodayKey)
       .reduce((sum, s) => sum + s.duration, 0);
 
     const weekSeconds = sessions
       .filter((session) => {
         const d = new Date(session.created_at);
-        return d >= startOfWeek && d <= endOfToday;
+        return d >= startOfWeek && d <= refNow;
       })
       .reduce((sum, s) => sum + s.duration, 0);
 
     const monthSeconds = sessions
       .filter((session) => {
-        const d = new Date(session.created_at);
-        return (
-          d.getFullYear() === today.getFullYear() &&
-          d.getMonth() === today.getMonth()
-        );
+        const m = getStudyMonthInfo(new Date(session.created_at));
+        return m.year === studyMonth.year && m.month === studyMonth.month;
       })
       .reduce((sum, s) => sum + s.duration, 0);
 
@@ -889,22 +934,19 @@ function ProfilePageContent() {
       sessions
         .filter((session) => {
           const d = new Date(session.created_at);
-          return d >= startOfWeek && d <= endOfToday;
+          return d >= startOfWeek && d <= refNow;
         })
-        .map((session) => {
-          const d = new Date(session.created_at);
-          return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
-        })
+        .map((session) => toStudyDayKey(new Date(session.created_at)))
     ).size;
 
     const startOfLast7Days = new Date(today);
     startOfLast7Days.setDate(today.getDate() - 6);
-    startOfLast7Days.setHours(0, 0, 0, 0);
+    startOfLast7Days.setHours(4, 0, 0, 0);
 
     const last7DaysSeconds = sessions
       .filter((session) => {
         const d = new Date(session.created_at);
-        return d >= startOfLast7Days && d <= endOfToday;
+        return d >= startOfLast7Days && d <= refNow;
       })
       .reduce((sum, s) => sum + s.duration, 0);
 
@@ -912,10 +954,9 @@ function ProfilePageContent() {
 
     const studiedDays = Array.from(
       new Set(
-        sessions.map((session) => {
-          const d = new Date(session.created_at);
-          return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-        })
+        sessions.map((session) =>
+          getStudyDayDate(new Date(session.created_at)).getTime()
+        )
       )
     ).sort((a, b) => a - b);
 
@@ -951,17 +992,13 @@ function ProfilePageContent() {
 
     const weekData = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(
       (dayLabel, index) => {
-        const date = new Date(startOfWeek);
-        date.setDate(startOfWeek.getDate() + index);
+        const date = new Date(startOfWeekCal);
+        date.setDate(startOfWeekCal.getDate() + index);
+        const dayKey = toCalendarDateKey(date);
 
-        const daySessions = sessions.filter((session) => {
-          const d = new Date(session.created_at);
-          return (
-            d.getFullYear() === date.getFullYear() &&
-            d.getMonth() === date.getMonth() &&
-            d.getDate() === date.getDate()
-          );
-        });
+        const daySessions = sessions.filter(
+          (session) => toStudyDayKey(new Date(session.created_at)) === dayKey
+        );
 
         const totalSeconds = daySessions.reduce(
           (sum, s) => sum + s.duration,
@@ -994,12 +1031,11 @@ function ProfilePageContent() {
     const hourTotals = new Array<number>(24).fill(0);
     const subjectTotals: Record<string, number> = {};
     const todaySubjectTotals: Record<string, number> = {};
-    const currentTodayKey = toLocalIsoDateKey(today);
 
     for (const s of sessions) {
       if (s.duration <= 0) continue;
       const d = new Date(s.created_at);
-      const key = toLocalIsoDateKey(d);
+      const key = toStudyDayKey(d);
       dailyTotals[key] = (dailyTotals[key] || 0) + s.duration;
       const hour = d.getHours();
       hourTotals[hour] = (hourTotals[hour] || 0) + s.duration;
@@ -1045,7 +1081,7 @@ function ProfilePageContent() {
       for (let i = 0; i < 7; i += 1) {
         const check = new Date(today);
         check.setDate(today.getDate() - i);
-        const key = toLocalIsoDateKey(check);
+        const key = toCalendarDateKey(check);
         if ((dailyTotals[key] || 0) >= dailyGoalSeconds) {
           goalHitsLast7 += 1;
         }
@@ -1149,7 +1185,7 @@ function ProfilePageContent() {
   const sessionsByDay = useMemo(() => {
     const map = new Map<string, StudySession[]>();
     for (const session of sessions) {
-      const key = toLocalIsoDateKey(new Date(session.created_at));
+      const key = toStudyDayKey(new Date(session.created_at));
       const existing = map.get(key);
       if (existing) {
         existing.push(session);
@@ -1319,6 +1355,15 @@ function ProfilePageContent() {
                     @{displayName}
                   </h1>
                   {isProfileRowPro(profile) && <ProBadge size="xs" />}
+                  {countryBadge && (
+                    <span
+                      title={`Location: ${countryBadge.name}`}
+                      className="inline-flex items-center gap-1 rounded-full border border-white/12 bg-white/[0.05] px-2 py-0.5 text-[10px] font-medium text-white/80"
+                    >
+                      <span aria-hidden="true">{countryBadge.flag}</span>
+                      <span>{countryBadge.name}</span>
+                    </span>
+                  )}
 
                   {isSelf ? (
                     <span className="rounded-full border border-white/15 bg-white/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-white/85">
@@ -1345,17 +1390,20 @@ function ProfilePageContent() {
 
                 {isStudyingNow &&
                   profile.studying_started_at &&
-                  (isLiveBreakStatus(profile.studying_subject) ? (
+                  (isLiveBreakStatus(profile.studying_subject) ? (() => {
+                    const brk = parseLiveBreakStatus(profile.studying_subject);
+                    return (
                     <div className="mt-2 inline-flex max-w-full items-center gap-1.5 rounded-full border border-blue-500/35 bg-blue-500/12 px-2.5 py-0.5 text-[11px] font-medium text-blue-300 tabular-nums">
                       <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-blue-400" />
                       <span className="truncate">
-                        ☕ On Break ·{" "}
+                        {brk.emoji} {brk.label} ·{" "}
                         <LiveElapsedText
                           startedAtIso={profile.studying_started_at}
                         />
                       </span>
                     </div>
-                  ) : (
+                    );
+                  })() : (
                     <div className="mt-2 inline-flex max-w-full items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300 tabular-nums">
                       <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-emerald-400" />
                       <span className="truncate">
@@ -2266,7 +2314,7 @@ function ProfilePageContent() {
                 </div>
 
                 {(() => {
-                  const todayIsoKey = toLocalIsoDateKey(new Date(nowMs));
+                  const todayIsoKey = toStudyDayKey(new Date(nowMs));
                   const daysMetInMonth = calendarDays.filter(
                     (d) =>
                       d.isCurrentMonth &&

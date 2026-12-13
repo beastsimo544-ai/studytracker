@@ -18,12 +18,20 @@ import {
 import { computeStudyPriorityAdvice } from "../src/lib/priority-advisor.ts";
 import { findUnseenMilestone } from "../src/lib/milestones.ts";
 import {
+  encodeLiveBreakStatus,
   getBreakSummary,
   isLiveBreakStatus,
   LIVE_BREAK_STATUS_TOKEN,
+  parseLiveBreakStatus,
   pruneBreakMap,
   toBreakDateKey,
 } from "../src/lib/break-tracker.ts";
+import {
+  getNextStudyDayResetMs,
+  getStudyDayStartDate,
+  toStudyDayKey,
+} from "../src/lib/study-day.ts";
+import { evaluateStudyRewards } from "../src/lib/study-rewards.ts";
 import {
   computeTodayActiveSeconds,
   splitSessionByLocalDay,
@@ -31,6 +39,26 @@ import {
 } from "../src/lib/session-day-split.ts";
 import { computeDeepWorkInsights } from "../src/lib/deep-work-insights.ts";
 import { computeExamReadinessScore } from "../src/lib/study-insights.ts";
+import {
+  countryCodeToFlag,
+  formatCountryBadge,
+  normalizeCountryCode,
+} from "../src/lib/country-format.ts";
+
+test("country helpers normalize ISO codes, build flags, and reject placeholders", () => {
+  assert.equal(normalizeCountryCode(" ma "), "MA");
+  assert.equal(countryCodeToFlag("ma"), "🇲🇦");
+  assert.equal(countryCodeToFlag("US"), "🇺🇸");
+  const badge = formatCountryBadge("MA");
+  assert.ok(badge);
+  assert.equal(badge.code, "MA");
+  assert.equal(badge.flag, "🇲🇦");
+  assert.equal(badge.name, "Morocco");
+  for (const bad of ["XX", "T1", "ZZ", "123", "", null, undefined]) {
+    assert.equal(normalizeCountryCode(bad), null);
+    assert.equal(formatCountryBadge(bad), null);
+  }
+});
 
 function isoDaysAgo(reference: Date, daysAgo: number, hour = 14): string {
   const d = new Date(reference);
@@ -290,14 +318,68 @@ test("getBreakSummary and pruneBreakMap compute today, week, and month break tot
   });
 
   assert.equal(isLiveBreakStatus(LIVE_BREAK_STATUS_TOKEN), true);
+  assert.equal(isLiveBreakStatus(encodeLiveBreakStatus("toilet")), true);
+  assert.equal(isLiveBreakStatus(encodeLiveBreakStatus("custom", "Stretch")), true);
   assert.equal(isLiveBreakStatus("Math"), false);
   assert.equal(isLiveBreakStatus(null), false);
+
+  const toiletParsed = parseLiveBreakStatus(encodeLiveBreakStatus("toilet"));
+  assert.equal(toiletParsed.isBreak, true);
+  assert.equal(toiletParsed.type, "toilet");
+  assert.equal(toiletParsed.label, "Toilet Break");
+
+  const customParsed = parseLiveBreakStatus(
+    encodeLiveBreakStatus("custom", "Coffee Run")
+  );
+  assert.equal(customParsed.isBreak, true);
+  assert.equal(customParsed.type, "custom");
+  assert.equal(customParsed.label, "Coffee Run");
+
+  const genericParsed = parseLiveBreakStatus(LIVE_BREAK_STATUS_TOKEN);
+  assert.equal(genericParsed.isBreak, true);
+  assert.equal(genericParsed.label, "On Break");
 });
 
-test("splitSessionByLocalDay splits sessions accurately across local midnight and paused days", () => {
-  // 1. Continuous 90-minute session crossing midnight: Dec 12 23:15 -> Dec 13 00:45
-  const start1 = new Date(2026, 11, 12, 23, 15, 0, 0).getTime();
-  const end1 = new Date(2026, 11, 13, 0, 45, 0, 0).getTime();
+test("study-day helpers reset at 4:00 AM local time and compute streaks before 4 AM", () => {
+  // 02:30 AM on Dec 13 belongs to study day 2026-12-12
+  const lateNight = new Date(2026, 11, 13, 2, 30, 0, 0);
+  assert.equal(toStudyDayKey(lateNight), "2026-12-12");
+  assert.equal(
+    getStudyDayStartDate(lateNight).getTime(),
+    new Date(2026, 11, 12, 4, 0, 0, 0).getTime()
+  );
+  assert.equal(
+    getNextStudyDayResetMs(lateNight),
+    new Date(2026, 11, 13, 4, 0, 0, 0).getTime()
+  );
+
+  // 04:05 AM on Dec 13 belongs to study day 2026-12-13
+  const earlyMorning = new Date(2026, 11, 13, 4, 5, 0, 0);
+  assert.equal(toStudyDayKey(earlyMorning), "2026-12-13");
+  assert.equal(
+    getStudyDayStartDate(earlyMorning).getTime(),
+    new Date(2026, 11, 13, 4, 0, 0, 0).getTime()
+  );
+});
+
+test("splitSessionByLocalDay splits sessions accurately across the 4 AM reset boundary", () => {
+  // 1. Session from Dec 12 23:15 -> Dec 13 00:45 stays 100% on study day 2026-12-12 (before 4 AM)
+  const nightStart = new Date(2026, 11, 12, 23, 15, 0, 0).getTime();
+  const nightEnd = new Date(2026, 11, 13, 0, 45, 0, 0).getTime();
+  const sameStudyDaySplit = splitSessionByLocalDay({
+    segments: [{ startMs: nightStart, endMs: nightEnd }],
+    totalSeconds: 5400,
+    fallbackStartMs: nightStart,
+    finishMs: nightEnd,
+  });
+  assert.equal(sameStudyDaySplit.length, 1);
+  assert.equal(sameStudyDaySplit[0].dayKey, "2026-12-12");
+  assert.equal(sameStudyDaySplit[0].durationSeconds, 5400);
+  assert.equal(sameStudyDaySplit[0].isFinishDay, true);
+
+  // 2. Continuous 90-minute session crossing 4:00 AM: Dec 13 03:15 -> Dec 13 04:45
+  const start1 = new Date(2026, 11, 13, 3, 15, 0, 0).getTime();
+  const end1 = new Date(2026, 11, 13, 4, 45, 0, 0).getTime();
   const split1 = splitSessionByLocalDay({
     segments: [{ startMs: start1, endMs: end1 }],
     totalSeconds: 5400,
@@ -314,11 +396,11 @@ test("splitSessionByLocalDay splits sessions accurately across local midnight an
   assert.equal(split1[1].isFinishDay, true);
   assert.equal(split1[1].createdAtIso, new Date(end1).toISOString());
 
-  // 2. Paused before midnight (60m on Dec 12) + resumed after midnight (30m on Dec 13)
-  const segAStart = new Date(2026, 11, 12, 22, 0, 0, 0).getTime();
-  const segAEnd = new Date(2026, 11, 12, 23, 0, 0, 0).getTime();
-  const segBStart = new Date(2026, 11, 13, 0, 30, 0, 0).getTime();
-  const segBEnd = new Date(2026, 11, 13, 1, 0, 0, 0).getTime();
+  // 3. Paused before 4 AM (60m) + resumed after 4 AM (30m)
+  const segAStart = new Date(2026, 11, 13, 2, 0, 0, 0).getTime();
+  const segAEnd = new Date(2026, 11, 13, 3, 0, 0, 0).getTime();
+  const segBStart = new Date(2026, 11, 13, 4, 30, 0, 0).getTime();
+  const segBEnd = new Date(2026, 11, 13, 5, 0, 0, 0).getTime();
   const split2 = splitSessionByLocalDay({
     segments: [
       { startMs: segAStart, endMs: segAEnd },
@@ -335,7 +417,7 @@ test("splitSessionByLocalDay splits sessions accurately across local midnight an
   assert.equal(split2[1].dayKey, "2026-12-13");
   assert.equal(split2[1].durationSeconds, 1800);
 
-  // 3. Paused before midnight and finished next morning without resuming -> 100% on Dec 12
+  // 4. Paused before 4 AM and finished later that day without resuming -> 100% on Dec 12
   const morningFinish = new Date(2026, 11, 13, 9, 0, 0, 0).getTime();
   const splitPausedOnly = splitSessionByLocalDay({
     segments: [{ startMs: segAStart, endMs: segAEnd }],
@@ -349,7 +431,7 @@ test("splitSessionByLocalDay splits sessions accurately across local midnight an
   assert.equal(splitPausedOnly[0].durationSeconds, 3600);
   assert.equal(splitPausedOnly[0].isFinishDay, false);
 
-  // 4. Tail trim removes idle time from the end across segments
+  // 5. Tail trim removes idle time from the end across segments
   const trimmed = trimStudySegmentsTail(
     [
       { startMs: segAStart, endMs: segAEnd }, // 60m
@@ -360,7 +442,7 @@ test("splitSessionByLocalDay splits sessions accurately across local midnight an
   assert.equal(trimmed.length, 1);
   assert.equal(trimmed[0].endMs - trimmed[0].startMs, 45 * 60 * 1000);
 
-  // 5. computeTodayActiveSeconds counts only post-midnight active seconds
+  // 6. computeTodayActiveSeconds counts only post-4AM active seconds
   assert.equal(
     computeTodayActiveSeconds({
       segments: [{ startMs: segAStart, endMs: segAEnd }],
@@ -383,6 +465,29 @@ test("splitSessionByLocalDay splits sessions accurately across local midnight an
     }),
     0
   );
+});
+
+test("evaluateStudyRewards sorts milestones, computes progress, and tracks claimed status", () => {
+  const rewards = [
+    { id: "r2", targetMinutes: 240, title: "Play 1 game", emoji: "🎮" },
+    { id: "r1", targetMinutes: 120, title: "Eat chocolate", emoji: "🍫" },
+  ];
+
+  // Studied 2.5h (9000s), claimed r1
+  const res = evaluateStudyRewards(rewards, 9000, ["r1"]);
+  assert.equal(res.items.length, 2);
+  assert.equal(res.items[0].id, "r1"); // sorted ascending
+  assert.equal(res.items[0].unlocked, true);
+  assert.equal(res.items[0].claimed, true);
+  assert.equal(res.items[0].progressPct, 100);
+
+  assert.equal(res.items[1].id, "r2");
+  assert.equal(res.items[1].unlocked, false);
+  assert.equal(res.items[1].remainingSeconds, 5400); // 1.5h left
+  assert.equal(res.claimedCount, 1);
+  assert.equal(res.unlockedUnclaimedCount, 0);
+  assert.ok(res.nextReward);
+  assert.equal(res.nextReward.id, "r2");
 });
 
 test("computeDeepWorkInsights identifies peak focus window, ideal session length, and study-break ratios", () => {

@@ -50,14 +50,26 @@ export async function loadGlobalDailyLeaderboard(
   error?: string;
 }> {
   const safeOffset = Math.max(0, Math.min(89, Math.floor(dayOffset) || 0));
+  const tzOffsetMinutes =
+    typeof window !== "undefined" ? -new Date().getTimezoneOffset() : 0;
 
   try {
-    const { data, error } = await supabase.rpc(
-      "get_global_daily_leaderboard",
-      safeOffset === 0
-        ? { p_limit: limit }
-        : { p_limit: limit, p_day_offset: safeOffset }
-    );
+    let { data, error } = await supabase.rpc("get_global_daily_leaderboard", {
+      p_limit: limit,
+      p_day_offset: safeOffset,
+      p_tz_offset_minutes: tzOffsetMinutes,
+    });
+
+    if (error && isGlobalRankSchemaMissing(error.message)) {
+      const legacy = await supabase.rpc(
+        "get_global_daily_leaderboard",
+        safeOffset === 0
+          ? { p_limit: limit }
+          : { p_limit: limit, p_day_offset: safeOffset }
+      );
+      data = legacy.data;
+      error = legacy.error;
+    }
 
     if (error) {
       const missingFn = isGlobalRankSchemaMissing(error.message);

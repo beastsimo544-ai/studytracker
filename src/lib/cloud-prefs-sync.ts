@@ -10,6 +10,7 @@ import {
   THEME_UPDATED_EVENT,
 } from "@/lib/pro-theme";
 import { REVIEW_QUEUE_UPDATED_EVENT } from "@/lib/review-queue";
+import { STUDY_REWARDS_UPDATED_EVENT } from "@/lib/study-rewards";
 import { supabase } from "@/lib/supabase";
 import { TIME_BLOCKS_UPDATED_EVENT } from "@/lib/time-blocks";
 import { TIMER_CHECKLIST_UPDATED_EVENT } from "@/lib/timer-checklist";
@@ -29,6 +30,8 @@ const PER_USER_PREFIXES = [
   "studytracker_dashboard_density_v1_",
   "studytracker_milestones_seen_v1_",
   "studytracker_break_logs_v1_",
+  "studytracker_break_types_v1_",
+  "studytracker_study_rewards_v1_",
   "studytracker_privacy_prefs_v1_",
   "studytracker_timer_checklist_v1_",
   "studyDailyGoalMode_",
@@ -144,6 +147,7 @@ function dispatchPreferenceHydratedEvents() {
   window.dispatchEvent(new CustomEvent(TIME_BLOCKS_UPDATED_EVENT));
   window.dispatchEvent(new CustomEvent(MOCK_SCORES_UPDATED_EVENT));
   window.dispatchEvent(new CustomEvent(BREAK_LOGS_UPDATED_EVENT));
+  window.dispatchEvent(new CustomEvent(STUDY_REWARDS_UPDATED_EVENT));
   window.dispatchEvent(new CustomEvent(PRIVACY_PREFS_UPDATED_EVENT));
   window.dispatchEvent(new CustomEvent(TIMER_CHECKLIST_UPDATED_EVENT));
   window.dispatchEvent(new CustomEvent("study-notification-prefs-changed"));

@@ -38,6 +38,10 @@ const DeepWorkInsightsCard = dynamic(
   () => import("@/components/deep-work-insights-card"),
   { ssr: false }
 );
+const StudyRewardsCard = dynamic(
+  () => import("@/components/study-rewards-card"),
+  { ssr: false }
+);
 const ExamInsightsDrawer = dynamic(
   () => import("@/components/exam-insights-drawer"),
   { ssr: false }
@@ -151,6 +155,13 @@ import {
   type DailyGoalMode,
   type ExamPlannerPrefs,
 } from "@/lib/exam-planner";
+import {
+  getStudyDayDate,
+  getStudyMonthInfo,
+  getStudyWeekStartDate,
+  toCalendarDateKey,
+  toStudyDayKey,
+} from "@/lib/study-day";
 import {
   activateStreakFreeze,
   computeStreaksWithFreezes,
@@ -647,7 +658,7 @@ export default function Dashboard() {
         setShowOnboarding(true);
       }
       try {
-        const dismissKey = `studyFocusCheckDismissed_${user.id}_${toLocalIsoDateKey(new Date())}`;
+        const dismissKey = `studyFocusCheckDismissed_${user.id}_${toStudyDayKey(new Date())}`;
         setDismissedFocusCheck(localStorage.getItem(dismissKey) === "1");
       } catch {
         setDismissedFocusCheck(false);
@@ -1092,7 +1103,7 @@ export default function Dashboard() {
   const sessionsByDay = useMemo(() => {
     const map = new Map<string, StudySession[]>();
     for (const session of sessions) {
-      const key = toLocalIsoDateKey(new Date(session.created_at));
+      const key = toStudyDayKey(new Date(session.created_at));
       const existing = map.get(key);
       if (existing) {
         existing.push(session);
@@ -1114,7 +1125,7 @@ export default function Dashboard() {
     totalAllTimeSeconds,
   } = useMemo(() => {
     const now = new Date();
-    const todayDateKey = toLocalIsoDateKey(now);
+    const todayDateKey = toStudyDayKey(now);
 
     const todaySessionsList = sessionsByDay.get(todayDateKey) ?? [];
     const nextTodaySeconds = todaySessionsList.reduce(
@@ -1122,21 +1133,18 @@ export default function Dashboard() {
       0
     );
 
-    const weekStart = new Date(now);
-    const dayOfWeek = now.getDay();
-    const daysSinceMonday = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
-    weekStart.setDate(now.getDate() - daysSinceMonday);
-    weekStart.setHours(0, 0, 0, 0);
+    const weekStart = getStudyWeekStartDate(now);
+    const weekStartCal = new Date(
+      weekStart.getFullYear(),
+      weekStart.getMonth(),
+      weekStart.getDate()
+    );
 
-    const todayEnd = new Date(now);
-    todayEnd.setHours(23, 59, 59, 999);
+    const last7Start = getStudyDayDate(now);
+    last7Start.setDate(last7Start.getDate() - 6);
+    last7Start.setHours(4, 0, 0, 0);
 
-    const last7Start = new Date(now);
-    last7Start.setDate(now.getDate() - 6);
-    last7Start.setHours(0, 0, 0, 0);
-
-    const targetYear = now.getFullYear();
-    const targetMonth = now.getMonth();
+    const { year: targetYear, month: targetMonth } = getStudyMonthInfo(now);
 
     let nextWeekSeconds = 0;
     let nextMonthSeconds = 0;
@@ -1147,27 +1155,28 @@ export default function Dashboard() {
     for (const session of sessions) {
       nextTotalAllTimeSeconds += session.duration;
       const sessionDate = new Date(session.created_at);
+      const sessionStudyMonth = getStudyMonthInfo(sessionDate);
       if (
-        sessionDate.getFullYear() === targetYear &&
-        sessionDate.getMonth() === targetMonth
+        sessionStudyMonth.year === targetYear &&
+        sessionStudyMonth.month === targetMonth
       ) {
         nextMonthSeconds += session.duration;
       }
-      if (sessionDate >= weekStart && sessionDate <= todayEnd) {
+      if (sessionDate >= weekStart && sessionDate <= now) {
         nextWeekSeconds += session.duration;
-        weekDayKeys.add(toLocalIsoDateKey(sessionDate));
+        weekDayKeys.add(toStudyDayKey(sessionDate));
       }
-      if (sessionDate >= last7Start && sessionDate <= todayEnd) {
+      if (sessionDate >= last7Start && sessionDate <= now) {
         nextLast7DaysSeconds += session.duration;
       }
     }
 
     const nextWeekData = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(
       (dayLabel, index) => {
-        const date = new Date(weekStart);
-        date.setDate(weekStart.getDate() + index);
+        const date = new Date(weekStartCal);
+        date.setDate(weekStartCal.getDate() + index);
 
-        const daySessions = sessionsByDay.get(toLocalIsoDateKey(date)) ?? [];
+        const daySessions = sessionsByDay.get(toCalendarDateKey(date)) ?? [];
         const totalSeconds = daySessions.reduce(
           (total, session) => total + session.duration,
           0
@@ -1258,7 +1267,7 @@ export default function Dashboard() {
     for (const s of sessions) {
       if (s.duration <= 0) continue;
       const d = new Date(s.created_at);
-      const key = toLocalIsoDateKey(d);
+      const key = toStudyDayKey(d);
       dailyTotals[key] = (dailyTotals[key] || 0) + s.duration;
       const hour = d.getHours();
       hourTotals[hour] = (hourTotals[hour] || 0) + s.duration;
@@ -1279,7 +1288,7 @@ export default function Dashboard() {
     const now = new Date();
     let resolvedBestDay: { seconds: number; dateLabel: string } | null = null;
     if (bestKey && bestSeconds > 0) {
-      const currentTodayKey = toLocalIsoDateKey(now);
+      const currentTodayKey = toStudyDayKey(now);
       let dateLabel = bestKey;
       if (bestKey === currentTodayKey) {
         dateLabel = "Today";
@@ -1297,10 +1306,11 @@ export default function Dashboard() {
 
     let hitsLast7 = 0;
     if (dailyGoalSeconds > 0) {
+      const studyToday = getStudyDayDate(now);
       for (let i = 0; i < 7; i += 1) {
-        const check = new Date(now);
-        check.setDate(now.getDate() - i);
-        const key = toLocalIsoDateKey(check);
+        const check = new Date(studyToday);
+        check.setDate(studyToday.getDate() - i);
+        const key = toCalendarDateKey(check);
         if ((dailyTotals[key] || 0) >= dailyGoalSeconds) {
           hitsLast7 += 1;
         }
@@ -1409,7 +1419,7 @@ export default function Dashboard() {
     setDismissedFocusCheck(true);
     if (!currentUserId) return;
     try {
-      const dismissKey = `studyFocusCheckDismissed_${currentUserId}_${toLocalIsoDateKey(new Date())}`;
+      const dismissKey = `studyFocusCheckDismissed_${currentUserId}_${toStudyDayKey(new Date())}`;
       localStorage.setItem(dismissKey, "1");
     } catch {
       // Ignore storage errors
@@ -1667,23 +1677,16 @@ export default function Dashboard() {
     };
 
     const now = new Date();
-    const todayDateKey = toLocalIsoDateKey(now);
-    const weekStart = new Date(now);
-    const dayOfWeek = now.getDay();
-    const daysSinceMonday = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
-    weekStart.setDate(now.getDate() - daysSinceMonday);
-    weekStart.setHours(0, 0, 0, 0);
-    const todayEnd = new Date(now);
-    todayEnd.setHours(23, 59, 59, 999);
+    const todayDateKey = toStudyDayKey(now);
+    const weekStart = getStudyWeekStartDate(now);
 
-    const mYear = now.getFullYear();
-    const mIdx = now.getMonth();
+    const { year: mYear, month: mIdx } = getStudyMonthInfo(now);
     const monthSessions = sessions.filter((s) => {
-      const d = new Date(s.created_at);
-      return d.getFullYear() === mYear && d.getMonth() === mIdx;
+      const d = getStudyMonthInfo(new Date(s.created_at));
+      return d.year === mYear && d.month === mIdx;
     });
     const activeMonthDays = new Set(
-      monthSessions.map((s) => toLocalIsoDateKey(new Date(s.created_at)))
+      monthSessions.map((s) => toStudyDayKey(new Date(s.created_at)))
     ).size;
     const daysInMonth = new Date(mYear, mIdx + 1, 0).getDate();
 
@@ -1694,7 +1697,7 @@ export default function Dashboard() {
       weekSubjectSummary: summarizePeriodSubjects(
         sessions.filter((session) => {
           const sessionDate = new Date(session.created_at);
-          return sessionDate >= weekStart && sessionDate <= todayEnd;
+          return sessionDate >= weekStart && sessionDate <= now;
         })
       ),
       weekCardDays: weekData.map((d) => ({
@@ -1773,9 +1776,9 @@ export default function Dashboard() {
 
   const recent7DaySubjectPaceHours = useMemo(() => {
     const now = new Date();
-    const cutoff = new Date(now);
-    cutoff.setDate(now.getDate() - 6);
-    cutoff.setHours(0, 0, 0, 0);
+    const cutoff = getStudyDayDate(now);
+    cutoff.setDate(cutoff.getDate() - 6);
+    cutoff.setHours(4, 0, 0, 0);
     const bySubject: Record<string, number> = {};
     for (const s of sessions) {
       if (s.duration <= 0 || !s.subject) continue;
@@ -2223,6 +2226,12 @@ export default function Dashboard() {
       {dashboardDensity === "full" && (
         <DeepWorkInsightsCard insights={deepWorkInsights} />
       )}
+
+      <StudyRewardsCard
+        userId={currentUserId}
+        studiedSecondsToday={todaySeconds}
+        variant="full"
+      />
 
       {/* STREAKS (2x3 BENTO) & DAILY GOAL */}
       <section className="mt-4 grid grid-cols-1 gap-4 sm:mt-6 lg:grid-cols-2">

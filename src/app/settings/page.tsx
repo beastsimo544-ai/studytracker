@@ -75,6 +75,7 @@ import {
   savePrivacyPrefs,
   type PrivacyPrefs,
 } from "@/lib/privacy-prefs";
+import { clearUserCountry, syncUserCountryFromIp } from "@/lib/country-sync";
 import {
   DEFAULT_WEEKDAY_GOAL_SCHEDULE,
   loadWeekdayGoalSchedule,
@@ -1045,6 +1046,13 @@ export default function SettingsPage() {
     };
     setPrivacyPrefs(next);
     savePrivacyPrefs(userId, next);
+    if (key === "showCountryOnProfile") {
+      if (next.showCountryOnProfile) {
+        void syncUserCountryFromIp(userId, { force: true });
+      } else {
+        void clearUserCountry(userId);
+      }
+    }
   };
 
   const handleDownloadFullDataJson = async () => {
@@ -2603,7 +2611,7 @@ export default function SettingsPage() {
           </div>
         </div>
 
-        <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+        <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           {(
             [
               {
@@ -2620,6 +2628,11 @@ export default function SettingsPage() {
                 key: "allowFriendRequests",
                 title: "Friend Requests",
                 desc: "Let other students send you friend requests",
+              },
+              {
+                key: "showCountryOnProfile",
+                title: "Country on Profile",
+                desc: "Auto-detect & show your country flag on your profile",
               },
             ] as const
           ).map((item) => {
