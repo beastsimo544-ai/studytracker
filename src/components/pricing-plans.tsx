@@ -147,6 +147,16 @@ export default function PricingPlans({
         .replace(/\s+/g, "");
       if (qCode) {
         setDiscountInput(qCode);
+        if (qCode === PRO_DISCOUNT_CODE || qCode === PRO_YEARLY_DISCOUNT_CODE) {
+          if (qCode === PRO_YEARLY_DISCOUNT_CODE) {
+            setBillingCycle("yearly");
+          }
+          setAppliedDiscountCode(qCode);
+          setDiscountError(false);
+          setDiscountMessage(
+            `Code ${qCode} applied! Pro is ${PRICING.pro.discountedMonthlyPriceLabel}/mo or ${PRICING.pro.discountedYearlyPriceLabel}/yr.`
+          );
+        }
       }
     };
     void prefillFromQuery();

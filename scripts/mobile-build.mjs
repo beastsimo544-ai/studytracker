@@ -46,8 +46,8 @@ const stashTargets = [
     stash: path.resolve(".stashed-api"),
   },
   {
-    src: path.resolve("src/app/invite"),
-    stash: path.resolve(".stashed-invite"),
+    src: path.resolve("src/app/invite/[code]"),
+    stash: path.resolve(".stashed-invite-code"),
   },
   {
     src: path.resolve("src/app/u"),

@@ -132,6 +132,14 @@ function CommandPaletteContent({ onClose }: { onClose: () => void }) {
         action: () => go("/friends"),
       },
       {
+        id: "nav_invite",
+        label: "Invite & Free Pro Rewards",
+        subtitle: "Activate free Pro month, invite friends & Golden STUDY1 coupon",
+        icon: "🎁",
+        keywords: "invite referral free month trial coupon study1 golden",
+        action: () => go("/invite"),
+      },
+      {
         id: "nav_global",
         label: "Global Daily Rank",
         subtitle: "See worldwide student leaderboard today",

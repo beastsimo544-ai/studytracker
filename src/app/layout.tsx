@@ -1,3 +1,4 @@
+import FreeTrialPopupModal from "@/components/free-trial-popup-modal";
 import Navbar from "@/components/navbar";
 import NotificationProvider from "@/components/notification-provider";
 import PwaUpdateBanner from "@/components/pwa-update-banner";
@@ -136,6 +137,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           <Navbar />
           {children}
           <PwaUpdateBanner />
+          <FreeTrialPopupModal />
         </NotificationProvider>
       </body>
     </html>

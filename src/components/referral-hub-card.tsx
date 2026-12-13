@@ -329,10 +329,10 @@ const ReferralHubCard = memo(function ReferralHubCard({
           )}
           {compact && (
             <Link
-              href="/settings#referrals"
+              href="/invite"
               className="inline-flex h-8 items-center rounded-xl border border-white/15 bg-[#09090b] px-3 text-xs font-medium text-white/80 transition hover:border-white/30 hover:text-white"
             >
-              Manage in Settings &rarr;
+              Open Invite Page &rarr;
             </Link>
           )}
         </div>

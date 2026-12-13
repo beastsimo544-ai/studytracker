@@ -262,6 +262,7 @@ export default function Navbar() {
         { href: "/subject", label: "Subjects" },
         { href: "/history", label: "History" },
         { href: "/friends", label: "Friends" },
+        { href: "/invite", label: "Invite" },
         { href: "/profile", label: "Profile" },
         ...(!isNativeApp
           ? [
@@ -647,6 +648,7 @@ export default function Navbar() {
           <div className="hidden items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.03] p-1 md:flex">
             {desktopLinks.map((link) => {
               const active = isActive(link.href);
+              const isInviteLink = link.href === "/invite";
               return (
                 <Link
                   key={link.href}
@@ -654,10 +656,12 @@ export default function Navbar() {
                   className={`whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs font-medium transition lg:px-3.5 ${
                     active
                       ? "bg-white text-black shadow-sm"
-                      : "text-white/65 hover:text-white"
+                      : isInviteLink
+                        ? "text-amber-300 hover:bg-amber-400/10 hover:text-amber-200"
+                        : "text-white/65 hover:text-white"
                   }`}
                 >
-                  {link.label}
+                  {isInviteLink ? "🎁 Invite" : link.label}
                 </Link>
               );
             })}
@@ -763,6 +767,18 @@ export default function Navbar() {
 
             {isLoggedIn && (
               <>
+                <Link
+                  href="/invite"
+                  className={`flex h-8 items-center gap-1 rounded-full border px-2.5 text-xs font-medium transition ${
+                    isActive("/invite")
+                      ? "border-white/35 bg-white text-black"
+                      : "border-amber-400/35 bg-amber-500/12 text-amber-200 hover:bg-amber-500/20"
+                  }`}
+                >
+                  <span aria-hidden="true">🎁</span>
+                  <span>Invite</span>
+                </Link>
+
                 {renderBellButton()}
 
                 <Link
