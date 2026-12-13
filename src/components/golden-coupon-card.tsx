@@ -1,21 +1,25 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
 import UserAvatar from "@/components/user-avatar";
 import { playSubtleCue, triggerHaptic } from "@/lib/haptics-audio";
 import { PRO_DISCOUNT_CODE } from "@/lib/site-config";
-import type { ReferralRecord } from "@/lib/referrals";
+import {
+  REFERRAL_REQUIRED_DAYS,
+  REFERRAL_REQUIRED_MINUTES,
+  formatStudyHoursProgress,
+  loadReferralSummary,
+  type ReferralRecord,
+} from "@/lib/referrals";
 import { supabase } from "@/lib/supabase";
 
-const GOLDEN_TARGET_ACTIVE_FRIENDS = 5;
-const ACTIVE_WINDOW_DAYS = 30;
+const GOLDEN_TARGET_QUALIFIED_INVITES = 5;
 
-type ActiveFriendItem = {
-  userId: string;
-  username: string;
-  avatarUrl: string | null;
+type ProfileSnippet = {
+  username: string | null;
+  avatar_url: string | null;
 };
 
 export default function GoldenCouponCard({
@@ -28,108 +32,61 @@ export default function GoldenCouponCard({
   onCopyInviteLink?: () => void;
 }) {
   const { toast } = useNotifications();
-  const [activeFriends, setActiveFriends] = useState<ActiveFriendItem[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [fallbackReferrals, setFallbackReferrals] = useState<ReferralRecord[]>(
+    []
+  );
+  const [profileByUserId, setProfileByUserId] = useState<
+    Record<string, ProfileSnippet>
+  >({});
+  const [isLoading, setIsLoading] = useState(
+    referrerReferrals === undefined
+  );
   const [copiedCode, setCopiedCode] = useState(false);
 
-  const loadActiveFriends = useCallback(async () => {
+  const referrals = useMemo(
+    () =>
+      referrerReferrals !== undefined ? referrerReferrals : fallbackReferrals,
+    [fallbackReferrals, referrerReferrals]
+  );
+
+  const loadFallbackAndAvatars = useCallback(async () => {
     if (!userId) return;
-    setIsLoading(true);
-    try {
-      const { data: friendships } = await supabase
-        .from("friendships")
-        .select("requester_id, addressee_id")
-        .eq("status", "accepted")
-        .or(`requester_id.eq.${userId},addressee_id.eq.${userId}`);
 
-      const friendIds = Array.from(
-        new Set(
-          (friendships || [])
-            .map((row: { requester_id: string; addressee_id: string }) =>
-              row.requester_id === userId ? row.addressee_id : row.requester_id
-            )
-            .filter(Boolean)
-        )
-      );
-
-      const cutoffIso = new Date(
-        Date.now() - ACTIVE_WINDOW_DAYS * 86_400_000
-      ).toISOString();
-
-      let recentFriendIds: string[] = [];
-      if (friendIds.length > 0) {
-        const { data: sessionRows } = await supabase
-          .from("study_sessions")
-          .select("user_id")
-          .in("user_id", friendIds)
-          .gt("duration", 0)
-          .gte("created_at", cutoffIso)
-          .limit(500);
-
-        recentFriendIds = Array.from(
-          new Set(
-            (sessionRows || []).map((s: { user_id: string }) => s.user_id)
-          )
-        );
-      }
-
-      const activeSet = new Set<string>(recentFriendIds);
-      const extraUsernameById: Record<string, string> = {};
-
-      if (Array.isArray(referrerReferrals)) {
-        for (const ref of referrerReferrals) {
-          if (ref.status === "completed" || ref.active_days_count >= 1) {
-            if (ref.referee_id) {
-              activeSet.add(ref.referee_id);
-              if (ref.partner_username) {
-                extraUsernameById[ref.referee_id] = ref.partner_username;
-              }
-            }
-          }
-        }
-      }
-
-      const combinedIds = Array.from(activeSet);
-      if (combinedIds.length === 0) {
-        setActiveFriends([]);
-        return;
-      }
-
-      const { data: profiles } = await supabase
-        .from("profiles")
-        .select("user_id, username, avatar_url")
-        .in("user_id", combinedIds);
-
-      const profileById = new Map<
-        string,
-        { username: string | null; avatar_url: string | null }
-      >();
-      if (Array.isArray(profiles)) {
-        for (const p of profiles as Array<{
-          user_id: string;
-          username: string | null;
-          avatar_url?: string | null;
-        }>) {
-          profileById.set(p.user_id, {
-            username: p.username ?? null,
-            avatar_url: p.avatar_url ?? null,
-          });
-        }
-      }
-
-      const nextList: ActiveFriendItem[] = combinedIds.map((id) => {
-        const prof = profileById.get(id);
-        return {
-          userId: id,
-          username:
-            prof?.username || extraUsernameById[id] || "student",
-          avatarUrl: prof?.avatar_url ?? null,
-        };
-      });
-
-      setActiveFriends(nextList);
-    } finally {
+    let resolvedRefs = referrerReferrals;
+    if (resolvedRefs === undefined) {
+      setIsLoading(true);
+      const res = await loadReferralSummary();
+      resolvedRefs = res.data?.referrer_referrals ?? [];
+      setFallbackReferrals(resolvedRefs);
       setIsLoading(false);
+    }
+
+    const ids = Array.from(
+      new Set(resolvedRefs.map((r) => r.referee_id).filter(Boolean))
+    );
+    if (ids.length === 0) {
+      setProfileByUserId({});
+      return;
+    }
+
+    const { data: profiles } = await supabase
+      .from("profiles")
+      .select("user_id, username, avatar_url")
+      .in("user_id", ids);
+
+    if (Array.isArray(profiles)) {
+      const nextMap: Record<string, ProfileSnippet> = {};
+      for (const p of profiles as Array<{
+        user_id: string;
+        username: string | null;
+        avatar_url?: string | null;
+      }>) {
+        nextMap[p.user_id] = {
+          username: p.username ?? null,
+          avatar_url: p.avatar_url ?? null,
+        };
+      }
+      setProfileByUserId(nextMap);
     }
   }, [referrerReferrals, userId]);
 
@@ -138,20 +95,44 @@ export default function GoldenCouponCard({
     const init = async () => {
       await Promise.resolve();
       if (!active) return;
-      await loadActiveFriends();
+      await loadFallbackAndAvatars();
     };
     void init();
     return () => {
       active = false;
     };
-  }, [loadActiveFriends]);
+  }, [loadFallbackAndAvatars]);
 
-  const count = activeFriends.length;
-  const unlocked = count >= GOLDEN_TARGET_ACTIVE_FRIENDS;
-  const remaining = Math.max(0, GOLDEN_TARGET_ACTIVE_FRIENDS - count);
+  const completedRefs = useMemo(
+    () => referrals.filter((r) => r.status === "completed"),
+    [referrals]
+  );
+
+  const pendingRefs = useMemo(
+    () =>
+      referrals
+        .filter((r) => r.status === "pending")
+        .sort((a, b) => {
+          const scoreA =
+            a.total_study_minutes / REFERRAL_REQUIRED_MINUTES +
+            a.active_days_count / REFERRAL_REQUIRED_DAYS;
+          const scoreB =
+            b.total_study_minutes / REFERRAL_REQUIRED_MINUTES +
+            b.active_days_count / REFERRAL_REQUIRED_DAYS;
+          return scoreB - scoreA;
+        }),
+    [referrals]
+  );
+
+  const completedCount = completedRefs.length;
+  const unlocked = completedCount >= GOLDEN_TARGET_QUALIFIED_INVITES;
+  const remaining = Math.max(
+    0,
+    GOLDEN_TARGET_QUALIFIED_INVITES - completedCount
+  );
   const progressPct = Math.min(
     100,
-    Math.round((count / GOLDEN_TARGET_ACTIVE_FRIENDS) * 100)
+    Math.round((completedCount / GOLDEN_TARGET_QUALIFIED_INVITES) * 100)
   );
 
   const handleCopyCoupon = async () => {
@@ -166,7 +147,7 @@ export default function GoldenCouponCard({
       );
       window.setTimeout(() => setCopiedCode(false), 2500);
     } catch {
-      toast.error("Copy failed", "Select STUDY1 and copy it manually.");
+      toast.error("Copy failed", "Select the code and copy it manually.");
     }
   };
 
@@ -196,16 +177,18 @@ export default function GoldenCouponCard({
             >
               {unlocked
                 ? "✨ UNLOCKED"
-                : `${Math.min(count, GOLDEN_TARGET_ACTIVE_FRIENDS)}/${GOLDEN_TARGET_ACTIVE_FRIENDS} Active Friends`}
+                : `${Math.min(completedCount, GOLDEN_TARGET_QUALIFIED_INVITES)}/${GOLDEN_TARGET_QUALIFIED_INVITES} Completed Invites`}
             </span>
           </div>
 
           <h2 className="mt-2.5 text-lg font-bold tracking-tight text-white sm:text-xl">
-            Unlock Pro for $1/month with 5 Active Friends
+            Unlock Pro for $1/month with 5 Qualified Invites
           </h2>
           <p className="mt-1 max-w-2xl text-xs leading-relaxed text-amber-100/75 sm:text-sm">
-            Add or invite <strong className="text-amber-200">5 active friends</strong>{" "}
-            (friends who have tracked study time in the last 30 days) to unlock{" "}
+            Invite{" "}
+            <strong className="text-amber-200">5 friends who complete the study requirements</strong>{" "}
+            ({REFERRAL_REQUIRED_DAYS} distinct study days &amp;{" "}
+            {Math.round(REFERRAL_REQUIRED_MINUTES / 60)} hours each) to unlock{" "}
             {unlocked ? (
               <>
                 the golden{" "}
@@ -228,9 +211,9 @@ export default function GoldenCouponCard({
       {/* Golden progress bar */}
       <div className="relative z-10 mt-4">
         <div className="flex items-center justify-between text-[11px] text-amber-200/80">
-          <span>Active friends progress</span>
+          <span>Qualified invites progress</span>
           <span className="font-mono font-semibold tabular-nums">
-            {count}/{GOLDEN_TARGET_ACTIVE_FRIENDS}
+            {completedCount}/{GOLDEN_TARGET_QUALIFIED_INVITES}
           </span>
         </div>
         <div className="mt-1.5 h-2.5 w-full overflow-hidden rounded-full border border-amber-400/25 bg-black/45">
@@ -241,27 +224,64 @@ export default function GoldenCouponCard({
         </div>
       </div>
 
-      {/* 5 Golden Friend Slots */}
+      {/* 5 Golden Invite Slots */}
       <div className="relative z-10 mt-4 grid grid-cols-2 gap-2 sm:grid-cols-5">
-        {Array.from({ length: GOLDEN_TARGET_ACTIVE_FRIENDS }, (_, idx) => {
-          const friend = activeFriends[idx];
-          if (friend) {
+        {Array.from({ length: GOLDEN_TARGET_QUALIFIED_INVITES }, (_, idx) => {
+          const completed = completedRefs[idx];
+          if (completed) {
+            const prof = profileByUserId[completed.referee_id];
+            const uname =
+              completed.partner_username || prof?.username || "student";
             return (
               <Link
-                key={friend.userId}
-                href={`/profile?id=${encodeURIComponent(friend.userId)}`}
-                className="flex flex-col items-center rounded-xl border border-amber-400/40 bg-amber-500/[0.1] p-2.5 text-center transition hover:border-amber-300/65 hover:bg-amber-500/[0.16]"
+                key={completed.id}
+                href={`/profile?id=${encodeURIComponent(completed.referee_id)}`}
+                className="flex flex-col items-center rounded-xl border border-amber-400/50 bg-amber-500/[0.14] p-2.5 text-center transition hover:border-amber-300/75 hover:bg-amber-500/[0.2]"
               >
                 <UserAvatar
-                  avatarUrl={friend.avatarUrl}
-                  name={friend.username}
+                  avatarUrl={prof?.avatar_url ?? null}
+                  name={uname}
                   size="sm"
                 />
                 <p className="mt-1.5 w-full truncate font-mono text-[11px] font-semibold text-white">
-                  @{friend.username}
+                  @{uname}
                 </p>
                 <span className="mt-0.5 text-[10px] font-semibold text-amber-300">
-                  ✓ Active
+                  ✓ Completed
+                </span>
+              </Link>
+            );
+          }
+
+          const pendingIdx = idx - completedRefs.length;
+          const pending = pendingIdx >= 0 ? pendingRefs[pendingIdx] : undefined;
+          if (pending) {
+            const prof = profileByUserId[pending.referee_id];
+            const uname =
+              pending.partner_username || prof?.username || "invited";
+            const daysDone = Math.min(
+              pending.active_days_count,
+              REFERRAL_REQUIRED_DAYS
+            );
+            const hrsDone = formatStudyHoursProgress(
+              pending.total_study_minutes
+            );
+            return (
+              <Link
+                key={pending.id}
+                href={`/profile?id=${encodeURIComponent(pending.referee_id)}`}
+                className="flex flex-col items-center rounded-xl border border-amber-400/30 bg-amber-500/[0.05] p-2.5 text-center transition hover:border-amber-300/50"
+              >
+                <UserAvatar
+                  avatarUrl={prof?.avatar_url ?? null}
+                  name={uname}
+                  size="sm"
+                />
+                <p className="mt-1.5 w-full truncate font-mono text-[11px] font-semibold text-white/85">
+                  @{uname}
+                </p>
+                <span className="mt-0.5 text-[10px] font-medium text-amber-200/80 tabular-nums">
+                  {daysDone}/5d &middot; {hrsDone}/10h
                 </span>
               </Link>
             );
@@ -276,10 +296,10 @@ export default function GoldenCouponCard({
                 #{idx + 1}
               </div>
               <p className="mt-1.5 text-[11px] font-medium text-white/45">
-                {isLoading ? "Checking..." : `Friend #${idx + 1}`}
+                {isLoading ? "Checking..." : `Invite #${idx + 1}`}
               </p>
               <span className="mt-0.5 text-[10px] text-amber-200/45">
-                Needs study activity
+                Share your link
               </span>
             </div>
           );
@@ -325,30 +345,22 @@ export default function GoldenCouponCard({
                 <code className="mr-1.5 rounded border border-amber-400/25 bg-amber-400/10 px-2 py-0.5 font-mono text-[11px] font-bold tracking-widest text-amber-200/70">
                   ••••••
                 </code>
-                Golden $1/mo coupon unlocks at 5/5 active friends &middot;{" "}
+                Golden $1/mo coupon unlocks at 5/5 qualified invites &middot;{" "}
                 <span className="text-amber-200">
-                  {remaining} more active {remaining === 1 ? "friend" : "friends"} to go
+                  {remaining} more to go
                 </span>
               </span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <Link
-                href="/friends"
-                className="inline-flex h-8 items-center rounded-lg border border-amber-400/35 bg-amber-500/15 px-3 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25"
+            {onCopyInviteLink && (
+              <button
+                type="button"
+                onClick={onCopyInviteLink}
+                className="inline-flex h-8 shrink-0 items-center rounded-lg bg-gradient-to-r from-amber-300 to-yellow-400 px-3 text-xs font-semibold text-black transition hover:brightness-105"
               >
-                Add Friends →
-              </Link>
-              {onCopyInviteLink && (
-                <button
-                  type="button"
-                  onClick={onCopyInviteLink}
-                  className="inline-flex h-8 items-center rounded-lg bg-gradient-to-r from-amber-300 to-yellow-400 px-3 text-xs font-semibold text-black transition hover:brightness-105"
-                >
-                  Copy Invite Link
-                </button>
-              )}
-            </div>
+                Copy Invite Link
+              </button>
+            )}
           </div>
         )}
       </div>
