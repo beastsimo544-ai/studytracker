@@ -1,4 +1,4 @@
-const CACHE_NAME = "studytracker-shell-v3";
+const CACHE_NAME = "studytracker-shell-v4";
 
 const SHELL_ASSETS = [
   "/",
@@ -10,7 +10,6 @@ const SHELL_ASSETS = [
 ];
 
 self.addEventListener("install", (event) => {
-  self.skipWaiting();
   event.waitUntil(
     caches
       .open(CACHE_NAME)
@@ -23,6 +22,12 @@ self.addEventListener("install", (event) => {
       )
       .catch(() => null)
   );
+});
+
+self.addEventListener("message", (event) => {
+  if (event.data && event.data.type === "SKIP_WAITING") {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener("activate", (event) => {

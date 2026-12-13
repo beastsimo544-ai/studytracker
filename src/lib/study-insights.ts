@@ -254,3 +254,98 @@ export function detectSessionPersonalRecords({
 
   return records;
 }
+
+export type ExamReadinessScore = {
+  score: number;
+  label: "Exam Ready" | "On Track" | "Building" | "Needs Push";
+  strokeColor: string;
+  badgeClass: string;
+  signalsUsed: number;
+};
+
+export function computeExamReadinessScore({
+  loggedHours,
+  targetHours,
+  syllabusCompleted,
+  syllabusTotal,
+  mockAvgPercent,
+}: {
+  loggedHours: number;
+  targetHours: number | null;
+  syllabusCompleted: number;
+  syllabusTotal: number;
+  mockAvgPercent: number | null;
+}): ExamReadinessScore | null {
+  const weighted: Array<{ value: number; weight: number }> = [];
+
+  if (
+    typeof targetHours === "number" &&
+    Number.isFinite(targetHours) &&
+    targetHours > 0
+  ) {
+    const hoursPct = Math.min(100, Math.max(0, (loggedHours / targetHours) * 100));
+    weighted.push({ value: hoursPct, weight: 0.5 });
+  }
+
+  if (syllabusTotal > 0) {
+    const syllabusPct = Math.min(
+      100,
+      Math.max(0, (syllabusCompleted / syllabusTotal) * 100)
+    );
+    weighted.push({ value: syllabusPct, weight: 0.3 });
+  }
+
+  if (
+    mockAvgPercent !== null &&
+    typeof mockAvgPercent === "number" &&
+    Number.isFinite(mockAvgPercent)
+  ) {
+    const mockPct = Math.min(100, Math.max(0, mockAvgPercent));
+    weighted.push({ value: mockPct, weight: 0.2 });
+  }
+
+  if (weighted.length === 0) {
+    return null;
+  }
+
+  const totalWeight = weighted.reduce((sum, item) => sum + item.weight, 0);
+  const rawScore =
+    weighted.reduce((sum, item) => sum + item.value * item.weight, 0) /
+    totalWeight;
+  const score = Math.min(100, Math.max(0, Math.round(rawScore)));
+
+  if (score >= 80) {
+    return {
+      score,
+      label: "Exam Ready",
+      strokeColor: "#10b981",
+      badgeClass: "border-emerald-500/35 bg-emerald-500/12 text-emerald-300",
+      signalsUsed: weighted.length,
+    };
+  }
+  if (score >= 55) {
+    return {
+      score,
+      label: "On Track",
+      strokeColor: "#38bdf8",
+      badgeClass: "border-sky-500/35 bg-sky-500/12 text-sky-200",
+      signalsUsed: weighted.length,
+    };
+  }
+  if (score >= 30) {
+    return {
+      score,
+      label: "Building",
+      strokeColor: "#f59e0b",
+      badgeClass: "border-amber-500/35 bg-amber-500/12 text-amber-200",
+      signalsUsed: weighted.length,
+    };
+  }
+  return {
+    score,
+    label: "Needs Push",
+    strokeColor: "#f43f5e",
+    badgeClass: "border-rose-500/35 bg-rose-500/12 text-rose-200",
+    signalsUsed: weighted.length,
+  };
+}

@@ -609,6 +609,7 @@ export default function FriendsPage() {
   const [isSendingCheer, setIsSendingCheer] = useState(false);
 
   const visibleUserIdsRef = useRef<Set<string>>(new Set());
+  const unlockedEffectsByUserRef = useRef<Record<string, ProfileEffectId[]>>({});
   const myGroupIdsRef = useRef<Set<number>>(new Set());
   const myChallengeIdsRef = useRef<Set<number>>(new Set());
   const reloadDebounceRef = useRef<number | null>(null);
@@ -1036,17 +1037,19 @@ export default function FriendsPage() {
         saveUnlockedChallengeEffects(userId, mergedMyUnlocked);
       }
 
+      const nextUnlockedEffectsByUser: Record<string, ProfileEffectId[]> = {};
       for (const id of allVisibleIds) {
+        const resolvedUnlocked =
+          id === userId ? mergedMyUnlocked : (unlockedEffectsByUser[id] ?? []);
+        nextUnlockedEffectsByUser[id] = resolvedUnlocked;
         if (profileLookup[id]) {
           profileLookup[id] = {
             ...profileLookup[id],
-            unlockedEffects:
-              id === userId
-                ? mergedMyUnlocked
-                : (unlockedEffectsByUser[id] ?? []),
+            unlockedEffects: resolvedUnlocked,
           };
         }
       }
+      unlockedEffectsByUserRef.current = nextUnlockedEffectsByUser;
 
       visibleUserIdsRef.current = new Set(allVisibleIds);
       myGroupIdsRef.current = new Set(loadedGroupIds);
@@ -1196,7 +1199,7 @@ export default function FriendsPage() {
       if (activeUserId && document.visibilityState !== "hidden") {
         void loadFriendsData(activeUserId);
       }
-    }, 180000);
+    }, 600000);
 
     const channel = supabase
       .channel(
@@ -1206,10 +1209,138 @@ export default function FriendsPage() {
         "postgres_changes",
         { event: "UPDATE", schema: "public", table: "profiles" },
         (payload) => {
-          const row = payload.new as { user_id?: string };
-          if (row.user_id && visibleUserIdsRef.current.has(row.user_id)) {
-            scheduleDebouncedReload();
+          const row = payload.new as Partial<ProfileRow>;
+          const uid = row.user_id;
+          if (!uid || !visibleUserIdsRef.current.has(uid)) return;
+
+          const nowMs = Date.now();
+          const resolveLiveStatus = (
+            subj: string | null | undefined,
+            startedAt: string | null | undefined
+          ) => {
+            if (!subj || !startedAt) {
+              return { subject: null, startedAt: null };
+            }
+            const startedMs = new Date(startedAt).getTime();
+            if (
+              !Number.isNaN(startedMs) &&
+              nowMs - startedMs >= -60000 &&
+              nowMs - startedMs < MAX_LIVE_SESSION_MS
+            ) {
+              return { subject: subj, startedAt };
+            }
+            return { subject: null, startedAt: null };
+          };
+
+          const hasUsername = "username" in row;
+          const hasAvatar = "avatar_url" in row;
+          const hasStudyingSubject = "studying_subject" in row;
+          const hasStudyingStartedAt = "studying_started_at" in row;
+          const hasChampionQuote = "champion_quote" in row;
+          const hasProfileEffect = "profile_effect" in row;
+          const hasProFields =
+            "plan" in row ||
+            "is_comped" in row ||
+            "premium_expires_at" in row;
+
+          if (hasUsername && row.username) {
+            const nextUsername = row.username;
+            setUsernamesById((prev) =>
+              prev[uid] === nextUsername
+                ? prev
+                : { ...prev, [uid]: nextUsername }
+            );
           }
+
+          if (hasAvatar) {
+            const nextAvatar = row.avatar_url ?? null;
+            setAvatarsById((prev) =>
+              prev[uid] === nextAvatar ? prev : { ...prev, [uid]: nextAvatar }
+            );
+          }
+
+          setCachedProfileLookup((prev) => {
+            const existing = prev[uid];
+            if (!existing) return prev;
+            return {
+              ...prev,
+              [uid]: {
+                ...existing,
+                username:
+                  hasUsername && row.username
+                    ? row.username
+                    : existing.username,
+                avatarUrl: hasAvatar
+                  ? (row.avatar_url ?? null)
+                  : existing.avatarUrl,
+                studyingSubject: hasStudyingSubject
+                  ? (row.studying_subject ?? null)
+                  : existing.studyingSubject,
+                studyingStartedAt: hasStudyingStartedAt
+                  ? (row.studying_started_at ?? null)
+                  : existing.studyingStartedAt,
+                championQuote: hasChampionQuote
+                  ? (row.champion_quote ?? null)
+                  : existing.championQuote,
+                profileEffect: hasProfileEffect
+                  ? (row.profile_effect ?? null)
+                  : existing.profileEffect,
+                isPro: hasProFields
+                  ? isProfileRowPro(row as ProfileRow)
+                  : existing.isPro,
+              },
+            };
+          });
+
+          setLeaderboard((prev) =>
+            prev.map((entry) => {
+              if (entry.user_id !== uid) return entry;
+
+              const rawSubject = hasStudyingSubject
+                ? (row.studying_subject ?? null)
+                : entry.studying_subject;
+              const rawStartedAt = hasStudyingStartedAt
+                ? (row.studying_started_at ?? null)
+                : entry.studying_started_at;
+              const liveStatus = resolveLiveStatus(rawSubject, rawStartedAt);
+
+              let nextActiveEffect = entry.active_effect;
+              let nextCustomGifUrl = entry.custom_gif_url;
+              if (hasProfileEffect) {
+                const parsedBundle = parseProfileEffectBundle(
+                  row.profile_effect ?? null
+                );
+                nextCustomGifUrl = parsedBundle.customGifUrl;
+                nextActiveEffect =
+                  resolveActiveProfileEffect(
+                    parsedBundle.effectPref,
+                    mergeUnlockKeys(
+                      entry.unlocked_badges.map((b) => b.id),
+                      unlockedEffectsByUserRef.current[uid]
+                    )
+                  )?.id ?? null;
+              }
+
+              return {
+                ...entry,
+                username:
+                  hasUsername && row.username ? row.username : entry.username,
+                avatar_url: hasAvatar
+                  ? (row.avatar_url ?? null)
+                  : entry.avatar_url,
+                is_pro: hasProFields
+                  ? isProfileRowPro(row as ProfileRow)
+                  : entry.is_pro,
+                studying_subject: liveStatus.subject,
+                studying_started_at: liveStatus.startedAt,
+                champion_quote: hasChampionQuote
+                  ? (row.champion_quote ?? null)
+                  : entry.champion_quote,
+                active_effect: nextActiveEffect,
+                custom_gif_url: nextCustomGifUrl,
+              };
+            })
+          );
         }
       )
       .on(

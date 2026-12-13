@@ -8,6 +8,10 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
 import { triggerHaptic } from "@/lib/haptics-audio";
+import {
+  getOfflineQueueCount,
+  OFFLINE_QUEUE_UPDATED_EVENT,
+} from "@/lib/offline-session-queue";
 
 const CommandPalette = dynamic(() => import("@/components/command-palette"), {
   ssr: false,
@@ -57,7 +61,31 @@ export default function Navbar() {
   const [bellOpen, setBellOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
+  const [isOnline, setIsOnline] = useState(true);
+  const [offlineQueueCount, setOfflineQueueCount] = useState(0);
   const bellContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const syncNetworkAndQueue = () => {
+      setIsOnline(typeof navigator === "undefined" ? true : navigator.onLine);
+      setOfflineQueueCount(getOfflineQueueCount());
+    };
+    const initTimer = window.setTimeout(syncNetworkAndQueue, 0);
+    const handleOnline = () => syncNetworkAndQueue();
+    const handleOffline = () => syncNetworkAndQueue();
+    const handleQueueUpdate = () => setOfflineQueueCount(getOfflineQueueCount());
+
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener(OFFLINE_QUEUE_UPDATED_EVENT, handleQueueUpdate);
+    return () => {
+      window.clearTimeout(initTimer);
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener(OFFLINE_QUEUE_UPDATED_EVENT, handleQueueUpdate);
+    };
+  }, []);
 
   useEffect(() => {
     const handleGlobalKey = (event: KeyboardEvent) => {
@@ -412,6 +440,43 @@ export default function Navbar() {
         },
       ];
 
+  const renderOfflineStatusPill = (compact: boolean) => {
+    if (isOnline && offlineQueueCount === 0) return null;
+    return (
+      <span
+        title={
+          !isOnline
+            ? "Offline mode — finished sessions save locally and auto-sync when online"
+            : `${offlineQueueCount} offline session(s) queued for sync`
+        }
+        className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2 text-[10px] font-semibold tabular-nums ${
+          !isOnline
+            ? "border-amber-400/35 bg-amber-500/12 text-amber-200"
+            : "border-emerald-400/35 bg-emerald-500/12 text-emerald-200"
+        }`}
+      >
+        <span
+          className={`h-1.5 w-1.5 rounded-full ${
+            !isOnline ? "bg-amber-400" : "animate-pulse bg-emerald-400"
+          }`}
+        />
+        <span>
+          {!isOnline
+            ? compact
+              ? offlineQueueCount > 0
+                ? `${offlineQueueCount}q`
+                : "Offline"
+              : offlineQueueCount > 0
+                ? `Offline · ${offlineQueueCount} queued`
+                : "Offline"
+            : compact
+              ? `${offlineQueueCount}q`
+              : `Syncing ${offlineQueueCount}`}
+        </span>
+      </span>
+    );
+  };
+
   const renderFeedbackButton = () => (
     <button
       type="button"
@@ -613,6 +678,7 @@ export default function Navbar() {
                 </kbd>
               </button>
             )}
+            {renderOfflineStatusPill(false)}
             {renderMuteToggleButton(false)}
             {renderFeedbackButton()}
             {isLoggedIn ? (
@@ -666,6 +732,7 @@ export default function Navbar() {
 
           {/* Mobile Top Right Actions (Clean & Uncluttered) */}
           <div className="flex items-center gap-1.5 md:hidden">
+            {renderOfflineStatusPill(true)}
             {renderMuteToggleButton(true)}
             {renderFeedbackButton()}
             {!isNativeApp && !isLoggedIn && (

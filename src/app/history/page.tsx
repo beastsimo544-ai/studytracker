@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
@@ -55,6 +56,8 @@ export default function HistoryPage() {
 
   const [editingSessionId, setEditingSessionId] = useState<number | null>(null);
   const [editSubject, setEditSubject] = useState("");
+  const [editHours, setEditHours] = useState(0);
+  const [editMinutes, setEditMinutes] = useState(30);
   const [editNote, setEditNote] = useState("");
   const [editTags, setEditTags] = useState<SessionReflectionTagId[]>([]);
 
@@ -375,6 +378,14 @@ export default function HistoryPage() {
   const saveEdit = async (id: number) => {
     const cleanedSubject = editSubject.trim();
     const cleanedNote = encodeSessionNoteWithTags(editNote, editTags);
+    const nextDuration = Math.min(
+      24 * 3600,
+      Math.max(
+        60,
+        Math.max(0, Math.floor(Number(editHours) || 0)) * 3600 +
+          Math.max(0, Math.floor(Number(editMinutes) || 0)) * 60
+      )
+    );
 
     if (!cleanedSubject) {
       alert("Subject cannot be empty.");
@@ -385,6 +396,7 @@ export default function HistoryPage() {
       .from("study_sessions")
       .update({
         subject: cleanedSubject,
+        duration: nextDuration,
         note: cleanedNote,
       })
       .eq("id", id)
@@ -395,6 +407,7 @@ export default function HistoryPage() {
         .from("study_sessions")
         .update({
           subject: cleanedSubject,
+          duration: nextDuration,
         })
         .eq("id", id)
         .select();
@@ -424,7 +437,12 @@ export default function HistoryPage() {
     setSessions((currentSessions) =>
       currentSessions.map((session) =>
         session.id === id
-          ? { ...session, subject: cleanedSubject, note: cleanedNote }
+          ? {
+              ...session,
+              subject: cleanedSubject,
+              duration: nextDuration,
+              note: cleanedNote,
+            }
           : session
       )
     );
@@ -432,6 +450,8 @@ export default function HistoryPage() {
     setEditingSessionId(null);
     setEditSubject("");
     setEditNote("");
+    setEditTags([]);
+    toast.success("Session updated!", cleanedSubject);
   };
 
   const subjects = Array.from(
@@ -530,6 +550,14 @@ export default function HistoryPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/dashboard?wrapped=month"
+            className="no-print inline-flex h-9 items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/12 px-3.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/22 sm:h-10 sm:px-4 sm:text-sm"
+          >
+            <span aria-hidden="true">✨</span>
+            <span>Study Wrapped</span>
+          </Link>
+
           <button
             type="button"
             onClick={() => {
@@ -854,6 +882,37 @@ export default function HistoryPage() {
                             ))}
                           </select>
 
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="number"
+                              min={0}
+                              max={23}
+                              value={editHours}
+                              onChange={(e) =>
+                                setEditHours(
+                                  Math.min(23, Math.max(0, Number(e.target.value) || 0))
+                                )
+                              }
+                              aria-label="Edit hours"
+                              className="h-9 w-14 rounded-lg border border-white/12 bg-[#09090b] px-2 text-center text-xs tabular-nums text-white outline-none"
+                            />
+                            <span className="text-[11px] text-white/45">h</span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={59}
+                              value={editMinutes}
+                              onChange={(e) =>
+                                setEditMinutes(
+                                  Math.min(59, Math.max(0, Number(e.target.value) || 0))
+                                )
+                              }
+                              aria-label="Edit minutes"
+                              className="h-9 w-14 rounded-lg border border-white/12 bg-[#09090b] px-2 text-center text-xs tabular-nums text-white outline-none"
+                            />
+                            <span className="text-[11px] text-white/45">m</span>
+                          </div>
+
                           <input
                             type="text"
                             value={editNote}
@@ -988,8 +1047,14 @@ export default function HistoryPage() {
                         <button
                           onClick={() => {
                             const parsed = parseSessionNoteAndTags(session.note);
+                            const totalMins = Math.max(
+                              1,
+                              Math.round(session.duration / 60)
+                            );
                             setEditingSessionId(session.id);
                             setEditSubject(session.subject);
+                            setEditHours(Math.min(23, Math.floor(totalMins / 60)));
+                            setEditMinutes(totalMins % 60);
                             setEditNote(parsed.cleanNote);
                             setEditTags(parsed.tags);
                           }}

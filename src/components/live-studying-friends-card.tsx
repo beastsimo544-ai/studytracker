@@ -6,6 +6,11 @@ import { ProBadge } from "@/components/pro-gate-badge";
 import UserAvatar from "@/components/user-avatar";
 import { isProfileRowPro } from "@/lib/billing";
 import { isLiveBreakStatus } from "@/lib/break-tracker";
+import { CLOUD_PREFS_HYDRATED_EVENT } from "@/lib/cloud-prefs-sync";
+import {
+  loadPrivacyPrefs,
+  PRIVACY_PREFS_UPDATED_EVENT,
+} from "@/lib/privacy-prefs";
 import { resolveSubjectColor } from "@/lib/subject-colors";
 import { supabase } from "@/lib/supabase";
 
@@ -93,7 +98,23 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
   const [isLoadingGlobal, setIsLoadingGlobal] = useState(false);
   const [hasLoadedGlobal, setHasLoadedGlobal] = useState(false);
   const [showAllGlobal, setShowAllGlobal] = useState(false);
+  const [showSelfOnGlobalLive, setShowSelfOnGlobalLive] = useState(true);
   const [nowMs, setNowMs] = useState(0);
+
+  useEffect(() => {
+    if (!userId || typeof window === "undefined") return;
+    const syncPrivacy = () => {
+      setShowSelfOnGlobalLive(loadPrivacyPrefs(userId).showOnGlobalLive);
+    };
+    const t = window.setTimeout(syncPrivacy, 0);
+    window.addEventListener(PRIVACY_PREFS_UPDATED_EVENT, syncPrivacy);
+    window.addEventListener(CLOUD_PREFS_HYDRATED_EVENT, syncPrivacy);
+    return () => {
+      window.clearTimeout(t);
+      window.removeEventListener(PRIVACY_PREFS_UPDATED_EVENT, syncPrivacy);
+      window.removeEventListener(CLOUD_PREFS_HYDRATED_EVENT, syncPrivacy);
+    };
+  }, [userId]);
 
   const scopeRef = useRef<"friends" | "global">("friends");
   const friendIdsRef = useRef<Set<string>>(new Set());
@@ -103,7 +124,9 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
   const lastFetchAtRef = useRef<number>(0);
   const lastGlobalFetchAtRef = useRef<number>(0);
   const realtimeDebounceRef = useRef<number | null>(null);
+  const lastLiveSignatureByUserRef = useRef<Map<string, string>>(new Map());
 
+  const friendIdsKey = useMemo(() => [...friendIds].sort().join(","), [friendIds]);
   const friendIdSet = useMemo(() => new Set(friendIds), [friendIds]);
   const totalFriendsCount = friendIds.length;
 
@@ -172,7 +195,8 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
       const { data: friendshipRows, error: friendshipError } = await supabase
         .from("friendships")
         .select("requester_id, addressee_id, status")
-        .eq("status", "accepted");
+        .eq("status", "accepted")
+        .or(`requester_id.eq.${userId},addressee_id.eq.${userId}`);
 
       if (friendshipError || !Array.isArray(friendshipRows)) {
         setIsLoading(false);
@@ -196,6 +220,7 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
       setFriendIds(uniqueFriendIds);
 
       if (uniqueFriendIds.length === 0) {
+        lastLiveSignatureByUserRef.current.clear();
         setLiveFriends([]);
         setIsLoading(false);
         return;
@@ -219,6 +244,15 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
           subject && isActiveSession(row.studying_started_at, now)
         );
       });
+
+      const nextSignatures = new Map<string, string>();
+      for (const row of liveRows) {
+        nextSignatures.set(
+          row.user_id,
+          `${(row.studying_subject || "").trim()}::${row.studying_started_at || ""}`
+        );
+      }
+      lastLiveSignatureByUserRef.current = nextSignatures;
 
       const activeList = await hydrateProfiles(liveRows);
       setNowMs(now);
@@ -272,7 +306,7 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
         if (!hasLoadedGlobal) {
           setIsLoadingGlobal(true);
           void loadLiveGlobal();
-        } else if (Date.now() - lastGlobalFetchAtRef.current >= 30_000) {
+        } else if (Date.now() - lastGlobalFetchAtRef.current >= 60_000) {
           void loadLiveGlobal();
         }
       }
@@ -295,53 +329,43 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
           void loadLiveFriends();
         }
       }
-    }, 120_000);
+    }, 300_000);
 
     const handleVisibility = () => {
       if (document.visibilityState !== "visible") return;
       if (scopeRef.current === "global") {
-        if (Date.now() - lastGlobalFetchAtRef.current >= 30_000) {
+        if (Date.now() - lastGlobalFetchAtRef.current >= 60_000) {
           void loadLiveGlobal();
         }
-      } else if (Date.now() - lastFetchAtRef.current >= 30_000) {
+      } else if (Date.now() - lastFetchAtRef.current >= 60_000) {
         void loadLiveFriends();
       }
     };
 
     document.addEventListener("visibilitychange", handleVisibility);
 
-    const scheduleRealtimeRefresh = (forGlobal: boolean) => {
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(refreshInterval);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, [loadLiveFriends, loadLiveGlobal, userId]);
+
+  useEffect(() => {
+    if (!userId) return;
+
+    const scheduleRealtimeRefresh = () => {
       if (realtimeDebounceRef.current !== null) {
         window.clearTimeout(realtimeDebounceRef.current);
       }
       realtimeDebounceRef.current = window.setTimeout(() => {
         realtimeDebounceRef.current = null;
-        if (forGlobal) {
-          void loadLiveGlobal();
-        } else {
-          void loadLiveFriends();
-        }
+        void loadLiveFriends();
       }, 1500);
     };
 
     const channel = supabase
-      .channel(`timer-live-friends-${userId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "UPDATE",
-          schema: "public",
-          table: "profiles",
-        },
-        (payload) => {
-          const updatedId = (payload.new as { user_id?: string } | null)?.user_id;
-          if (scopeRef.current === "global") {
-            scheduleRealtimeRefresh(true);
-          } else if (updatedId && friendIdsRef.current.has(updatedId)) {
-            scheduleRealtimeRefresh(false);
-          }
-        }
-      )
+      .channel(`timer-live-friends-${userId}-${scope}`)
       .on(
         "postgres_changes",
         {
@@ -352,22 +376,62 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
         () => {
           void loadLiveFriends();
         }
-      )
-      .subscribe();
+      );
+
+    if (scope === "friends" && friendIdsKey.length > 0) {
+      const ids = friendIdsKey.split(",").filter(Boolean);
+      const profileSubConfig: {
+        event: "UPDATE";
+        schema: "public";
+        table: "profiles";
+        filter?: string;
+      } = {
+        event: "UPDATE",
+        schema: "public",
+        table: "profiles",
+      };
+      if (ids.length <= 50) {
+        profileSubConfig.filter = `user_id=in.(${ids.join(",")})`;
+      }
+
+      channel.on("postgres_changes", profileSubConfig, (payload) => {
+        const row = payload.new as {
+          user_id?: string;
+          studying_subject?: string | null;
+          studying_started_at?: string | null;
+        } | null;
+        if (!row?.user_id || !friendIdsRef.current.has(row.user_id)) return;
+
+        const nextSig = `${(row.studying_subject || "").trim()}::${row.studying_started_at || ""}`;
+        const prevSig =
+          lastLiveSignatureByUserRef.current.get(row.user_id) ?? "::";
+        if (nextSig === prevSig) return;
+
+        if (nextSig === "::") {
+          lastLiveSignatureByUserRef.current.delete(row.user_id);
+        } else {
+          lastLiveSignatureByUserRef.current.set(row.user_id, nextSig);
+        }
+        scheduleRealtimeRefresh();
+      });
+    }
+
+    channel.subscribe();
 
     return () => {
-      window.clearTimeout(initialTimer);
       if (realtimeDebounceRef.current !== null) {
         window.clearTimeout(realtimeDebounceRef.current);
         realtimeDebounceRef.current = null;
       }
-      window.clearInterval(refreshInterval);
-      document.removeEventListener("visibilitychange", handleVisibility);
       void supabase.removeChannel(channel);
     };
-  }, [loadLiveFriends, loadLiveGlobal, userId]);
+  }, [userId, scope, friendIdsKey, loadLiveFriends]);
 
-  const displayedUsers = scope === "global" ? liveGlobal : liveFriends;
+  const displayedUsers = useMemo(() => {
+    if (scope !== "global") return liveFriends;
+    if (showSelfOnGlobalLive || !userId) return liveGlobal;
+    return liveGlobal.filter((item) => item.userId !== userId);
+  }, [liveFriends, liveGlobal, scope, showSelfOnGlobalLive, userId]);
 
   useEffect(() => {
     if (displayedUsers.length === 0) return;

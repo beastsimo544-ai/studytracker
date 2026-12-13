@@ -20,6 +20,10 @@ const SessionReportModal = dynamic(
   () => import("@/components/session-report-modal"),
   { ssr: false }
 );
+const TimerMicroChecklist = dynamic(
+  () => import("@/components/timer-micro-checklist"),
+  { ssr: false }
+);
 import {
   BILLING_UPDATED_EVENT,
   loadUserBillingProfile,
@@ -123,7 +127,7 @@ interface DocumentPictureInPictureApi {
   window?: Window | null;
 }
 
-type TimerMode = "stopwatch" | "pomodoro";
+type TimerMode = "stopwatch" | "pomodoro" | "target";
 type PomodoroPhase = "focus" | "break";
 type TimerDirection = "count_up" | "count_down";
 
@@ -464,6 +468,11 @@ export default function TimerPage() {
     useState<TimerDirection>("count_up");
   const [pomodoroDirection, setPomodoroDirection] =
     useState<TimerDirection>("count_down");
+  const [targetDirection, setTargetDirection] =
+    useState<TimerDirection>("count_down");
+  const [targetMinutes, setTargetMinutes] = useState(60);
+  const [sessionIntention, setSessionIntention] = useState("");
+  const targetGoalCelebratedRef = useRef(false);
   const [dailyGoalMinutes, setDailyGoalMinutes] = useState(120);
   const [hasLoadedGoalData, setHasLoadedGoalData] = useState(false);
   const [todayPriorSeconds, setTodayPriorSeconds] = useState(0);
@@ -650,7 +659,11 @@ export default function TimerPage() {
   }, [todayDayKey]);
 
   const activeDirection: TimerDirection =
-    timerMode === "pomodoro" ? pomodoroDirection : stopwatchDirection;
+    timerMode === "pomodoro"
+      ? pomodoroDirection
+      : timerMode === "target"
+        ? targetDirection
+        : stopwatchDirection;
 
   const hasPastDayStart = Boolean(
     hasSessionProgress &&
@@ -780,6 +793,29 @@ export default function TimerPage() {
         )
       : 0;
 
+  const targetGoalSeconds = Math.max(300, targetMinutes * 60);
+  const targetRemainingSeconds = Math.max(0, targetGoalSeconds - seconds);
+  const targetOverGoalSeconds = Math.max(0, seconds - targetGoalSeconds);
+  const targetProgressPercent =
+    timerMode === "target" && targetGoalSeconds > 0
+      ? Math.min(100, (seconds / targetGoalSeconds) * 100)
+      : 0;
+  const targetFinishEtaLabel = useMemo(() => {
+    if (
+      timerMode !== "target" ||
+      targetRemainingSeconds <= 0 ||
+      liveNowMs <= 0
+    ) {
+      return null;
+    }
+    return new Date(
+      liveNowMs + targetRemainingSeconds * 1000
+    ).toLocaleTimeString([], {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+  }, [liveNowMs, targetRemainingSeconds, timerMode]);
+
   const isSubjectCountdownPriority =
     timerMode === "stopwatch" &&
     activeDirection === "count_down" &&
@@ -790,18 +826,24 @@ export default function TimerPage() {
       ? activeDirection === "count_up"
         ? Math.min(targetPomodoroSeconds, seconds)
         : Math.max(0, targetPomodoroSeconds - seconds)
-      : activeDirection === "count_down"
-        ? hasSubjectGoal
-          ? subjectCountdownSeconds
-          : dailyGoalCountdownSeconds
-        : seconds;
+      : timerMode === "target"
+        ? activeDirection === "count_up"
+          ? seconds
+          : targetRemainingSeconds
+        : activeDirection === "count_down"
+          ? hasSubjectGoal
+            ? subjectCountdownSeconds
+            : dailyGoalCountdownSeconds
+          : seconds;
 
   const activeOverGoalSeconds =
-    timerMode === "stopwatch" && activeDirection === "count_down"
-      ? hasSubjectGoal
-        ? subjectOverGoalSeconds
-        : dailyGoalOverSeconds
-      : 0;
+    timerMode === "target"
+      ? targetOverGoalSeconds
+      : timerMode === "stopwatch" && activeDirection === "count_down"
+        ? hasSubjectGoal
+          ? subjectOverGoalSeconds
+          : dailyGoalOverSeconds
+        : 0;
 
   const pomodoroProgressPercent =
     timerMode === "pomodoro" && targetPomodoroSeconds > 0
@@ -813,9 +855,12 @@ export default function TimerPage() {
       timerMode === "stopwatch" ? next : stopwatchDirection;
     const nextPomodoro =
       timerMode === "pomodoro" ? next : pomodoroDirection;
+    const nextTarget = timerMode === "target" ? next : targetDirection;
 
     if (timerMode === "pomodoro") {
       setPomodoroDirection(next);
+    } else if (timerMode === "target") {
+      setTargetDirection(next);
     } else {
       setStopwatchDirection(next);
     }
@@ -827,6 +872,7 @@ export default function TimerPage() {
           JSON.stringify({
             stopwatch: nextStopwatch,
             pomodoro: nextPomodoro,
+            target: nextTarget,
           })
         );
       } catch {
@@ -1050,6 +1096,7 @@ export default function TimerPage() {
           const parsedDir = JSON.parse(rawDir) as {
             stopwatch?: string;
             pomodoro?: string;
+            target?: string;
           };
           if (
             parsedDir.stopwatch === "count_up" ||
@@ -1062,6 +1109,12 @@ export default function TimerPage() {
             parsedDir.pomodoro === "count_down"
           ) {
             setPomodoroDirection(parsedDir.pomodoro);
+          }
+          if (
+            parsedDir.target === "count_up" ||
+            parsedDir.target === "count_down"
+          ) {
+            setTargetDirection(parsedDir.target);
           }
         }
       } catch {
@@ -1083,9 +1136,21 @@ export default function TimerPage() {
 
           if (
             parsedTimer.timerMode === "pomodoro" ||
-            parsedTimer.timerMode === "stopwatch"
+            parsedTimer.timerMode === "stopwatch" ||
+            parsedTimer.timerMode === "target"
           ) {
             setTimerMode(parsedTimer.timerMode);
+          }
+          if (
+            typeof parsedTimer.targetMinutes === "number" &&
+            Number.isFinite(parsedTimer.targetMinutes)
+          ) {
+            setTargetMinutes(
+              Math.min(360, Math.max(5, Math.round(parsedTimer.targetMinutes)))
+            );
+          }
+          if (typeof parsedTimer.sessionIntention === "string") {
+            setSessionIntention(parsedTimer.sessionIntention.slice(0, 120));
           }
           if (
             parsedTimer.pomodoroPhase === "focus" ||
@@ -1557,7 +1622,8 @@ export default function TimerPage() {
     if (
       accumulatedMs === 0 &&
       startedAt === null &&
-      timerMode === "stopwatch"
+      timerMode === "stopwatch" &&
+      !sessionIntention.trim()
     ) {
       localStorage.removeItem("studyTimer");
       window.dispatchEvent(new CustomEvent(STUDY_TIMER_UPDATED_EVENT));
@@ -1575,6 +1641,8 @@ export default function TimerPage() {
         pomodoroPhase,
         focusMinutes,
         breakMinutes,
+        targetMinutes,
+        sessionIntention,
         preset,
         completedPomodoros,
         accumulatedMs,
@@ -1592,6 +1660,8 @@ export default function TimerPage() {
     pomodoroPhase,
     focusMinutes,
     breakMinutes,
+    targetMinutes,
+    sessionIntention,
     preset,
     completedPomodoros,
     accumulatedMs,
@@ -1608,7 +1678,7 @@ export default function TimerPage() {
 
     const isFocusRunning =
       startedAt !== null &&
-      (timerMode === "stopwatch" || pomodoroPhase === "focus");
+      (timerMode !== "pomodoro" || pomodoroPhase === "focus");
     const now = Date.now();
     const endsAt =
       isFocusRunning && timerMode === "pomodoro"
@@ -1624,7 +1694,7 @@ export default function TimerPage() {
     broadcastTimerStatusToExtension({
       active: isFocusRunning,
       subject: selectedSubject || null,
-      timerMode,
+      timerMode: timerMode === "pomodoro" ? "pomodoro" : "stopwatch",
       startedAt: isFocusRunning ? startedAt : null,
       endsAt,
       updatedAt: now,
@@ -2022,7 +2092,7 @@ export default function TimerPage() {
       timerMode === "pomodoro"
     )
       return;
-    if (timerMode === "stopwatch" && !selectedSubject) return;
+    if (timerMode !== "pomodoro" && !selectedSubject) return;
 
     triggerHaptic("light");
     playSubtleCue("start");
@@ -2030,10 +2100,10 @@ export default function TimerPage() {
     const now = Date.now();
     const isFreshFocusStart =
       accumulatedMs === 0 &&
-      (timerMode === "stopwatch" || pomodoroPhase === "focus");
+      (timerMode !== "pomodoro" || pomodoroPhase === "focus");
     if (isFreshFocusStart || sessionStartedAtRef.current === null) {
       const startTimestamp =
-        pomodoroPhase === "focus" || timerMode === "stopwatch"
+        pomodoroPhase === "focus" || timerMode !== "pomodoro"
           ? isFreshFocusStart
             ? now
             : sessionStartedAtRef.current ?? now - accumulatedMs
@@ -2070,11 +2140,15 @@ export default function TimerPage() {
     if (!allNotificationsMuted) {
       requestNotificationPermissions().then(() => {
         const isStudyingFocus =
-          timerMode === "stopwatch" || pomodoroPhase === "focus";
+          timerMode !== "pomodoro" || pomodoroPhase === "focus";
         if (isStudyingFocus && selectedSubject) {
           showOngoingTimerNotification(
             selectedSubject,
-            timerMode === "pomodoro" ? "Pomodoro" : "Study"
+            timerMode === "pomodoro"
+              ? "Pomodoro"
+              : timerMode === "target"
+                ? "Target"
+                : "Study"
           );
         }
         if (timerMode === "pomodoro") {
@@ -2094,7 +2168,7 @@ export default function TimerPage() {
     }
 
     const isStudyingFocus =
-      timerMode === "stopwatch" || pomodoroPhase === "focus";
+      timerMode !== "pomodoro" || pomodoroPhase === "focus";
     if (isStudyingFocus && selectedSubject) {
       broadcastLiveStatus(selectedSubject, now - accumulatedMs);
     } else if (timerMode === "pomodoro" && pomodoroPhase === "break") {
@@ -2108,7 +2182,7 @@ export default function TimerPage() {
     playSubtleCue("pause");
     const now = Date.now();
     if (
-      (timerMode === "stopwatch" || pomodoroPhase === "focus") &&
+      (timerMode !== "pomodoro" || pomodoroPhase === "focus") &&
       now > startedAt
     ) {
       const nextSegs = [
@@ -2145,9 +2219,10 @@ export default function TimerPage() {
     setSeconds(0);
     setStatusBanner("");
     setIsResetConfirmOpen(false);
+    targetGoalCelebratedRef.current = false;
     sessionBaselineRef.current = null;
     clearSessionBaseline();
-    if (timerMode === "stopwatch") {
+    if (timerMode === "stopwatch" && !sessionIntention.trim()) {
       localStorage.removeItem("studyTimer");
       window.dispatchEvent(new CustomEvent(STUDY_TIMER_UPDATED_EVENT));
     }
@@ -2311,7 +2386,11 @@ export default function TimerPage() {
 
     const finishedSubject = selectedSubject;
     const finishedColor = resolveSubjectColor(finishedSubject, colorBySubject);
-    const finishedMode = isMinimalFocus ? "focus" : timerMode;
+    const finishedMode: "stopwatch" | "pomodoro" | "focus" = isMinimalFocus
+      ? "focus"
+      : timerMode === "target"
+        ? "stopwatch"
+        : timerMode;
     const finishedPomodoroMinutes =
       timerMode === "pomodoro" ? focusMinutes : undefined;
 
@@ -2356,9 +2435,14 @@ export default function TimerPage() {
       });
 
       const cleanedSubject = sanitizeText(finishedSubject, 80);
-      const cleanedNote = activeTask
-        ? sanitizeMultilineText(activeTask.text, 500) || null
-        : null;
+      const rawCombinedNote = [
+        sessionIntention.trim(),
+        activeTask?.text?.trim() || "",
+      ]
+        .filter(Boolean)
+        .join(" — ");
+      const cleanedNote =
+        sanitizeMultilineText(rawCombinedNote, 500) || null;
       const priorLongest = longestPriorSessionSecondsRef.current;
       const priorSubSecs = subjectTotals[finishedSubject] || 0;
       const goalSecs = Math.max(60, dailyGoalMinutes * 60);
@@ -2419,6 +2503,8 @@ export default function TimerPage() {
       setStartedAt(null);
       setAccumulatedMs(0);
       setSeconds(0);
+      targetGoalCelebratedRef.current = false;
+      setSessionIntention("");
       if (timerMode === "stopwatch") {
         localStorage.removeItem("studyTimer");
         window.dispatchEvent(new CustomEvent(STUDY_TIMER_UPDATED_EVENT));
@@ -2664,6 +2750,23 @@ export default function TimerPage() {
     selectedSubject,
     toast,
   ]);
+
+  useEffect(() => {
+    if (
+      timerMode === "target" &&
+      isRunning &&
+      seconds >= targetGoalSeconds &&
+      !targetGoalCelebratedRef.current
+    ) {
+      targetGoalCelebratedRef.current = true;
+      playSubtleCue("goal");
+      triggerHaptic("success");
+      toast.success(
+        "Session target reached! 🎯",
+        "Great work — keep going or tap Finish to save."
+      );
+    }
+  }, [timerMode, isRunning, seconds, targetGoalSeconds, toast]);
 
   useEffect(() => {
     const isBreak = timerMode === "pomodoro" && pomodoroPhase === "break";
@@ -3046,14 +3149,16 @@ export default function TimerPage() {
 
   const handleSaveCurrentPreset = () => {
     if (hasSessionProgress) return;
+    const presetMode: "stopwatch" | "pomodoro" =
+      timerMode === "pomodoro" ? "pomodoro" : "stopwatch";
     const defaultLabel =
-      timerMode === "pomodoro"
+      presetMode === "pomodoro"
         ? `${selectedSubject ? `${selectedSubject} ` : ""}${focusMinutes}/${breakMinutes}`
         : `${selectedSubject || "Flow"} Stopwatch`;
     const nextList = saveCustomStudyPreset(currentUserId, {
       name: defaultLabel.slice(0, 28),
-      emoji: timerMode === "pomodoro" ? "🍅" : "⚡",
-      timerMode,
+      emoji: presetMode === "pomodoro" ? "🍅" : "⚡",
+      timerMode: presetMode,
       focusMinutes,
       breakMinutes,
       subject: selectedSubject || null,
@@ -3259,9 +3364,11 @@ export default function TimerPage() {
                   width: `${
                     timerMode === "pomodoro"
                       ? pomodoroProgressPercent
-                      : hasSubjectGoal
-                        ? subjectGoalProgressPercent
-                        : dailyGoalProgressPercent
+                      : timerMode === "target"
+                        ? targetProgressPercent
+                        : hasSubjectGoal
+                          ? subjectGoalProgressPercent
+                          : dailyGoalProgressPercent
                   }%`,
                   backgroundColor: selectedColor,
                 }}
@@ -3782,7 +3889,7 @@ export default function TimerPage() {
                 setTimerMode("stopwatch");
                 setStatusBanner("");
               }}
-              className={`h-7 rounded-lg px-3 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${
+              className={`h-7 rounded-lg px-2.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 sm:px-3 ${
                 timerMode === "stopwatch"
                   ? "bg-white text-black"
                   : "text-white/60 hover:text-white"
@@ -3794,11 +3901,28 @@ export default function TimerPage() {
               type="button"
               disabled={hasSessionProgress}
               onClick={() => {
+                setTimerMode("target");
+                targetGoalCelebratedRef.current = false;
+                setStatusBanner("");
+                triggerHaptic("light");
+              }}
+              className={`h-7 rounded-lg px-2.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 sm:px-3 ${
+                timerMode === "target"
+                  ? "bg-white text-black"
+                  : "text-white/60 hover:text-white"
+              }`}
+            >
+              Goal
+            </button>
+            <button
+              type="button"
+              disabled={hasSessionProgress}
+              onClick={() => {
                 setTimerMode("pomodoro");
                 setPomodoroPhase("focus");
                 setStatusBanner("");
               }}
-              className={`h-7 rounded-lg px-3 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${
+              className={`h-7 rounded-lg px-2.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 sm:px-3 ${
                 timerMode === "pomodoro"
                   ? "bg-white text-black"
                   : "text-white/60 hover:text-white"
@@ -3909,6 +4033,84 @@ export default function TimerPage() {
 
       {/* Main Timer Card (Fits cleanly on 1 mobile screen without scrolling) */}
       <div className="mt-5 rounded-3xl border border-white/[0.08] bg-[#111113] p-4 sm:mt-6 sm:p-8">
+        {timerMode === "target" && !isOnTrackedBreak && (
+          <div className="mx-auto mb-5 max-w-lg border-b border-white/[0.08] pb-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 text-[11px] font-medium text-white/50">
+                  Target:
+                </span>
+                {[30, 45, 60, 90].map((mins) => (
+                  <button
+                    key={mins}
+                    type="button"
+                    disabled={hasSessionProgress}
+                    onClick={() => {
+                      setTargetMinutes(mins);
+                      targetGoalCelebratedRef.current = false;
+                      triggerHaptic("light");
+                    }}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition tabular-nums disabled:opacity-45 ${
+                      targetMinutes === mins
+                        ? "border-white/35 bg-white/12 text-white"
+                        : "border-white/10 text-white/60 hover:text-white"
+                    }`}
+                  >
+                    {mins}m
+                  </button>
+                ))}
+                {remainingDailyGoalBeforeSession >= 300 && (
+                  <button
+                    type="button"
+                    disabled={hasSessionProgress}
+                    onClick={() => {
+                      const remMins = Math.min(
+                        360,
+                        Math.max(5, Math.round(remainingDailyGoalBeforeSession / 60))
+                      );
+                      setTargetMinutes(remMins);
+                      targetGoalCelebratedRef.current = false;
+                      triggerHaptic("light");
+                    }}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition tabular-nums disabled:opacity-45 ${
+                      targetMinutes ===
+                      Math.min(
+                        360,
+                        Math.max(5, Math.round(remainingDailyGoalBeforeSession / 60))
+                      )
+                        ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-200"
+                        : "border-emerald-500/25 bg-emerald-500/[0.06] text-emerald-200/85 hover:border-emerald-400/45"
+                    }`}
+                  >
+                    Left Today ({Math.round(remainingDailyGoalBeforeSession / 60)}m)
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="number"
+                  min={5}
+                  max={360}
+                  disabled={hasSessionProgress}
+                  value={targetMinutes}
+                  onChange={(e) => {
+                    const next = Math.min(
+                      360,
+                      Math.max(5, Number(e.target.value) || 5)
+                    );
+                    setTargetMinutes(next);
+                    targetGoalCelebratedRef.current = false;
+                  }}
+                  aria-label="Target minutes"
+                  className="h-8 w-16 rounded-lg border border-white/10 bg-[#09090b] px-2 text-center text-xs tabular-nums text-white outline-none disabled:opacity-45"
+                />
+                <span className="text-[11px] text-white/45">min</span>
+              </div>
+            </div>
+          </div>
+        )}
+
         {timerMode === "pomodoro" && (
           <div className="mx-auto mb-5 max-w-lg space-y-3 border-b border-white/[0.08] pb-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -4599,6 +4801,37 @@ export default function TimerPage() {
                   : `Session Goal: ${formatTime(targetPomodoroSeconds)} · Elapsed: ${formatTime(seconds)}`}
               </p>
             </div>
+          ) : timerMode === "target" ? (
+            <div className="mx-auto mt-5 max-w-xs">
+              <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
+                <div
+                  className="h-full rounded-full transition-all"
+                  style={{
+                    width: `${targetProgressPercent}%`,
+                    backgroundColor:
+                      seconds >= targetGoalSeconds ? "#34d399" : selectedColor,
+                  }}
+                />
+              </div>
+              <p className="mt-2 text-[11px] text-white/55 tabular-nums">
+                {seconds >= targetGoalSeconds ? (
+                  <>
+                    Target {targetMinutes}m complete 🎉
+                    {targetOverGoalSeconds > 0
+                      ? ` · +${formatTime(targetOverGoalSeconds)} overtime`
+                      : ""}
+                  </>
+                ) : (
+                  <>
+                    Target: {targetMinutes}m ·{" "}
+                    {Math.round(targetProgressPercent)}%
+                    {targetFinishEtaLabel
+                      ? ` · Done at ${targetFinishEtaLabel}`
+                      : ""}
+                  </>
+                )}
+              </p>
+            </div>
           ) : (
             <div className="mx-auto mt-5 max-w-xs">
               {isSubjectCountdownPriority ? (
@@ -4712,6 +4945,18 @@ export default function TimerPage() {
             )}
         </div>
 
+        <div className="mx-auto mb-3 max-w-lg">
+          <input
+            type="text"
+            value={sessionIntention}
+            onChange={(e) => setSessionIntention(e.target.value)}
+            maxLength={120}
+            placeholder="Session intention (e.g. Finish Ch. 4 problems)..."
+            aria-label="Session intention note"
+            className="h-9 w-full rounded-xl border border-white/[0.08] bg-[#09090b]/85 px-3 text-xs text-white placeholder-white/35 outline-none transition focus:border-white/25"
+          />
+        </div>
+
         {/* Single-Row Balanced Controls (Aligned with Session Pod) */}
         <div className="mx-auto grid max-w-lg grid-cols-[1fr_1.35fr_1fr] gap-2.5 sm:gap-3">
           <button
@@ -4800,6 +5045,8 @@ export default function TimerPage() {
             </button>
           )}
         </div>
+
+        <TimerMicroChecklist userId={currentUserId} subject={selectedSubject} />
           </>
         )}
 

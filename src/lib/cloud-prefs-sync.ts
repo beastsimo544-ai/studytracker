@@ -2,6 +2,7 @@ import { BREAK_LOGS_UPDATED_EVENT } from "@/lib/break-tracker";
 import { EXAM_ARCHIVE_UPDATED_EVENT } from "@/lib/exam-archive";
 import { EXAM_SYLLABUS_UPDATED_EVENT } from "@/lib/exam-syllabus";
 import { MOCK_SCORES_UPDATED_EVENT } from "@/lib/mock-scores";
+import { PRIVACY_PREFS_UPDATED_EVENT } from "@/lib/privacy-prefs";
 import {
   applyOledModeToDocument,
   applyProThemeToDocument,
@@ -11,6 +12,7 @@ import {
 import { REVIEW_QUEUE_UPDATED_EVENT } from "@/lib/review-queue";
 import { supabase } from "@/lib/supabase";
 import { TIME_BLOCKS_UPDATED_EVENT } from "@/lib/time-blocks";
+import { TIMER_CHECKLIST_UPDATED_EVENT } from "@/lib/timer-checklist";
 import { WEEKDAY_GOALS_UPDATED_EVENT } from "@/lib/weekday-goals";
 
 export const CLOUD_PREFS_HYDRATED_EVENT = "studytracker-cloud-prefs-hydrated";
@@ -27,6 +29,8 @@ const PER_USER_PREFIXES = [
   "studytracker_dashboard_density_v1_",
   "studytracker_milestones_seen_v1_",
   "studytracker_break_logs_v1_",
+  "studytracker_privacy_prefs_v1_",
+  "studytracker_timer_checklist_v1_",
   "studyDailyGoalMode_",
   "studyExamPlannerPrefs_",
 ] as const;
@@ -100,6 +104,7 @@ export function collectSyncableLocalPreferences(
   try {
     let runningChars = 2;
     const suffix = `_${userId}`;
+    const matchingKeys: string[] = [];
     for (let i = 0; i < window.localStorage.length; i += 1) {
       const key = window.localStorage.key(i);
       if (!key) continue;
@@ -110,7 +115,11 @@ export function collectSyncableLocalPreferences(
         key
       );
       if (!matchesUserPrefix && !matchesGlobal) continue;
+      matchingKeys.push(key);
+    }
 
+    matchingKeys.sort();
+    for (const key of matchingKeys) {
       const value = window.localStorage.getItem(key);
       if (typeof value !== "string") continue;
       const nextCost = key.length + value.length + 8;
@@ -135,6 +144,8 @@ function dispatchPreferenceHydratedEvents() {
   window.dispatchEvent(new CustomEvent(TIME_BLOCKS_UPDATED_EVENT));
   window.dispatchEvent(new CustomEvent(MOCK_SCORES_UPDATED_EVENT));
   window.dispatchEvent(new CustomEvent(BREAK_LOGS_UPDATED_EVENT));
+  window.dispatchEvent(new CustomEvent(PRIVACY_PREFS_UPDATED_EVENT));
+  window.dispatchEvent(new CustomEvent(TIMER_CHECKLIST_UPDATED_EVENT));
   window.dispatchEvent(new CustomEvent("study-notification-prefs-changed"));
 
   const savedOled = window.localStorage.getItem("studytracker_oled_mode_v1");
@@ -149,6 +160,8 @@ function dispatchPreferenceHydratedEvents() {
     );
   }
 }
+
+const lastPushedSerialized = new Map<string, string>();
 
 export async function pushCloudPreferencesNow(userId: string): Promise<{
   ok: boolean;
@@ -179,6 +192,10 @@ export async function pushCloudPreferencesNow(userId: string): Promise<{
     };
   }
 
+  if (lastPushedSerialized.get(userId) === serialized) {
+    return { ok: true, count: Object.keys(entries).length };
+  }
+
   const nowIso = new Date().toISOString();
   try {
     const { error } = await supabase
@@ -197,6 +214,7 @@ export async function pushCloudPreferencesNow(userId: string): Promise<{
       return { ok: false, count: 0, error: error.message };
     }
 
+    lastPushedSerialized.set(userId, serialized);
     writeLocalSyncedAt(userId, nowIso);
     return { ok: true, count: Object.keys(entries).length };
   } catch (err) {
@@ -329,6 +347,11 @@ export async function hydrateCloudPreferences(userId: string): Promise<{
         appliedCount,
       };
     }
+
+    lastPushedSerialized.set(
+      userId,
+      JSON.stringify(collectSyncableLocalPreferences(userId))
+    );
 
     return {
       status: appliedCount > 0 ? "hydrated" : "up_to_date",

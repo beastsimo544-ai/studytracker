@@ -232,7 +232,7 @@ export default function GlobalDailyLeaderboard({
       ) {
         void fetchLeaderboard(0, false);
       }
-    }, 180000);
+    }, 300000);
 
     const tickInterval = window.setInterval(() => {
       if (

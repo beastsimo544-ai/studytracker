@@ -23,6 +23,8 @@ export type MonthlyWrappedData = {
   peakFocusLabel: string | null;
   bestDaySeconds: number;
   topSubjects: StudyCardSubject[];
+  studyBreakRatioLabel?: string | null;
+  avgFocusScore?: number | null;
 };
 
 export type StudyCardData = {
@@ -502,6 +504,22 @@ async function renderCardCanvas(
       ctx.font = `700 ${isStory ? 52 : 38}px ${fontMono}`;
       ctx.fillStyle = theme.accent;
       ctx.fillText(tile.val, tx + 30, cursorY + (isStory ? 84 : 62));
+
+      if (i === 1) {
+        const subMetric =
+          data.monthWrapped?.avgFocusScore && data.monthWrapped.avgFocusScore > 0
+            ? `Avg Focus ${data.monthWrapped.avgFocusScore}/100`
+            : data.monthWrapped?.studyBreakRatioLabel || null;
+        if (subMetric) {
+          ctx.font = `500 ${isStory ? 20 : 16}px ${fontSans}`;
+          ctx.fillStyle = "rgba(244, 244, 245, 0.58)";
+          ctx.fillText(
+            truncateText(ctx, subMetric, tileW - 60),
+            tx + 30,
+            cursorY + (isStory ? 148 : 106)
+          );
+        }
+      }
     });
 
     cursorY += wrappedH + (isStory ? 36 : 24);

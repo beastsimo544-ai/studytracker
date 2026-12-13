@@ -2987,7 +2987,7 @@ export default function NotificationProvider({
       void hydrateCloudPreferences(uid);
       void migrateOwnBase64MediaToStorage(uid);
 
-      // Lightweight fallback check every 3m while app is open in foreground (Realtime handles instant events)
+      // Lightweight fallback check every 10m while app is open in foreground (Realtime handles instant events)
       friendLivePollInterval = window.setInterval(() => {
         if (
           isUnmounted ||
@@ -3027,7 +3027,7 @@ export default function NotificationProvider({
 
         void pollProfiles();
         void pollFriendsSessionsAndRank(friendIds);
-      }, 180000);
+      }, 600000);
     };
 
     const init = async () => {

@@ -1,5 +1,6 @@
 import Navbar from "@/components/navbar";
 import NotificationProvider from "@/components/notification-provider";
+import PwaUpdateBanner from "@/components/pwa-update-banner";
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
@@ -134,6 +135,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <NotificationProvider>
           <Navbar />
           {children}
+          <PwaUpdateBanner />
         </NotificationProvider>
       </body>
     </html>

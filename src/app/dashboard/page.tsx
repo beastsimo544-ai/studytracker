@@ -34,6 +34,10 @@ const DailyScheduleCard = dynamic(
   () => import("@/components/daily-schedule-card"),
   { ssr: false }
 );
+const DeepWorkInsightsCard = dynamic(
+  () => import("@/components/deep-work-insights-card"),
+  { ssr: false }
+);
 const ExamInsightsDrawer = dynamic(
   () => import("@/components/exam-insights-drawer"),
   { ssr: false }
@@ -83,7 +87,8 @@ import {
 } from "@/lib/break-tracker";
 import { CLOUD_PREFS_HYDRATED_EVENT } from "@/lib/cloud-prefs-sync";
 import { notifyLocalPrefChanged } from "@/lib/pref-sync-signal";
-import { loadAllMockScores } from "@/lib/mock-scores";
+import { loadAllMockScores, MOCK_SCORES_UPDATED_EVENT, type MockScoreEntry } from "@/lib/mock-scores";
+import { computeDeepWorkInsights } from "@/lib/deep-work-insights";
 import { computeStudyPriorityAdvice } from "@/lib/priority-advisor";
 import {
   checkUnseenMilestone,
@@ -106,6 +111,7 @@ import {
 } from "@/lib/review-queue";
 import {
   computeExamReadinessForecast,
+  computeExamReadinessScore,
   computePersonalRecords,
 } from "@/lib/study-insights";
 
@@ -315,6 +321,7 @@ export default function Dashboard() {
     "full"
   );
   const [breakMap, setBreakMap] = useState<DailyBreakMap>({});
+  const [mockScoresList, setMockScoresList] = useState<MockScoreEntry[]>([]);
   const [weekdaySchedule, setWeekdaySchedule] = useState<WeekdayGoalSchedule>(
     DEFAULT_WEEKDAY_GOAL_SCHEDULE
   );
@@ -623,6 +630,7 @@ export default function Dashboard() {
       setArchivedExams(loadArchivedExams(user.id));
       setWeekdaySchedule(loadWeekdayGoalSchedule(user.id));
       setBreakMap(loadDailyBreakMap(user.id));
+      setMockScoresList(loadAllMockScores(user.id));
       try {
         const savedDensity = localStorage.getItem(
           `studytracker_dashboard_density_v1_${user.id}`
@@ -692,6 +700,7 @@ export default function Dashboard() {
       setWeekdaySchedule(loadWeekdayGoalSchedule(currentUserId));
       setArchivedExams(loadArchivedExams(currentUserId));
       setBreakMap(loadDailyBreakMap(currentUserId));
+      setMockScoresList(loadAllMockScores(currentUserId));
       try {
         const savedDensity = localStorage.getItem(
           `studytracker_dashboard_density_v1_${currentUserId}`
@@ -705,6 +714,7 @@ export default function Dashboard() {
     window.addEventListener(REVIEW_QUEUE_UPDATED_EVENT, syncLocalDashQueues);
     window.addEventListener(WEEKDAY_GOALS_UPDATED_EVENT, syncLocalDashQueues);
     window.addEventListener(BREAK_LOGS_UPDATED_EVENT, syncLocalDashQueues);
+    window.addEventListener(MOCK_SCORES_UPDATED_EVENT, syncLocalDashQueues);
     window.addEventListener(CLOUD_PREFS_HYDRATED_EVENT, syncLocalDashQueues);
     return () => {
       window.removeEventListener(
@@ -724,11 +734,33 @@ export default function Dashboard() {
         syncLocalDashQueues
       );
       window.removeEventListener(
+        MOCK_SCORES_UPDATED_EVENT,
+        syncLocalDashQueues
+      );
+      window.removeEventListener(
         CLOUD_PREFS_HYDRATED_EVENT,
         syncLocalDashQueues
       );
     };
   }, [currentUserId]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    let active = true;
+    const syncWrappedParam = async () => {
+      await Promise.resolve();
+      if (!active) return;
+      const wrapped = new URLSearchParams(window.location.search).get("wrapped");
+      if (wrapped === "month" || wrapped === "week" || wrapped === "today") {
+        setShareCardPeriod(wrapped);
+        setShowShareCard(true);
+      }
+    };
+    void syncWrappedParam();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const saveDailyGoal = useCallback(
     async (newGoalMinutes: number) => {
@@ -1592,6 +1624,11 @@ export default function Dashboard() {
     };
   }, []);
 
+  const deepWorkInsights = useMemo(
+    () => computeDeepWorkInsights(sessions, breakMap),
+    [sessions, breakMap]
+  );
+
   const { todaySubjectSummary, weekSubjectSummary, weekCardDays, monthWrapped } =
     useMemo(() => {
     if (!showShareCard) {
@@ -1676,6 +1713,11 @@ export default function Dashboard() {
         peakFocusLabel: peakFocusHour?.hourLabel ?? null,
         bestDaySeconds: bestDay?.seconds ?? 0,
         topSubjects: summarizePeriodSubjects(monthSessions),
+        studyBreakRatioLabel: deepWorkInsights.studyBreakRatio?.label ?? null,
+        avgFocusScore:
+          deepWorkInsights.overallAvgFocusScore > 0
+            ? deepWorkInsights.overallAvgFocusScore
+            : null,
       },
     };
   }, [
@@ -1687,6 +1729,7 @@ export default function Dashboard() {
     monthSeconds,
     peakFocusHour,
     bestDay,
+    deepWorkInsights,
   ]);
 
   const breakSummary = useMemo(() => getBreakSummary(breakMap), [breakMap]);
@@ -2175,6 +2218,10 @@ export default function Dashboard() {
               )}
           </div>
         </section>
+      )}
+
+      {dashboardDensity === "full" && (
+        <DeepWorkInsightsCard insights={deepWorkInsights} />
       )}
 
       {/* STREAKS (2x3 BENTO) & DAILY GOAL */}
@@ -3010,6 +3057,30 @@ export default function Dashboard() {
                   ? Math.min(100, Math.round((loggedHours / targetHours) * 100))
                   : 0;
                 const dailyGoalHours = Math.max(0.25, dailyGoalMinutes / 60);
+                const syllabusStatsForReadiness = getExamSyllabusStats(
+                  examSyllabi[String(exam.id)]
+                );
+                const matchingMockScores = mockScoresList.filter(
+                  (m) =>
+                    m.examId === exam.id ||
+                    (exam.subject && m.subject === exam.subject)
+                );
+                const mockAvgPercent =
+                  matchingMockScores.length > 0
+                    ? Math.round(
+                        matchingMockScores.reduce(
+                          (sum, m) => sum + m.percent,
+                          0
+                        ) / matchingMockScores.length
+                      )
+                    : null;
+                const readinessScore = computeExamReadinessScore({
+                  loggedHours,
+                  targetHours,
+                  syllabusCompleted: syllabusStatsForReadiness.done,
+                  syllabusTotal: syllabusStatsForReadiness.total,
+                  mockAvgPercent,
+                });
                 const paceStatus = !targetHours
                   ? null
                   : hoursRemaining <= 0.05
@@ -3088,11 +3159,47 @@ export default function Dashboard() {
                       </div>
 
                       <div className="flex shrink-0 flex-col items-end gap-1.5">
-                        <span
-                          className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${badgeClass}`}
-                        >
-                          {badgeText}
-                        </span>
+                        <div className="flex items-center gap-2">
+                          {readinessScore && (
+                            <div
+                              title={`Exam Readiness: ${readinessScore.score}% (${readinessScore.label})`}
+                              className="relative flex h-9 w-9 shrink-0 items-center justify-center"
+                            >
+                              <svg
+                                viewBox="0 0 36 36"
+                                className="h-9 w-9 -rotate-90"
+                                aria-hidden="true"
+                              >
+                                <circle
+                                  cx="18"
+                                  cy="18"
+                                  r="14"
+                                  fill="none"
+                                  stroke="rgba(255,255,255,0.09)"
+                                  strokeWidth="3.2"
+                                />
+                                <circle
+                                  cx="18"
+                                  cy="18"
+                                  r="14"
+                                  fill="none"
+                                  stroke={readinessScore.strokeColor}
+                                  strokeWidth="3.2"
+                                  strokeLinecap="round"
+                                  strokeDasharray={`${(readinessScore.score / 100) * 87.96} 87.96`}
+                                />
+                              </svg>
+                              <span className="absolute text-[9px] font-bold text-white tabular-nums">
+                                {readinessScore.score}%
+                              </span>
+                            </div>
+                          )}
+                          <span
+                            className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${badgeClass}`}
+                          >
+                            {badgeText}
+                          </span>
+                        </div>
 
                         <div className="flex flex-wrap items-center justify-end gap-2">
                           <button

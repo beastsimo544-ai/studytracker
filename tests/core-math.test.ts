@@ -29,6 +29,8 @@ import {
   splitSessionByLocalDay,
   trimStudySegmentsTail,
 } from "../src/lib/session-day-split.ts";
+import { computeDeepWorkInsights } from "../src/lib/deep-work-insights.ts";
+import { computeExamReadinessScore } from "../src/lib/study-insights.ts";
 
 function isoDaysAgo(reference: Date, daysAgo: number, hour = 14): string {
   const d = new Date(reference);
@@ -381,4 +383,86 @@ test("splitSessionByLocalDay splits sessions accurately across local midnight an
     }),
     0
   );
+});
+
+test("computeDeepWorkInsights identifies peak focus window, ideal session length, and study-break ratios", () => {
+  const refMs = new Date(2026, 11, 13, 12, 0, 0).getTime();
+  const morningLong = new Date(2026, 11, 12, 9, 30, 0).toISOString();
+  const morningDeep = new Date(2026, 11, 13, 10, 0, 0).toISOString();
+  const nightShort = new Date(2026, 11, 12, 22, 30, 0).toISOString();
+
+  const insights = computeDeepWorkInsights(
+    [
+      { duration: 3600, created_at: morningLong }, // 60m -> deep bucket (100 score)
+      { duration: 3000, created_at: morningDeep }, // 50m -> deep bucket (100 score)
+      { duration: 900, created_at: nightShort }, // 15m -> short bucket (51 score)
+    ],
+    {
+      "2026-12-12": 1200, // 20m break
+      "2026-12-13": 600, // 10m break -> total 30m break vs 125m study (~19% balanced)
+    },
+    refMs
+  );
+
+  assert.equal(insights.sessionCount, 3);
+  assert.ok(insights.peakWindow);
+  assert.equal(insights.peakWindow.id, "morning");
+  assert.equal(insights.peakWindow.avgFocusScore, 100);
+  assert.ok(insights.weakestWindow);
+  assert.equal(insights.weakestWindow.id, "night");
+  assert.ok(insights.idealLength);
+  assert.equal(insights.idealLength.id, "deep");
+  assert.ok(insights.studyBreakRatio);
+  assert.equal(insights.studyBreakRatio.status, "balanced");
+
+  const lowBreaks = computeDeepWorkInsights(
+    [{ duration: 3600, created_at: morningLong }],
+    { "2026-12-12": 120 }, // 2m break for 60m study -> <8%
+    refMs
+  );
+  assert.equal(lowBreaks.studyBreakRatio?.status, "low_breaks");
+
+  const noBreaks = computeDeepWorkInsights(
+    [{ duration: 3600, created_at: morningLong }],
+    {},
+    refMs
+  );
+  assert.equal(noBreaks.studyBreakRatio?.status, "no_breaks");
+});
+
+test("computeExamReadinessScore combines hours, syllabus, and mock signals dynamically", () => {
+  const empty = computeExamReadinessScore({
+    loggedHours: 4,
+    targetHours: null,
+    syllabusCompleted: 0,
+    syllabusTotal: 0,
+    mockAvgPercent: null,
+  });
+  assert.equal(empty, null);
+
+  // Full 3 signals: 80% hours (0.5), 100% syllabus (0.3), 75% mock (0.2) -> 40 + 30 + 15 = 85
+  const full = computeExamReadinessScore({
+    loggedHours: 16,
+    targetHours: 20,
+    syllabusCompleted: 10,
+    syllabusTotal: 10,
+    mockAvgPercent: 75,
+  });
+  assert.ok(full);
+  assert.equal(full.score, 85);
+  assert.equal(full.label, "Exam Ready");
+  assert.equal(full.signalsUsed, 3);
+
+  // Partial signals (syllabus only: 6/10 -> 60% On Track)
+  const partial = computeExamReadinessScore({
+    loggedHours: 0,
+    targetHours: null,
+    syllabusCompleted: 6,
+    syllabusTotal: 10,
+    mockAvgPercent: null,
+  });
+  assert.ok(partial);
+  assert.equal(partial.score, 60);
+  assert.equal(partial.label, "On Track");
+  assert.equal(partial.signalsUsed, 1);
 });
