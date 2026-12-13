@@ -133,7 +133,6 @@ import { LOCAL_PREF_CHANGED_EVENT } from "@/lib/pref-sync-signal";
 import { getUpcomingBlockWithinMinutes } from "@/lib/time-blocks";
 import {
   LIVE_BREAK_STATUS_TOKEN,
-  encodeLiveBreakStatus,
   isLiveBreakStatus,
   loadActiveBreak,
   recordBreakSeconds,
@@ -1009,14 +1008,10 @@ export default function NotificationProvider({
         }
 
         if (breakStartedAtMs !== null) {
-          const activeBreak = loadActiveBreak(resolvedUid);
           await supabase
             .from("profiles")
             .update({
-              studying_subject: encodeLiveBreakStatus(
-                activeBreak?.breakType ?? "rest",
-                activeBreak?.customLabel ?? null
-              ),
+              studying_subject: LIVE_BREAK_STATUS_TOKEN,
               studying_started_at: new Date(breakStartedAtMs).toISOString(),
             })
             .eq("user_id", resolvedUid);

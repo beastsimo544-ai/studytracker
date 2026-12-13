@@ -20,10 +20,6 @@ const SessionReportModal = dynamic(
   () => import("@/components/session-report-modal"),
   { ssr: false }
 );
-const TimerMicroChecklist = dynamic(
-  () => import("@/components/timer-micro-checklist"),
-  { ssr: false }
-);
 const StudyRewardsCard = dynamic(
   () => import("@/components/study-rewards-card"),
   { ssr: false }
@@ -56,20 +52,14 @@ import { trackFunnelEvent } from "@/lib/funnel-analytics";
 import { useScreenWakeLock } from "@/lib/wake-lock";
 import {
   BREAK_LOGS_UPDATED_EVENT,
-  BREAK_TYPE_PRESETS,
-  encodeLiveBreakStatus,
   getBreakSummary,
   isLiveBreakStatus,
   LIVE_BREAK_STATUS_TOKEN,
   loadActiveBreak,
   loadDailyBreakMap,
-  loadDailyBreakTypeMap,
-  parseLiveBreakStatus,
   recordBreakSeconds,
   saveActiveBreak,
-  type BreakTypeId,
   type DailyBreakMap,
-  type DailyBreakTypeMap,
 } from "@/lib/break-tracker";
 import { CLOUD_PREFS_HYDRATED_EVENT } from "@/lib/cloud-prefs-sync";
 import { setLiveTabFavicon } from "@/lib/live-tab-indicator";
@@ -299,9 +289,6 @@ function writeLocalTasks(userId: string | null, state: StoredTaskState) {
   localStorage.setItem(getTasksStorageKey(userId), JSON.stringify(state));
 }
 
-const BREAK_REMINDER_MINS_KEY = "studytracker_break_reminder_mins_v1";
-const BREAK_REMINDER_OPTIONS = [0, 5, 10, 15, 20] as const;
-
 async function insertSessionWithOptionalNote(payload: {
   user_id: string;
   subject: string;
@@ -485,17 +472,11 @@ export default function TimerPage() {
   const [isMinimalFocus, setIsMinimalFocus] = useState(false);
   const [deskClockMode, setDeskClockMode] = useState(false);
   const [breakMap, setBreakMap] = useState<DailyBreakMap>({});
-  const [breakTypeMap, setBreakTypeMap] = useState<DailyBreakTypeMap>({});
   const [activeBreakStartedAtMs, setActiveBreakStartedAtMs] = useState<
     number | null
   >(null);
   const [activeBreakAutoResume, setActiveBreakAutoResume] = useState(false);
   const [activeBreakElapsedSeconds, setActiveBreakElapsedSeconds] = useState(0);
-  const [selectedBreakType, setSelectedBreakType] =
-    useState<BreakTypeId>("rest");
-  const [customBreakLabel, setCustomBreakLabel] = useState("");
-  const [showBreakPicker, setShowBreakPicker] = useState(false);
-  const [breakReminderMinutes, setBreakReminderMinutes] = useState<number>(10);
 
   const [accumulatedMs, setAccumulatedMs] = useState(0);
   const [startedAt, setStartedAt] = useState<number | null>(null);
@@ -1284,20 +1265,6 @@ export default function TimerPage() {
       setExamSyllabi(loadAllExamSyllabi(user?.id ?? null));
       setDueReviews(getDueReviewItems(user?.id ?? null));
       setBreakMap(loadDailyBreakMap(user?.id ?? null));
-      setBreakTypeMap(loadDailyBreakTypeMap(user?.id ?? null));
-      if (typeof window !== "undefined") {
-        const storedReminder = Number(
-          window.localStorage.getItem(BREAK_REMINDER_MINS_KEY)
-        );
-        if (
-          Number.isFinite(storedReminder) &&
-          BREAK_REMINDER_OPTIONS.includes(
-            storedReminder as (typeof BREAK_REMINDER_OPTIONS)[number]
-          )
-        ) {
-          setBreakReminderMinutes(storedReminder);
-        }
-      }
 
       const searchParams =
         typeof window !== "undefined"
@@ -1310,10 +1277,6 @@ export default function TimerPage() {
 
       const savedBreak = loadActiveBreak(user?.id ?? null);
       if (savedBreak) {
-        const restoredType = savedBreak.breakType ?? "rest";
-        const restoredCustom = savedBreak.customLabel ?? "";
-        setSelectedBreakType(restoredType);
-        setCustomBreakLabel(restoredCustom);
         setActiveBreakStartedAtMs(savedBreak.startedAtMs);
         setActiveBreakAutoResume(savedBreak.autoResumeStudy);
         setActiveBreakElapsedSeconds(
@@ -1321,7 +1284,7 @@ export default function TimerPage() {
         );
         if (user) {
           void broadcastLiveStatus(
-            encodeLiveBreakStatus(restoredType, restoredCustom),
+            LIVE_BREAK_STATUS_TOKEN,
             savedBreak.startedAtMs
           );
         }
@@ -1339,17 +1302,15 @@ export default function TimerPage() {
           setAccumulatedMs(restoredElapsedMs);
           setStartedAt(null);
         }
-        setSelectedBreakType("rest");
         setActiveBreakStartedAtMs(nowBreak);
         setActiveBreakAutoResume(restoredIsRunning);
         setActiveBreakElapsedSeconds(0);
         saveActiveBreak(user?.id ?? null, {
           startedAtMs: nowBreak,
           autoResumeStudy: restoredIsRunning,
-          breakType: "rest",
         });
         if (user) {
-          void broadcastLiveStatus(encodeLiveBreakStatus("rest"), nowBreak);
+          void broadcastLiveStatus(LIVE_BREAK_STATUS_TOKEN, nowBreak);
         }
       }
 
@@ -2288,7 +2249,6 @@ export default function TimerPage() {
     if (typeof window === "undefined") return;
     const syncBreaks = () => {
       setBreakMap(loadDailyBreakMap(currentUserIdRef.current));
-      setBreakTypeMap(loadDailyBreakTypeMap(currentUserIdRef.current));
       const latestActiveBreak = loadActiveBreak(currentUserIdRef.current);
       if (!latestActiveBreak) {
         setActiveBreakStartedAtMs(null);
@@ -2324,24 +2284,9 @@ export default function TimerPage() {
     };
   }, [activeBreakStartedAtMs]);
 
-  const startTrackedBreak = (
-    breakTypeArg?: BreakTypeId,
-    customArg?: string
-  ) => {
+  const startTrackedBreak = () => {
     if (activeBreakStartedAtMs !== null) return;
     primeAudioEngine();
-    const targetType = breakTypeArg ?? selectedBreakType;
-    const targetCustom = customArg ?? customBreakLabel;
-    const resolvedType: BreakTypeId =
-      targetType === "custom" && !targetCustom.trim() ? "rest" : targetType;
-    const cleanCustom =
-      resolvedType === "custom" ? targetCustom.trim().slice(0, 24) : null;
-    setSelectedBreakType(resolvedType);
-    if (resolvedType !== "custom") {
-      setCustomBreakLabel("");
-    }
-    setShowBreakPicker(false);
-
     const wasRunningStudy =
       startedAt !== null && !(timerMode === "pomodoro" && pomodoroPhase === "break");
     if (startedAt !== null) {
@@ -2350,52 +2295,15 @@ export default function TimerPage() {
     triggerHaptic("light");
     playSubtleCue("break_start");
     const now = getNowMs();
-    const token = encodeLiveBreakStatus(resolvedType, cleanCustom);
-    const parsedBreak = parseLiveBreakStatus(token);
     setActiveBreakStartedAtMs(now);
     setActiveBreakAutoResume(wasRunningStudy);
     setActiveBreakElapsedSeconds(0);
     saveActiveBreak(currentUserIdRef.current, {
       startedAtMs: now,
       autoResumeStudy: wasRunningStudy,
-      breakType: resolvedType,
-      customLabel: cleanCustom,
     });
-    if (breakReminderMinutes > 0) {
-      startBreakAlarm({
-        durationMinutes: breakReminderMinutes,
-        subject: selectedSubject || "Study",
-        subjectColor: selectedColor,
-      });
-    }
-    setStatusBanner(
-      `${parsedBreak.emoji} ${parsedBreak.label} started — your break time is being tracked.`
-    );
-    void broadcastLiveStatus(token, now);
-  };
-
-  const switchActiveBreakType = (
-    nextType: BreakTypeId,
-    nextCustom?: string
-  ) => {
-    if (activeBreakStartedAtMs === null) return;
-    const targetCustom = nextCustom ?? customBreakLabel;
-    const resolvedType: BreakTypeId =
-      nextType === "custom" && !targetCustom.trim() ? "rest" : nextType;
-    const cleanCustom =
-      resolvedType === "custom" ? targetCustom.trim().slice(0, 24) : null;
-    setSelectedBreakType(resolvedType);
-    triggerHaptic("light");
-    const token = encodeLiveBreakStatus(resolvedType, cleanCustom);
-    const parsedBreak = parseLiveBreakStatus(token);
-    saveActiveBreak(currentUserIdRef.current, {
-      startedAtMs: activeBreakStartedAtMs,
-      autoResumeStudy: activeBreakAutoResume,
-      breakType: resolvedType,
-      customLabel: cleanCustom,
-    });
-    setStatusBanner(`${parsedBreak.emoji} Switched to ${parsedBreak.label}.`);
-    void broadcastLiveStatus(token, activeBreakStartedAtMs);
+    setStatusBanner("☕ On Break — your break time is being tracked.");
+    void broadcastLiveStatus(LIVE_BREAK_STATUS_TOKEN, now);
   };
 
   const endTrackedBreak = (resumeStudy: boolean) => {
@@ -2404,9 +2312,6 @@ export default function TimerPage() {
     const elapsedSecs = Math.max(
       0,
       Math.floor((getNowMs() - activeBreakStartedAtMs) / 1000)
-    );
-    const finishedBreak = parseLiveBreakStatus(
-      encodeLiveBreakStatus(selectedBreakType, customBreakLabel)
     );
     setActiveBreakStartedAtMs(null);
     setActiveBreakElapsedSeconds(0);
@@ -2418,16 +2323,10 @@ export default function TimerPage() {
     setStatusBanner("");
 
     if (elapsedSecs >= 5) {
-      const nextMap = recordBreakSeconds(
-        currentUserIdRef.current,
-        elapsedSecs,
-        new Date(),
-        { breakType: selectedBreakType, customLabel: customBreakLabel }
-      );
+      const nextMap = recordBreakSeconds(currentUserIdRef.current, elapsedSecs);
       setBreakMap(nextMap);
-      setBreakTypeMap(loadDailyBreakTypeMap(currentUserIdRef.current));
       toast.success(
-        `${finishedBreak.emoji} ${finishedBreak.label} logged!`,
+        "☕ Break logged!",
         `${formatReportDuration(elapsedSecs)} added to today's break time.`
       );
     }
@@ -3343,9 +3242,6 @@ export default function TimerPage() {
 
   const isBreakPhase = timerMode === "pomodoro" && pomodoroPhase === "break";
   const isOnTrackedBreak = activeBreakStartedAtMs !== null;
-  const activeBreakInfo = parseLiveBreakStatus(
-    encodeLiveBreakStatus(selectedBreakType, customBreakLabel)
-  );
   const breakSummary = getBreakSummary(breakMap);
   const todayBreakSeconds =
     breakSummary.todaySeconds +
@@ -4756,7 +4652,7 @@ export default function TimerPage() {
         {isOnTrackedBreak ? (
           <div className="py-8 text-center sm:py-10">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-400/35 bg-blue-500/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-blue-200">
-              {activeBreakInfo.emoji} {activeBreakInfo.label} &middot; Tracked
+              ☕ On Break &middot; Tracked
             </span>
 
             <p className="mt-5 font-mono text-5xl font-bold tracking-tight text-blue-300 tabular-nums sm:text-7xl">
@@ -4770,25 +4666,6 @@ export default function TimerPage() {
               </span>{" "}
               on break today
             </p>
-
-            {/* Switch break specification mid-break */}
-            <div className="mt-3.5 flex flex-wrap items-center justify-center gap-1.5">
-              {BREAK_TYPE_PRESETS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => switchActiveBreakType(opt.id)}
-                  className={`inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition ${
-                    selectedBreakType === opt.id
-                      ? "border-blue-400/60 bg-blue-500/20 text-blue-100"
-                      : "border-white/10 bg-[#09090b] text-white/60 hover:text-white"
-                  }`}
-                >
-                  <span aria-hidden="true">{opt.emoji}</span>
-                  <span>{opt.shortLabel}</span>
-                </button>
-              ))}
-            </div>
 
             <p className="mx-auto mt-4 max-w-md rounded-xl border border-blue-400/20 bg-blue-500/[0.06] px-3.5 py-2.5 text-xs text-blue-100/85">
               🌿 {MICRO_BREAK_TIPS[completedPomodoros % MICRO_BREAK_TIPS.length]}
@@ -5166,12 +5043,8 @@ export default function TimerPage() {
           {!isBreakPhase && (
             <button
               type="button"
-              onClick={() => setShowBreakPicker((prev) => !prev)}
-              className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition ${
-                showBreakPicker
-                  ? "border-blue-400/60 bg-blue-500/22 text-blue-100"
-                  : "border-blue-400/35 bg-blue-500/12 text-blue-200 hover:bg-blue-500/22"
-              }`}
+              onClick={startTrackedBreak}
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border border-blue-400/35 bg-blue-500/12 px-3 text-xs font-semibold text-blue-200 transition hover:bg-blue-500/22"
             >
               <span aria-hidden="true">☕</span>
               <span>Take a Break</span>
@@ -5179,123 +5052,11 @@ export default function TimerPage() {
           )}
         </div>
 
-        {!isBreakPhase && showBreakPicker && (
-          <div className="mx-auto mt-2.5 max-w-lg rounded-2xl border border-blue-400/25 bg-[#09090b]/95 p-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-blue-200">
-                Choose Break Type
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowBreakPicker(false)}
-                className="text-[11px] text-white/45 hover:text-white"
-              >
-                Cancel
-              </button>
-            </div>
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {BREAK_TYPE_PRESETS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => startTrackedBreak(opt.id)}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-blue-400/30 bg-blue-500/10 px-2.5 text-xs font-medium text-blue-100 transition hover:border-blue-400/60 hover:bg-blue-500/20"
-                >
-                  <span aria-hidden="true">{opt.emoji}</span>
-                  <span>{opt.label}</span>
-                </button>
-              ))}
-            </div>
-            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-2.5">
-              <span className="text-[11px] font-medium text-white/55">
-                🔔 Break Reminder
-              </span>
-              <div className="flex flex-wrap gap-1">
-                {BREAK_REMINDER_OPTIONS.map((mins) => {
-                  const selected = breakReminderMinutes === mins;
-                  return (
-                    <button
-                      key={mins}
-                      type="button"
-                      onClick={() => {
-                        setBreakReminderMinutes(mins);
-                        if (typeof window !== "undefined") {
-                          window.localStorage.setItem(
-                            BREAK_REMINDER_MINS_KEY,
-                            String(mins)
-                          );
-                        }
-                      }}
-                      className={`h-6 rounded-lg border px-2 text-[11px] font-medium transition ${
-                        selected
-                          ? "border-blue-400/60 bg-blue-500/25 text-blue-100"
-                          : "border-white/10 bg-[#111113] text-white/55 hover:text-white"
-                      }`}
-                    >
-                      {mins === 0 ? "Off" : `${mins}m`}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!customBreakLabel.trim()) return;
-                startTrackedBreak("custom", customBreakLabel);
-              }}
-              className="mt-2 flex items-center gap-1.5"
-            >
-              <input
-                type="text"
-                value={customBreakLabel}
-                onChange={(e) => setCustomBreakLabel(e.target.value)}
-                maxLength={24}
-                placeholder="Or custom break (e.g. Nap, Stretch, Prayer)..."
-                className="h-8 min-w-0 flex-1 rounded-xl border border-white/12 bg-[#111113] px-2.5 text-xs text-white placeholder-white/35 outline-none focus:border-blue-400/50"
-              />
-              <button
-                type="submit"
-                disabled={!customBreakLabel.trim()}
-                className="h-8 shrink-0 rounded-xl bg-blue-400 px-3 text-xs font-semibold text-black transition hover:bg-blue-300 disabled:opacity-40"
-              >
-                Start
-              </button>
-            </form>
-          </div>
-        )}
-
-        {todayBreakSeconds > 0 &&
-          breakTypeMap[todayDayKey] &&
-          Object.keys(breakTypeMap[todayDayKey]).length > 0 && (
-            <div className="mx-auto mt-2 flex max-w-lg flex-wrap items-center gap-1.5 px-1">
-              {Object.entries(breakTypeMap[todayDayKey]).map(([typeKey, secs]) => {
-                const token = typeKey.startsWith("custom:")
-                  ? `${LIVE_BREAK_STATUS_TOKEN}:${typeKey}`
-                  : `${LIVE_BREAK_STATUS_TOKEN}:${typeKey}`;
-                const info = parseLiveBreakStatus(token);
-                return (
-                  <span
-                    key={typeKey}
-                    className="inline-flex items-center gap-1 rounded-full border border-blue-500/20 bg-blue-500/[0.06] px-2 py-0.5 text-[10px] text-blue-200/85 tabular-nums"
-                  >
-                    <span aria-hidden="true">{info.emoji}</span>
-                    <span>
-                      {info.shortLabel}: {formatReportDuration(secs)}
-                    </span>
-                  </span>
-                );
-              })}
-            </div>
-          )}
-
         <StudyRewardsCard
           userId={currentUserId}
           studiedSecondsToday={todayStudyTotalSeconds}
           variant="compact"
         />
-
-        <TimerMicroChecklist userId={currentUserId} subject={selectedSubject} />
           </>
         )}
 

@@ -15,7 +15,7 @@ import { ProBadge } from "@/components/pro-gate-badge";
 import { useEffectsDisabled } from "@/components/use-effects-disabled";
 import UserAvatar from "@/components/user-avatar";
 import {
-  encodeLiveBreakStatus,
+  LIVE_BREAK_STATUS_TOKEN,
   isLiveBreakStatus,
   loadActiveBreak,
   parseLiveBreakStatus,
@@ -870,10 +870,7 @@ export default function FriendsPage() {
 
       const localActiveBreak = loadActiveBreak(userId);
       const encodedLocalBreak = localActiveBreak
-        ? encodeLiveBreakStatus(
-            localActiveBreak.breakType,
-            localActiveBreak.customLabel
-          )
+        ? LIVE_BREAK_STATUS_TOKEN
         : null;
       const effectiveMySubject =
         myProfile?.studying_subject ?? encodedLocalBreak;
