@@ -134,9 +134,9 @@ function CommandPaletteContent({ onClose }: { onClose: () => void }) {
       {
         id: "nav_invite",
         label: "Invite & Free Pro Rewards",
-        subtitle: "Activate free Pro month, invite friends & Golden STUDY1 coupon",
+        subtitle: "Activate free Pro month, invite friends & Golden $1/mo reward",
         icon: "🎁",
-        keywords: "invite referral free month trial coupon study1 golden",
+        keywords: "invite referral free month trial coupon golden reward",
         action: () => go("/invite"),
       },
       {
