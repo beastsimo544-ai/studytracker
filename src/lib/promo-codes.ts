@@ -262,6 +262,11 @@ export interface AdminUserDirectoryRow {
   studying_subject: string | null;
   studying_started_at: string | null;
   total_study_seconds: number;
+  sessions_count?: number;
+  last_session_at?: string | null;
+  friends_count?: number;
+  sent_requests_count?: number;
+  received_requests_count?: number;
 }
 
 export async function adminListAllUsers(

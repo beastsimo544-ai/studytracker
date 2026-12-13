@@ -8,6 +8,10 @@ import UserAvatar from "@/components/user-avatar";
 import { dispatchBillingUpdated, isProfileRowPro } from "@/lib/billing";
 import { formatCountryBadge } from "@/lib/country-format";
 import {
+  adminGetPlatformMetrics,
+  type OwnerPlatformMetrics,
+} from "@/lib/owner-insights";
+import {
   adminCreatePromoCode,
   adminGiftProToUser,
   adminListAllUsers,
@@ -64,6 +68,11 @@ export default function OwnerGiftPanel({ userId }: { userId: string }) {
   const [isLoadingDirectory, setIsLoadingDirectory] = useState(true);
   const [directorySchemaMissing, setDirectorySchemaMissing] = useState(false);
 
+  // Platform KPI metrics (Owner Only)
+  const [platformMetrics, setPlatformMetrics] =
+    useState<OwnerPlatformMetrics | null>(null);
+  const [isLoadingMetrics, setIsLoadingMetrics] = useState(true);
+
   const loadCodes = useCallback(async () => {
     setIsLoadingCodes(true);
     const res = await adminListPromoCodes();
@@ -85,18 +94,31 @@ export default function OwnerGiftPanel({ userId }: { userId: string }) {
     setIsLoadingDirectory(false);
   }, []);
 
+  const loadPlatformMetrics = useCallback(async () => {
+    setIsLoadingMetrics(true);
+    const res = await adminGetPlatformMetrics();
+    if (res.ok && res.metrics) {
+      setPlatformMetrics(res.metrics);
+    }
+    setIsLoadingMetrics(false);
+  }, []);
+
   useEffect(() => {
     let active = true;
     const init = async () => {
       await Promise.resolve();
       if (!active) return;
-      await Promise.all([loadCodes(), loadDirectory("")]);
+      await Promise.all([
+        loadCodes(),
+        loadDirectory(""),
+        loadPlatformMetrics(),
+      ]);
     };
     void init();
     return () => {
       active = false;
     };
-  }, [loadCodes, loadDirectory, userId]);
+  }, [loadCodes, loadDirectory, loadPlatformMetrics, userId]);
 
   const handleGiftUser = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -212,11 +234,118 @@ export default function OwnerGiftPanel({ userId }: { userId: string }) {
           onClick={() => {
             void loadCodes();
             void loadDirectory(userSearch);
+            void loadPlatformMetrics();
           }}
           className="h-8 rounded-lg border border-white/15 bg-[#09090b] px-3 text-xs font-medium text-white/80 transition hover:border-white/30 hover:text-white"
         >
           Refresh
         </button>
+      </div>
+
+      {/* 0. Platform Metrics (Owner Only) */}
+      <div className="mt-4 rounded-xl border border-white/[0.08] bg-[#09090b] p-3.5 sm:p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs font-semibold text-white">
+            📊 Platform Metrics (Owner Only)
+          </p>
+          <span className="text-[10px] font-medium text-amber-200/80">
+            Live DB overview
+          </span>
+        </div>
+
+        {isLoadingMetrics ? (
+          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+            <div className="h-14 animate-pulse rounded-lg bg-white/[0.04]" />
+            <div className="h-14 animate-pulse rounded-lg bg-white/[0.04]" />
+            <div className="h-14 animate-pulse rounded-lg bg-white/[0.04]" />
+            <div className="h-14 animate-pulse rounded-lg bg-white/[0.04]" />
+            <div className="h-14 animate-pulse rounded-lg bg-white/[0.04]" />
+            <div className="h-14 animate-pulse rounded-lg bg-white/[0.04]" />
+          </div>
+        ) : !platformMetrics ? (
+          <p className="mt-2.5 text-xs text-white/45">
+            Run <span className="font-mono text-amber-200">20261213_owner_user_insights.sql</span> to view platform metrics &amp; social graph counts.
+          </p>
+        ) : (
+          <>
+            <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+              <div className="rounded-lg border border-white/[0.07] bg-[#111113] p-2.5">
+                <p className="text-[10px] text-white/45">Total Users</p>
+                <p className="mt-0.5 font-mono text-sm font-bold text-white tabular-nums">
+                  {platformMetrics.total_users}
+                </p>
+                <p className="text-[10px] text-emerald-300/85 tabular-nums">
+                  +{platformMetrics.new_users_7d} in 7d
+                </p>
+              </div>
+              <div className="rounded-lg border border-white/[0.07] bg-[#111113] p-2.5">
+                <p className="text-[10px] text-white/45">Active Users</p>
+                <p className="mt-0.5 font-mono text-sm font-bold text-emerald-300 tabular-nums">
+                  {platformMetrics.active_users_24h} (24h)
+                </p>
+                <p className="text-[10px] text-white/50 tabular-nums">
+                  {platformMetrics.active_users_7d} in 7d
+                </p>
+              </div>
+              <div className="rounded-lg border border-white/[0.07] bg-[#111113] p-2.5">
+                <p className="text-[10px] text-white/45">Pro &amp; Trials</p>
+                <p className="mt-0.5 font-mono text-sm font-bold text-amber-300 tabular-nums">
+                  {platformMetrics.pro_users} Pro
+                </p>
+                <p className="text-[10px] text-white/50 tabular-nums">
+                  {platformMetrics.free_trial_users} trials claimed
+                </p>
+              </div>
+              <div className="rounded-lg border border-white/[0.07] bg-[#111113] p-2.5">
+                <p className="text-[10px] text-white/45">Total Studied</p>
+                <p className="mt-0.5 font-mono text-sm font-bold text-white tabular-nums">
+                  {Math.floor(platformMetrics.total_study_seconds / 3600)}h
+                </p>
+                <p className="text-[10px] text-white/50 tabular-nums">
+                  {platformMetrics.total_sessions} sessions
+                </p>
+              </div>
+              <div className="rounded-lg border border-white/[0.07] bg-[#111113] p-2.5">
+                <p className="text-[10px] text-white/45">Friendships</p>
+                <p className="mt-0.5 font-mono text-sm font-bold text-sky-300 tabular-nums">
+                  {platformMetrics.accepted_friendships} active
+                </p>
+                <p className="text-[10px] text-white/50 tabular-nums">
+                  {platformMetrics.pending_friend_requests} pending reqs
+                </p>
+              </div>
+              <div className="rounded-lg border border-white/[0.07] bg-[#111113] p-2.5">
+                <p className="text-[10px] text-white/45">Invite Referrals</p>
+                <p className="mt-0.5 font-mono text-sm font-bold text-white tabular-nums">
+                  {platformMetrics.completed_referrals}/{platformMetrics.total_referrals}
+                </p>
+                <p className="text-[10px] text-white/50 tabular-nums">
+                  {platformMetrics.pending_referrals} in progress
+                </p>
+              </div>
+            </div>
+
+            {platformMetrics.top_countries.length > 0 && (
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                <span className="text-[10px] text-white/45">Top countries:</span>
+                {platformMetrics.top_countries.map((c) => {
+                  const badge = formatCountryBadge(c.country_code);
+                  if (!badge) return null;
+                  return (
+                    <span
+                      key={c.country_code}
+                      className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-[#111113] px-2 py-0.5 text-[10px] text-white/75 tabular-nums"
+                    >
+                      <span aria-hidden="true">{badge.flag}</span>
+                      <span>{badge.name}</span>
+                      <span className="font-mono text-white/50">({c.users_count})</span>
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+          </>
+        )}
       </div>
 
       {/* 1. Direct Gift to User */}
@@ -531,8 +660,25 @@ export default function OwnerGiftPanel({ userId }: { userId: string }) {
                           </span>
                         )}
                       </div>
-                      <p className="mt-0.5 text-[11px] text-white/45 tabular-nums">
-                        {formatDirectoryStudyTime(u.total_study_seconds)} studied total
+                      <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-white/45 tabular-nums">
+                        <span>
+                          {formatDirectoryStudyTime(u.total_study_seconds)} studied total
+                        </span>
+                        {typeof u.sessions_count === "number" && (
+                          <span>&middot; {u.sessions_count} sessions</span>
+                        )}
+                        {typeof u.friends_count === "number" && (
+                          <span className="text-emerald-300/80">
+                            &middot; 👥 {u.friends_count} {u.friends_count === 1 ? "friend" : "friends"}
+                          </span>
+                        )}
+                        {((u.sent_requests_count ?? 0) > 0 ||
+                          (u.received_requests_count ?? 0) > 0) && (
+                          <span className="text-amber-300/85">
+                            &middot; ↑{u.sent_requests_count ?? 0} sent / ↓
+                            {u.received_requests_count ?? 0} received
+                          </span>
+                        )}
                       </p>
                     </div>
                   </div>

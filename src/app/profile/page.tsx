@@ -36,6 +36,10 @@ const StudyHoursByDayChart = dynamic(
   () => import("@/components/study-hours-by-day-chart"),
   { ssr: false }
 );
+const OwnerUserInsightsCard = dynamic(
+  () => import("@/components/owner-user-insights-card"),
+  { ssr: false }
+);
 import { useEffectsDisabled } from "@/components/use-effects-disabled";
 import UserAvatar from "@/components/user-avatar";
 import { evaluateAchievements } from "@/lib/achievements";
@@ -1736,6 +1740,10 @@ function ProfilePageContent() {
           </div>
         )}
       </section>
+
+      {viewerIsAdmin && profile && (
+        <OwnerUserInsightsCard targetUserId={profile.user_id} />
+      )}
 
       {canViewStats && (
         <>
