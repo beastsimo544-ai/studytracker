@@ -119,6 +119,14 @@ import {
 } from "@/lib/study-presets";
 import { getStudyDayStartDate } from "@/lib/session-report";
 import { resolveSubjectColor } from "@/lib/subject-colors";
+import {
+  clampTrackedBreakSeconds,
+  computeTrimmedSessionState,
+  evaluateUnattendedTimer,
+  LONG_SESSION_CONFIRM_SECONDS,
+  MAX_SINGLE_SESSION_SECONDS,
+  MAX_TRACKED_BREAK_SECONDS,
+} from "@/lib/forgotten-timer";
 import { sanitizeMultilineText, sanitizeText } from "@/lib/sanitize";
 import { getFastSessionUser, supabase } from "@/lib/supabase";
 import {
@@ -550,9 +558,22 @@ export default function TimerPage() {
   const [idlePrompt, setIdlePrompt] = useState<{ idleSeconds: number } | null>(
     null
   );
+  const [lastCheckInAt, setLastCheckInAt] = useState<number | null>(null);
+  const [checkInSecondsLeft, setCheckInSecondsLeft] = useState<number | null>(
+    null
+  );
+  const [sessionGuardModal, setSessionGuardModal] = useState<{
+    reason: "auto_paused" | "long_session";
+    rawTotalSeconds: number;
+    unattendedSeconds: number;
+  } | null>(null);
+  const [guardKeepHours, setGuardKeepHours] = useState(1);
+  const [guardKeepMinutes, setGuardKeepMinutes] = useState(0);
 
   const isSavingRef = useRef(false);
   const lastActivityAtRef = useRef<number>(0);
+  const lastCheckInAtRef = useRef<number | null>(null);
+  const checkInCueShownRef = useRef(false);
   const pipWindowRef = useRef<Window | null>(null);
   const longestPriorSessionSecondsRef = useRef(0);
   const autoCompletingRef = useRef(false);
@@ -1110,6 +1131,28 @@ export default function TimerPage() {
     [applyTaskState]
   );
 
+  const openSessionGuardModal = useCallback(
+    (params: {
+      reason: "auto_paused" | "long_session";
+      rawTotalSeconds: number;
+      unattendedSeconds: number;
+      suggestedKeepSeconds: number;
+    }) => {
+      const clampedKeep = Math.min(
+        MAX_SINGLE_SESSION_SECONDS,
+        Math.max(60, Math.round(params.suggestedKeepSeconds))
+      );
+      setGuardKeepHours(Math.floor(clampedKeep / 3600));
+      setGuardKeepMinutes(Math.floor((clampedKeep % 3600) / 60));
+      setSessionGuardModal({
+        reason: params.reason,
+        rawTotalSeconds: params.rawTotalSeconds,
+        unattendedSeconds: params.unattendedSeconds,
+      });
+    },
+    []
+  );
+
   // Restore unfinished timer and load subjects on mount
   useEffect(() => {
     const initTimerAndSubjects = async () => {
@@ -1159,11 +1202,15 @@ export default function TimerPage() {
           const parsedTimer = JSON.parse(savedTimer);
           savedSubject = parsedTimer.selectedSubject ?? "";
 
+          let restoredMode: TimerMode = "stopwatch";
+          let restoredPhase: PomodoroPhase = "focus";
+
           if (
             parsedTimer.timerMode === "pomodoro" ||
             parsedTimer.timerMode === "stopwatch" ||
             parsedTimer.timerMode === "target"
           ) {
+            restoredMode = parsedTimer.timerMode;
             setTimerMode(parsedTimer.timerMode);
           }
           if (
@@ -1181,6 +1228,7 @@ export default function TimerPage() {
             parsedTimer.pomodoroPhase === "focus" ||
             parsedTimer.pomodoroPhase === "break"
           ) {
+            restoredPhase = parsedTimer.pomodoroPhase;
             setPomodoroPhase(parsedTimer.pomodoroPhase);
           }
           if (typeof parsedTimer.focusMinutes === "number") {
@@ -1201,27 +1249,24 @@ export default function TimerPage() {
           }
 
           if (typeof parsedTimer.accumulatedMs === "number") {
-            const restoredAcc = Math.max(0, parsedTimer.accumulatedMs);
-            const restoredStart =
+            const nowRestore = Date.now();
+            const restoredAccBeforeOpen = Math.max(0, parsedTimer.accumulatedMs);
+            let restoredAcc = restoredAccBeforeOpen;
+            let restoredStart =
               parsedTimer.isRunning &&
               typeof parsedTimer.startedAt === "number"
                 ? parsedTimer.startedAt
                 : null;
             const totalMs =
               restoredAcc +
-              (restoredStart ? Math.max(0, Date.now() - restoredStart) : 0);
+              (restoredStart ? Math.max(0, nowRestore - restoredStart) : 0);
 
             hasSavedProgress = Boolean(restoredStart) || restoredAcc > 0;
-            if (restoredStart) {
-              restoredIsRunning = true;
-              restoredElapsedMs = totalMs;
-              restoredRunningStart = restoredStart;
-            }
             const restoredSessionStart =
               typeof parsedTimer.sessionStartedAt === "number"
                 ? parsedTimer.sessionStartedAt
                 : hasSavedProgress
-                  ? (restoredStart ?? Date.now()) - restoredAcc
+                  ? (restoredStart ?? nowRestore) - restoredAcc
                   : null;
             const parsedSegments = sanitizeStudySegments(
               parsedTimer.studySegments
@@ -1237,6 +1282,58 @@ export default function TimerPage() {
                       },
                     ]
                   : [];
+
+            if (restoredStart !== null) {
+              const restoredCheckIn =
+                typeof parsedTimer.lastCheckInAt === "number"
+                  ? parsedTimer.lastCheckInAt
+                  : restoredStart;
+              const evalOnLoad = evaluateUnattendedTimer({
+                timerMode: restoredMode,
+                pomodoroPhase: restoredPhase,
+                startedAt: restoredStart,
+                lastCheckInAt: restoredCheckIn,
+                nowMs: nowRestore,
+              });
+
+              if (evalOnLoad.status === "auto_pause") {
+                if (nowRestore > restoredStart) {
+                  restoredSegments.push({
+                    startMs: restoredStart,
+                    endMs: nowRestore,
+                  });
+                }
+                restoredAcc = totalMs;
+                restoredStart = null;
+                restoredIsRunning = false;
+                lastCheckInAtRef.current = null;
+                setLastCheckInAt(null);
+                const rawSecs = Math.floor(totalMs / 1000);
+                const suggestedSecs =
+                  restoredAccBeforeOpen >= 60_000
+                    ? Math.floor(restoredAccBeforeOpen / 1000)
+                    : Math.min(rawSecs, 3600);
+                openSessionGuardModal({
+                  reason: "auto_paused",
+                  rawTotalSeconds: rawSecs,
+                  unattendedSeconds: evalOnLoad.unattendedSeconds,
+                  suggestedKeepSeconds: suggestedSecs,
+                });
+                void clearOngoingTimerNotification();
+                void broadcastLiveStatus(null);
+              } else {
+                restoredIsRunning = true;
+                restoredElapsedMs = totalMs;
+                restoredRunningStart = restoredStart;
+                lastCheckInAtRef.current = restoredCheckIn;
+                setLastCheckInAt(restoredCheckIn);
+                if (evalOnLoad.status === "check_in") {
+                  setCheckInSecondsLeft(evalOnLoad.secondsUntilAutoPause);
+                  checkInCueShownRef.current = true;
+                }
+              }
+            }
+
             sessionStartedAtRef.current = restoredSessionStart;
             setSessionStartedAt(restoredSessionStart);
             studySegmentsRef.current = restoredSegments;
@@ -1329,16 +1426,32 @@ export default function TimerPage() {
 
       const savedBreak = loadActiveBreak(user?.id ?? null);
       if (savedBreak) {
-        setActiveBreakStartedAtMs(savedBreak.startedAtMs);
-        setActiveBreakAutoResume(savedBreak.autoResumeStudy);
-        setActiveBreakElapsedSeconds(
-          Math.max(0, Math.floor((Date.now() - savedBreak.startedAtMs) / 1000))
+        const savedBreakElapsed = Math.max(
+          0,
+          Math.floor((Date.now() - savedBreak.startedAtMs) / 1000)
         );
-        if (user) {
-          void broadcastLiveStatus(
-            LIVE_BREAK_STATUS_TOKEN,
-            savedBreak.startedAtMs
+        if (savedBreakElapsed >= MAX_TRACKED_BREAK_SECONDS) {
+          setBreakMap(
+            recordBreakSeconds(user?.id ?? null, MAX_TRACKED_BREAK_SECONDS)
           );
+          saveActiveBreak(user?.id ?? null, null);
+          if (user) {
+            void broadcastLiveStatus(null);
+          }
+          toast.info(
+            "☕ Forgotten break capped at 2h",
+            "Overnight breaks are automatically closed at 2h so stats stay accurate."
+          );
+        } else {
+          setActiveBreakStartedAtMs(savedBreak.startedAtMs);
+          setActiveBreakAutoResume(savedBreak.autoResumeStudy);
+          setActiveBreakElapsedSeconds(savedBreakElapsed);
+          if (user) {
+            void broadcastLiveStatus(
+              LIVE_BREAK_STATUS_TOKEN,
+              savedBreak.startedAtMs
+            );
+          }
         }
       } else if (searchParams?.get("break") === "1") {
         const nowBreak = Date.now();
@@ -1613,8 +1726,10 @@ export default function TimerPage() {
   }, [
     applyTaskState,
     broadcastLiveStatus,
+    openSessionGuardModal,
     reconcileTasksWithUser,
     selectSubjectAndRemember,
+    toast,
   ]);
 
   // Pull fresh tasks when returning to tab or resuming mobile app
@@ -1698,6 +1813,7 @@ export default function TimerPage() {
         completedPomodoros,
         accumulatedMs,
         startedAt,
+        lastCheckInAt,
         sessionStartedAt,
         studySegments,
         isRunning: startedAt !== null,
@@ -1717,6 +1833,7 @@ export default function TimerPage() {
     completedPomodoros,
     accumulatedMs,
     startedAt,
+    lastCheckInAt,
     sessionStartedAt,
     studySegments,
     selectedSubject,
@@ -2070,12 +2187,65 @@ export default function TimerPage() {
     let lastSec = -1;
 
     const syncElapsed = () => {
-      const totalMs = accumulatedMs + Math.max(0, Date.now() - startedAt);
+      const nowTick = Date.now();
+      const totalMs = accumulatedMs + Math.max(0, nowTick - startedAt);
       const elapsedSecs = Math.floor(totalMs / 1000);
 
       if (timerMode === "pomodoro" && elapsedSecs >= targetPomodoroSeconds) {
         completePomodoroBlock(targetPomodoroSeconds);
         return;
+      }
+
+      if (timerMode !== "pomodoro") {
+        const evalRes = evaluateUnattendedTimer({
+          timerMode,
+          pomodoroPhase,
+          startedAt,
+          lastCheckInAt: lastCheckInAtRef.current,
+          nowMs: nowTick,
+        });
+        if (evalRes.status === "auto_pause") {
+          setCheckInSecondsLeft(null);
+          checkInCueShownRef.current = false;
+          const nextSegs = [...studySegmentsRef.current];
+          if (nowTick > startedAt) {
+            nextSegs.push({ startMs: startedAt, endMs: nowTick });
+          }
+          studySegmentsRef.current = nextSegs;
+          setStudySegments(nextSegs);
+          setAccumulatedMs(totalMs);
+          startedAtRef.current = null;
+          setStartedAt(null);
+          lastCheckInAtRef.current = null;
+          setLastCheckInAt(null);
+          setSeconds(elapsedSecs);
+          clearOngoingTimerNotification();
+          cancelPomodoroFinishNotification();
+          void broadcastLiveStatus(null);
+          triggerHaptic("warning");
+          playSubtleCue("stop");
+          openSessionGuardModal({
+            reason: "auto_paused",
+            rawTotalSeconds: elapsedSecs,
+            unattendedSeconds: evalRes.unattendedSeconds,
+            suggestedKeepSeconds:
+              accumulatedMs >= 60_000
+                ? Math.floor(accumulatedMs / 1000)
+                : Math.min(elapsedSecs, 3600),
+          });
+          return;
+        }
+        if (evalRes.status === "check_in") {
+          setCheckInSecondsLeft(evalRes.secondsUntilAutoPause);
+          if (!checkInCueShownRef.current) {
+            checkInCueShownRef.current = true;
+            triggerHaptic("warning");
+            playSubtleCue("break_start");
+          }
+        } else {
+          setCheckInSecondsLeft(null);
+          checkInCueShownRef.current = false;
+        }
       }
 
       if (elapsedSecs === lastSec) return;
@@ -2097,8 +2267,11 @@ export default function TimerPage() {
     startedAt,
     accumulatedMs,
     timerMode,
+    pomodoroPhase,
     targetPomodoroSeconds,
     completePomodoroBlock,
+    broadcastLiveStatus,
+    openSessionGuardModal,
   ]);
 
   useEffect(() => {
@@ -2176,6 +2349,11 @@ export default function TimerPage() {
       }
     }
     setTodayDayKey(toLocalDayKey(new Date(now)));
+    lastCheckInAtRef.current = now;
+    setLastCheckInAt(now);
+    setCheckInSecondsLeft(null);
+    checkInCueShownRef.current = false;
+    setSessionGuardModal(null);
     setStartedAt(now);
 
     if (isFreshFocusStart) {
@@ -2260,6 +2438,8 @@ export default function TimerPage() {
     setAccumulatedMs(totalMs);
     startedAtRef.current = null;
     setStartedAt(null);
+    setCheckInSecondsLeft(null);
+    checkInCueShownRef.current = false;
     setSeconds(Math.floor(totalMs / 1000));
     clearOngoingTimerNotification();
     cancelPomodoroFinishNotification();
@@ -2281,6 +2461,11 @@ export default function TimerPage() {
     setStartedAt(null);
     setAccumulatedMs(0);
     setSeconds(0);
+    lastCheckInAtRef.current = null;
+    setLastCheckInAt(null);
+    setCheckInSecondsLeft(null);
+    checkInCueShownRef.current = false;
+    setSessionGuardModal(null);
     setStatusBanner("");
     setIsResetConfirmOpen(false);
     targetGoalCelebratedRef.current = false;
@@ -2408,12 +2593,20 @@ export default function TimerPage() {
     setStatusBanner("");
 
     if (elapsedSecs >= 5) {
-      const nextMap = recordBreakSeconds(currentUserIdRef.current, elapsedSecs);
+      const { clampedSeconds, wasCapped } = clampTrackedBreakSeconds(elapsedSecs);
+      const nextMap = recordBreakSeconds(currentUserIdRef.current, clampedSeconds);
       setBreakMap(nextMap);
-      toast.success(
-        "☕ Break logged!",
-        `${formatReportDuration(elapsedSecs)} added to today's break time.`
-      );
+      if (wasCapped) {
+        toast.info(
+          "☕ Break capped at 2h",
+          "Forgotten breaks are automatically capped at 2h to keep your stats accurate."
+        );
+      } else {
+        toast.success(
+          "☕ Break logged!",
+          `${formatReportDuration(clampedSeconds)} added to today's break time.`
+        );
+      }
     }
 
     if (resumeStudy && selectedSubject) {
@@ -2437,16 +2630,37 @@ export default function TimerPage() {
     }
   };
 
-  const finishSession = async () => {
+  const finishSession = async (options?: {
+    skipLongConfirm?: boolean;
+    overrideSeconds?: number;
+    overrideSegments?: StudyTimeSegment[];
+  }) => {
     const finishNowSnapshot = getNowMs();
     const totalMs =
       accumulatedMs +
       (startedAt !== null ? Math.max(0, finishNowSnapshot - startedAt) : 0);
-    const finalSeconds = Math.floor(totalMs / 1000);
+    const rawFinalSeconds =
+      typeof options?.overrideSeconds === "number"
+        ? options.overrideSeconds
+        : Math.floor(totalMs / 1000);
+    const finalSeconds = Math.min(rawFinalSeconds, MAX_SINGLE_SESSION_SECONDS);
 
     if (finalSeconds === 0 || !selectedSubject) return;
     if (timerMode === "pomodoro" && pomodoroPhase === "break") {
       skipBreak();
+      return;
+    }
+
+    if (!options?.skipLongConfirm && finalSeconds >= LONG_SESSION_CONFIRM_SECONDS) {
+      if (startedAt !== null) {
+        pauseTimerInternal(false);
+      }
+      openSessionGuardModal({
+        reason: "long_session",
+        rawTotalSeconds: finalSeconds,
+        unattendedSeconds: 0,
+        suggestedKeepSeconds: finalSeconds,
+      });
       return;
     }
 
@@ -2464,14 +2678,23 @@ export default function TimerPage() {
     const finishedPomodoroMinutes =
       timerMode === "pomodoro" ? focusMinutes : undefined;
 
-    const combinedSegments = [...studySegmentsRef.current];
-    if (startedAt !== null && finishNowSnapshot > startedAt) {
-      combinedSegments.push({ startMs: startedAt, endMs: finishNowSnapshot });
-    }
+    const combinedSegments =
+      options?.overrideSegments ??
+      (() => {
+        const segs = [...studySegmentsRef.current];
+        if (startedAt !== null && finishNowSnapshot > startedAt) {
+          segs.push({ startMs: startedAt, endMs: finishNowSnapshot });
+        }
+        return segs;
+      })();
 
-    setAccumulatedMs(totalMs);
+    setAccumulatedMs(finalSeconds * 1000);
     startedAtRef.current = null;
     setStartedAt(null);
+    lastCheckInAtRef.current = null;
+    setLastCheckInAt(null);
+    setCheckInSecondsLeft(null);
+    checkInCueShownRef.current = false;
     setSeconds(finalSeconds);
     studySegmentsRef.current = combinedSegments;
     setStudySegments(combinedSegments);
@@ -3175,6 +3398,10 @@ export default function TimerPage() {
     setStartedAt(startedAt !== null ? now : null);
     setSeconds(Math.floor(trimmedTotal / 1000));
     lastActivityAtRef.current = now;
+    lastCheckInAtRef.current = now;
+    setLastCheckInAt(now);
+    setCheckInSecondsLeft(null);
+    checkInCueShownRef.current = false;
     setIdlePrompt(null);
     triggerHaptic("success");
     toast.success(
@@ -3332,6 +3559,226 @@ export default function TimerPage() {
     setStatusBanner("");
     setIsMinimalFocus(true);
   };
+
+  const handleStillStudyingCheckIn = () => {
+    const now = getNowMs();
+    lastCheckInAtRef.current = now;
+    lastActivityAtRef.current = now;
+    setLastCheckInAt(now);
+    setCheckInSecondsLeft(null);
+    checkInCueShownRef.current = false;
+    triggerHaptic("success");
+    toast.success(
+      "Check-in confirmed!",
+      "Timer stays active for another 3 hours."
+    );
+  };
+
+  const applySessionGuardChoice = (saveImmediately: boolean) => {
+    if (!sessionGuardModal) return;
+    const now = getNowMs();
+    const keepSeconds = Math.min(
+      sessionGuardModal.rawTotalSeconds,
+      Math.max(
+        60,
+        Math.min(12, Math.max(0, Math.floor(guardKeepHours))) * 3600 +
+          Math.min(59, Math.max(0, Math.floor(guardKeepMinutes))) * 60
+      )
+    );
+    const { nextAccumulatedMs, nextSeconds, nextSegments } =
+      computeTrimmedSessionState({
+        accumulatedMs,
+        startedAt,
+        segments: studySegmentsRef.current,
+        keepSeconds,
+        nowMs: now,
+      });
+
+    studySegmentsRef.current = nextSegments;
+    setStudySegments(nextSegments);
+    setAccumulatedMs(nextAccumulatedMs);
+    startedAtRef.current = null;
+    setStartedAt(null);
+    setSeconds(nextSeconds);
+    lastCheckInAtRef.current = null;
+    setLastCheckInAt(null);
+    setCheckInSecondsLeft(null);
+    checkInCueShownRef.current = false;
+    setSessionGuardModal(null);
+
+    if (saveImmediately) {
+      void finishSession({
+        skipLongConfirm: true,
+        overrideSeconds: nextSeconds,
+        overrideSegments: nextSegments,
+      });
+    } else {
+      triggerHaptic("light");
+      toast.info(
+        "Session adjusted",
+        `Updated elapsed time to ${formatReportDuration(nextSeconds)}.`
+      );
+    }
+  };
+
+  const sessionGuardPresets = sessionGuardModal
+    ? [
+        { label: "30m", secs: 30 * 60 },
+        { label: "1h", secs: 60 * 60 },
+        { label: "1.5h", secs: 90 * 60 },
+        { label: "2h", secs: 2 * 3600 },
+        { label: "3h", secs: 3 * 3600 },
+        ...(sessionGuardModal.rawTotalSeconds >= 4 * 3600
+          ? [{ label: "4h", secs: 4 * 3600 }]
+          : []),
+      ].filter((opt) => opt.secs <= sessionGuardModal.rawTotalSeconds)
+    : [];
+
+  const sessionGuardModalMarkup = sessionGuardModal ? (
+    <div
+      onClick={() => setSessionGuardModal(null)}
+      className="fixed inset-0 z-[76] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-sm rounded-2xl border border-amber-400/25 bg-[#111114] p-5 shadow-2xl"
+      >
+        <p className="text-[11px] font-semibold uppercase tracking-wider text-amber-300">
+          {sessionGuardModal.reason === "auto_paused"
+            ? "Forgotten Timer Guard"
+            : "Confirm Long Session"}
+        </p>
+        <h3 className="mt-1 text-base font-bold text-white">
+          {sessionGuardModal.reason === "auto_paused"
+            ? "Timer auto-paused at 3h unattended"
+            : `Save ${formatReportDuration(sessionGuardModal.rawTotalSeconds)} session?`}
+        </h3>
+        <p className="mt-1.5 text-xs leading-relaxed text-white/60">
+          {sessionGuardModal.reason === "auto_paused"
+            ? `Elapsed time reached ${formatReportDuration(sessionGuardModal.rawTotalSeconds)} on ${selectedSubject || "Study"} without check-in. Choose how much actual study time to keep so your stats stay accurate.`
+            : `Double-checking that ${formatReportDuration(sessionGuardModal.rawTotalSeconds)} on ${selectedSubject || "Study"} is real focus time before saving.`}
+        </p>
+
+        {sessionGuardPresets.length > 0 && (
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {sessionGuardPresets.map((opt) => (
+              <button
+                key={opt.label}
+                type="button"
+                onClick={() => {
+                  setGuardKeepHours(Math.floor(opt.secs / 3600));
+                  setGuardKeepMinutes(Math.floor((opt.secs % 3600) / 60));
+                }}
+                className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                  guardKeepHours * 3600 + guardKeepMinutes * 60 === opt.secs
+                    ? "border-amber-300/60 bg-amber-400/20 text-amber-200"
+                    : "border-white/12 bg-[#09090b] text-white/70 hover:text-white"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <div>
+            <label className="mb-1 block text-[10px] font-medium uppercase text-white/45">
+              Keep Hours
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={12}
+              value={guardKeepHours}
+              onChange={(e) =>
+                setGuardKeepHours(
+                  Math.min(12, Math.max(0, Number(e.target.value) || 0))
+                )
+              }
+              className="h-9 w-full rounded-xl border border-white/12 bg-[#09090b] px-3 text-sm tabular-nums text-white outline-none"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-[10px] font-medium uppercase text-white/45">
+              Keep Minutes
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={59}
+              value={guardKeepMinutes}
+              onChange={(e) =>
+                setGuardKeepMinutes(
+                  Math.min(59, Math.max(0, Number(e.target.value) || 0))
+                )
+              }
+              className="h-9 w-full rounded-xl border border-white/12 bg-[#09090b] px-3 text-sm tabular-nums text-white outline-none"
+            />
+          </div>
+        </div>
+
+        <div className="mt-4 space-y-2">
+          <button
+            type="button"
+            onClick={() => applySessionGuardChoice(true)}
+            disabled={guardKeepHours === 0 && guardKeepMinutes === 0}
+            className="h-10 w-full rounded-xl bg-white text-xs font-semibold text-black transition hover:bg-white/90 disabled:opacity-40"
+          >
+            Save{" "}
+            {formatReportDuration(
+              Math.min(
+                sessionGuardModal.rawTotalSeconds,
+                Math.max(60, guardKeepHours * 3600 + guardKeepMinutes * 60)
+              )
+            )}
+          </button>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => applySessionGuardChoice(false)}
+              disabled={guardKeepHours === 0 && guardKeepMinutes === 0}
+              className="h-9 rounded-xl border border-white/12 text-xs font-medium text-white/80 hover:bg-white/5 disabled:opacity-40"
+            >
+              Adjust Only
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic("light");
+                resetTimer();
+                toast.info("Session discarded", "Elapsed time was cleared.");
+              }}
+              className="h-9 rounded-xl border border-rose-500/25 bg-rose-500/10 text-xs font-medium text-rose-300 hover:bg-rose-500/20"
+            >
+              Discard All
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  ) : null;
+
+  const checkInBannerMarkup =
+    checkInSecondsLeft !== null && startedAt !== null && timerMode !== "pomodoro" ? (
+      <div className="mx-auto mb-3 flex max-w-lg items-center justify-between gap-2.5 rounded-xl border border-amber-400/25 bg-amber-500/[0.08] px-3 py-2 text-xs">
+        <span className="min-w-0 truncate text-[11px] font-medium text-amber-200">
+          ⏳ Still studying? Auto-pauses in{" "}
+          <strong className="font-mono">
+            {Math.max(1, Math.ceil(checkInSecondsLeft / 60))}m
+          </strong>
+        </span>
+        <button
+          type="button"
+          onClick={handleStillStudyingCheckIn}
+          className="h-7 shrink-0 rounded-full bg-amber-300 px-3 text-[11px] font-semibold text-black transition hover:bg-amber-200"
+        >
+          ✓ Still Here
+        </button>
+      </div>
+    ) : null;
 
   const isBreakPhase = timerMode === "pomodoro" && pomodoroPhase === "break";
   const isOnTrackedBreak = activeBreakStartedAtMs !== null;
@@ -3809,6 +4256,8 @@ export default function TimerPage() {
             )}
           </div>
 
+          {checkInBannerMarkup}
+
           <div className="mx-auto grid max-w-sm grid-cols-[1fr_1.35fr_1fr] gap-2.5">
             <button
               type="button"
@@ -3852,7 +4301,7 @@ export default function TimerPage() {
                 </button>
               ) : (
                 <button
-                  onClick={finishSession}
+                  onClick={() => void finishSession()}
                   disabled={seconds === 0 || !selectedSubject || isSaving}
                   className="h-11 rounded-xl border border-white/15 text-xs font-semibold text-white/90 transition hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-30 sm:text-sm"
                 >
@@ -3885,6 +4334,7 @@ export default function TimerPage() {
           <FocusSoundscapeBar userId={currentUserId} compact />
         </div>
         {resetConfirmModal}
+        {sessionGuardModalMarkup}
       {idlePrompt && (
         <div
           onClick={() => setIdlePrompt(null)}
@@ -3916,7 +4366,12 @@ export default function TimerPage() {
               <button
                 type="button"
                 onClick={() => {
-                  lastActivityAtRef.current = Date.now();
+                  const nowKeep = Date.now();
+                  lastActivityAtRef.current = nowKeep;
+                  lastCheckInAtRef.current = nowKeep;
+                  setLastCheckInAt(nowKeep);
+                  setCheckInSecondsLeft(null);
+                  checkInCueShownRef.current = false;
                   setIdlePrompt(null);
                 }}
                 className="h-9 rounded-xl border border-white/15 text-xs font-medium text-white/80 hover:text-white"
@@ -5053,6 +5508,8 @@ export default function TimerPage() {
             )}
         </div>
 
+        {checkInBannerMarkup}
+
         {!showMobileIntention && !sessionIntention ? (
           <div className="mb-2.5 flex justify-center sm:hidden">
             <button
@@ -5125,7 +5582,7 @@ export default function TimerPage() {
             </button>
           ) : (
             <button
-              onClick={finishSession}
+              onClick={() => void finishSession()}
               disabled={seconds === 0 || !selectedSubject || isSaving}
               className="h-10 rounded-full border border-white/[0.1] text-xs font-semibold text-white/90 transition hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-30 sm:h-11 sm:rounded-xl sm:border-white/15 sm:text-sm"
             >
@@ -5202,6 +5659,7 @@ export default function TimerPage() {
         />
       </div>
       {resetConfirmModal}
+      {sessionGuardModalMarkup}
       {idlePrompt && (
         <div
           onClick={() => setIdlePrompt(null)}
@@ -5233,7 +5691,12 @@ export default function TimerPage() {
               <button
                 type="button"
                 onClick={() => {
-                  lastActivityAtRef.current = Date.now();
+                  const nowKeep = Date.now();
+                  lastActivityAtRef.current = nowKeep;
+                  lastCheckInAtRef.current = nowKeep;
+                  setLastCheckInAt(nowKeep);
+                  setCheckInSecondsLeft(null);
+                  checkInCueShownRef.current = false;
                   setIdlePrompt(null);
                 }}
                 className="h-9 rounded-xl border border-white/15 text-xs font-medium text-white/80 hover:text-white"

@@ -1,8 +1,8 @@
 {
-  "version": "2.2.11",
-  "buildCode": 47,
+  "version": "2.2.12",
+  "buildCode": 48,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Fixed Timer selected subject persistence across navigation, stale view caches after edits, Goal mode in floating mini-timer, 4 AM reset alignment in heatmap and notifications, and tracked-break keyboard shortcuts.",
-  "releasedAt": "2026-12-14T13:15:00Z"
+  "notes": "Added Forgotten Timer Guard (2.5h check-in, 3h auto-pause, trim/save/discard recovery modal), 4h long-session confirmation, 12h session ceiling, and 2h overnight break cap.",
+  "releasedAt": "2026-12-14T15:08:00Z"
 }

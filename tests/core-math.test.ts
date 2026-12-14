@@ -40,6 +40,14 @@ import {
 import { computeDeepWorkInsights } from "../src/lib/deep-work-insights.ts";
 import { computeExamReadinessScore } from "../src/lib/study-insights.ts";
 import {
+  AUTO_PAUSE_UNATTENDED_MS,
+  CHECK_IN_PROMPT_AFTER_MS,
+  clampTrackedBreakSeconds,
+  computeTrimmedSessionState,
+  evaluateUnattendedTimer,
+  MAX_TRACKED_BREAK_SECONDS,
+} from "../src/lib/forgotten-timer.ts";
+import {
   countryCodeToFlag,
   formatCountryBadge,
   normalizeCountryCode,
@@ -570,4 +578,77 @@ test("computeExamReadinessScore combines hours, syllabus, and mock signals dynam
   assert.equal(partial.score, 60);
   assert.equal(partial.label, "On Track");
   assert.equal(partial.signalsUsed, 1);
+});
+
+test("evaluateUnattendedTimer flags 2.5h check-in and 3h auto-pause while ignoring Pomodoro", () => {
+  const startMs = 1_700_000_000_000;
+
+  assert.equal(
+    evaluateUnattendedTimer({
+      timerMode: "stopwatch",
+      pomodoroPhase: "focus",
+      startedAt: startMs,
+      lastCheckInAt: startMs,
+      nowMs: startMs + 60 * 60 * 1000,
+    }).status,
+    "ok"
+  );
+
+  const checkIn = evaluateUnattendedTimer({
+    timerMode: "stopwatch",
+    pomodoroPhase: "focus",
+    startedAt: startMs,
+    lastCheckInAt: startMs,
+    nowMs: startMs + CHECK_IN_PROMPT_AFTER_MS + 10_000,
+  });
+  assert.equal(checkIn.status, "check_in");
+  if (checkIn.status === "check_in") {
+    assert.ok(checkIn.secondsUntilAutoPause > 0);
+  }
+
+  const autoPaused = evaluateUnattendedTimer({
+    timerMode: "target",
+    pomodoroPhase: "focus",
+    startedAt: startMs,
+    lastCheckInAt: startMs,
+    nowMs: startMs + AUTO_PAUSE_UNATTENDED_MS + 5 * 60 * 60 * 1000,
+  });
+  assert.equal(autoPaused.status, "auto_pause");
+
+  assert.equal(
+    evaluateUnattendedTimer({
+      timerMode: "pomodoro",
+      pomodoroPhase: "focus",
+      startedAt: startMs,
+      lastCheckInAt: startMs,
+      nowMs: startMs + 10 * 60 * 60 * 1000,
+    }).status,
+    "ok"
+  );
+});
+
+test("computeTrimmedSessionState trims overnight inflation and clampTrackedBreakSeconds caps breaks at 2h", () => {
+  const startMs = 1_700_000_000_000;
+  const nowMs = startMs + 10 * 3600 * 1000;
+  const trimmed = computeTrimmedSessionState({
+    accumulatedMs: 0,
+    startedAt: startMs,
+    segments: [],
+    keepSeconds: 90 * 60,
+    nowMs,
+  });
+
+  assert.equal(trimmed.nextSeconds, 5400);
+  assert.equal(trimmed.nextSegments.length, 1);
+  assert.equal(trimmed.nextSegments[0].startMs, startMs);
+  assert.equal(trimmed.nextSegments[0].endMs, startMs + 5400 * 1000);
+
+  const normalBreak = clampTrackedBreakSeconds(900);
+  assert.deepEqual(normalBreak, { clampedSeconds: 900, wasCapped: false });
+
+  const overnightBreak = clampTrackedBreakSeconds(9 * 3600);
+  assert.deepEqual(overnightBreak, {
+    clampedSeconds: MAX_TRACKED_BREAK_SECONDS,
+    wasCapped: true,
+  });
 });
