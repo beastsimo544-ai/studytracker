@@ -835,7 +835,7 @@ export default function HistoryPage() {
             <span>Total ({filteredSessions.length})</span>
             {filteredSessions.length > 0 && (
               <>
-                <span className="text-white/25">&middot;</span>
+                <span className="hidden text-white/25 sm:inline">&middot;</span>
                 <span className="hidden text-emerald-300/90 sm:inline">
                   ⚡ {avgFocusScore}/100 ({deepWorkRatioPct}% Deep)
                 </span>
@@ -859,7 +859,7 @@ export default function HistoryPage() {
             </p>
           </div>
         ) : (
-          <div className="overflow-hidden rounded-2xl border border-white/[0.08] bg-[#111113]">
+          <div className="st-glass-card overflow-hidden rounded-2xl border">
             {filteredSessions.map((session) => {
               const dotColor = resolveSubjectColor(
                 session.subject,
@@ -869,7 +869,7 @@ export default function HistoryPage() {
               return (
                 <div
                   key={session.id}
-                  className="border-b border-white/[0.06] px-4 py-3.5 last:border-b-0 sm:px-5 sm:py-4"
+                  className="border-b border-white/[0.05] px-3.5 py-3 last:border-b-0 sm:px-5 sm:py-4"
                 >
                   {editingSessionId === session.id ? (
                     <div className="space-y-3">
@@ -982,44 +982,118 @@ export default function HistoryPage() {
                   ) : (() => {
                     const parsedRow = parseSessionNoteAndTags(session.note);
                     return (
-                    <div className="flex items-center justify-between gap-3">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
                       <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span
-                            className="h-2.5 w-2.5 shrink-0 rounded-full"
-                            style={{ backgroundColor: dotColor }}
-                          />
-                          <p className="truncate text-sm font-semibold sm:text-base">
-                            {session.subject}
-                          </p>
-                          {parsedRow.tags.map((tagId) => {
-                            const meta = getReflectionTagMeta(tagId);
-                            if (!meta) return null;
-                            return (
-                              <span
-                                key={tagId}
-                                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${meta.badgeClass}`}
-                              >
-                                <span aria-hidden="true">{meta.emoji}</span>
-                                <span>{meta.label}</span>
-                              </span>
-                            );
-                          })}
+                        <div className="flex items-center justify-between gap-2.5">
+                          <div className="flex min-w-0 flex-1 items-center gap-2">
+                            <span
+                              className="h-2.5 w-2.5 shrink-0 rounded-full"
+                              style={{ backgroundColor: dotColor }}
+                            />
+                            <p className="truncate text-sm font-semibold text-white sm:text-base">
+                              {session.subject}
+                            </p>
+                          </div>
+                          <span className="shrink-0 rounded-lg border border-white/[0.07] bg-white/[0.04] px-2 py-0.5 font-mono text-xs font-semibold tabular-nums text-white sm:hidden">
+                            {formatDuration(session.duration)}
+                          </span>
                         </div>
 
+                        {parsedRow.tags.length > 0 && (
+                          <div className="mt-1.5 flex flex-wrap gap-1.5">
+                            {parsedRow.tags.map((tagId) => {
+                              const meta = getReflectionTagMeta(tagId);
+                              if (!meta) return null;
+                              return (
+                                <span
+                                  key={tagId}
+                                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${meta.badgeClass}`}
+                                >
+                                  <span aria-hidden="true">{meta.emoji}</span>
+                                  <span>{meta.label}</span>
+                                </span>
+                              );
+                            })}
+                          </div>
+                        )}
+
                         {parsedRow.cleanNote && (
-                          <p className="mt-0.5 truncate text-xs text-white/70">
+                          <p className="mt-1 truncate text-xs text-white/65">
                             {parsedRow.cleanNote}
                           </p>
                         )}
 
-                        <p className="mt-0.5 text-[11px] text-white/40 tabular-nums">
+                        <p className="mt-0.5 hidden text-[11px] text-white/40 tabular-nums sm:block">
                           {formatDate(session.created_at)}
                         </p>
                       </div>
 
-                      <div className="flex flex-wrap shrink-0 items-center justify-end gap-1.5 sm:gap-2.5">
-                        <p className="font-mono text-sm font-semibold tabular-nums sm:text-base">
+                      {/* Mobile clean bottom bar: timestamp + compact pill actions */}
+                      <div className="flex items-center justify-between gap-2 pt-0.5 sm:hidden">
+                        <span className="min-w-0 truncate text-[11px] text-white/40 tabular-nums">
+                          {formatDate(session.created_at)}
+                        </span>
+
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {isPro ? (
+                            <a
+                              href={buildGoogleCalendarSessionUrl(session)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title="Add session to Google Calendar"
+                              className="inline-flex h-6.5 items-center rounded-full border border-emerald-500/25 bg-emerald-500/[0.08] px-2.5 text-[10px] font-medium text-emerald-200 transition hover:bg-emerald-500/20"
+                            >
+                              + GCal
+                            </a>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                toast.info(
+                                  "Google Calendar Sync is a Pro feature",
+                                  "Unlock 1-click Google Calendar sync with Pro or your 1-month free trial.",
+                                  "/pricing"
+                                );
+                                router.push("/pricing");
+                              }}
+                              className="inline-flex h-6.5 items-center gap-1 rounded-full border border-white/[0.1] bg-white/[0.04] px-2 text-[10px] font-medium text-white/70"
+                            >
+                              <span>GCal</span>
+                              <ProBadge size="xs" />
+                            </button>
+                          )}
+
+                          <button
+                            onClick={() => {
+                              const parsed = parseSessionNoteAndTags(session.note);
+                              const totalMins = Math.max(
+                                1,
+                                Math.round(session.duration / 60)
+                              );
+                              setEditingSessionId(session.id);
+                              setEditSubject(session.subject);
+                              setEditHours(Math.min(23, Math.floor(totalMins / 60)));
+                              setEditMinutes(totalMins % 60);
+                              setEditNote(parsed.cleanNote);
+                              setEditTags(parsed.tags);
+                            }}
+                            className="inline-flex h-6.5 items-center rounded-full border border-white/[0.1] bg-white/[0.04] px-2.5 text-[10px] font-medium text-white/80"
+                          >
+                            Edit
+                          </button>
+
+                          <button
+                            onClick={() => deleteSession(session.id)}
+                            className="inline-flex h-6.5 items-center rounded-full border border-rose-500/20 bg-rose-500/[0.08] px-2.5 text-[10px] font-medium text-rose-300"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Desktop preserved layout */}
+                      <div className="hidden shrink-0 items-center justify-end gap-2.5 sm:flex">
+                        <p className="font-mono text-base font-semibold tabular-nums">
                           {formatDuration(session.duration)}
                         </p>
 

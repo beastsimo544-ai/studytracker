@@ -1,8 +1,8 @@
 {
-  "version": "2.2.9",
-  "buildCode": 45,
+  "version": "2.2.10",
+  "buildCode": 46,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Refined proportional mobile UI with 14px mobile scale, 3-tab Dashboard (Overview / Plan & Exams / Insights), zen Study Timer with collapsible audio bar, and slimmer frosted navigation.",
-  "releasedAt": "2026-12-14T11:46:00Z"
+  "notes": "Fixed mobile Upcoming Exam cards and Study History session rows with clean pill footers, single-line forecast badges, and zero text overlap.",
+  "releasedAt": "2026-12-14T12:00:00Z"
 }

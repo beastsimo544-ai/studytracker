@@ -3267,117 +3267,85 @@ export default function Dashboard() {
                 return (
                   <div
                     key={exam.id}
-                    className="flex min-w-0 flex-col justify-between gap-2.5 rounded-xl border border-white/[0.08] bg-[#09090b] p-3.5"
+                    className="flex min-w-0 flex-col justify-between gap-2.5 rounded-2xl border border-white/[0.07] bg-[#0b0b0e] p-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]"
                   >
                     <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold">
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold leading-snug text-white">
                           {exam.title}
                         </p>
-                        {exam.subject && (
-                          <p className="mt-1 flex items-center gap-1.5 text-xs text-white/60">
-                            {subjectDot && (
-                              <span
-                                className="h-2 w-2 shrink-0 rounded-full"
-                                style={{ backgroundColor: subjectDot }}
-                              />
-                            )}
-                            <span className="truncate">{exam.subject}</span>
-                          </p>
-                        )}
-                        <div className="mt-1 flex items-center gap-2 text-[11px] text-white/40 tabular-nums">
-                          <span>{exam.exam_date}</span>
+                        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-white/50">
+                          {exam.subject && (
+                            <span className="inline-flex min-w-0 items-center gap-1.5">
+                              {subjectDot && (
+                                <span
+                                  className="h-2 w-2 shrink-0 rounded-full"
+                                  style={{ backgroundColor: subjectDot }}
+                                />
+                              )}
+                              <span className="truncate text-white/65">
+                                {exam.subject}
+                              </span>
+                            </span>
+                          )}
+                          {exam.subject && (
+                            <span className="text-white/25" aria-hidden="true">
+                              &middot;
+                            </span>
+                          )}
+                          <span className="whitespace-nowrap text-white/45 tabular-nums">
+                            {exam.exam_date}
+                          </span>
                           <button
                             type="button"
                             onClick={() => openExamEditor(exam)}
-                            className="font-medium text-white/55 transition hover:text-white"
+                            className="whitespace-nowrap font-medium text-white/60 transition hover:text-white"
                           >
-                            Change date
+                            Change
                           </button>
                         </div>
                       </div>
 
-                      <div className="flex shrink-0 flex-col items-end gap-1.5">
-                        <div className="flex items-center gap-2">
-                          {readinessScore && (
-                            <div
-                              title={`Exam Readiness: ${readinessScore.score}% (${readinessScore.label})`}
-                              className="relative flex h-9 w-9 shrink-0 items-center justify-center"
+                      <div className="flex shrink-0 items-center gap-2">
+                        {readinessScore && (
+                          <div
+                            title={`Exam Readiness: ${readinessScore.score}% (${readinessScore.label})`}
+                            className="relative flex h-8 w-8 shrink-0 items-center justify-center sm:h-9 sm:w-9"
+                          >
+                            <svg
+                              viewBox="0 0 36 36"
+                              className="h-8 w-8 -rotate-90 sm:h-9 sm:w-9"
+                              aria-hidden="true"
                             >
-                              <svg
-                                viewBox="0 0 36 36"
-                                className="h-9 w-9 -rotate-90"
-                                aria-hidden="true"
-                              >
-                                <circle
-                                  cx="18"
-                                  cy="18"
-                                  r="14"
-                                  fill="none"
-                                  stroke="rgba(255,255,255,0.09)"
-                                  strokeWidth="3.2"
-                                />
-                                <circle
-                                  cx="18"
-                                  cy="18"
-                                  r="14"
-                                  fill="none"
-                                  stroke={readinessScore.strokeColor}
-                                  strokeWidth="3.2"
-                                  strokeLinecap="round"
-                                  strokeDasharray={`${(readinessScore.score / 100) * 87.96} 87.96`}
-                                />
-                              </svg>
-                              <span className="absolute text-[9px] font-bold text-white tabular-nums">
-                                {readinessScore.score}%
-                              </span>
-                            </div>
-                          )}
-                          <span
-                            className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${badgeClass}`}
-                          >
-                            {badgeText}
-                          </span>
-                        </div>
-
-                        <div className="flex flex-wrap items-center justify-end gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setInsightExam(exam)}
-                            className="text-[11px] font-medium text-sky-300 hover:underline"
-                          >
-                            📈 Pace &amp; Scores
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setArchiveGradeDraft("");
-                              setArchivingExamId((prev) =>
-                                prev === exam.id ? null : exam.id
-                              );
-                            }}
-                            className="text-[11px] font-medium text-amber-200/80 hover:text-amber-200 hover:underline"
-                          >
-                            🎓 Archive
-                          </button>
-                          {isPro && (
-                            <a
-                              href={buildGoogleCalendarExamUrl(exam)}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="text-[11px] font-medium text-emerald-300 hover:underline"
-                            >
-                              + GCal
-                            </a>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteExam(exam.id)}
-                            className="text-[11px] text-white/40 hover:text-red-400"
-                          >
-                            Remove
-                          </button>
-                        </div>
+                              <circle
+                                cx="18"
+                                cy="18"
+                                r="14"
+                                fill="none"
+                                stroke="rgba(255,255,255,0.09)"
+                                strokeWidth="3.2"
+                              />
+                              <circle
+                                cx="18"
+                                cy="18"
+                                r="14"
+                                fill="none"
+                                stroke={readinessScore.strokeColor}
+                                strokeWidth="3.2"
+                                strokeLinecap="round"
+                                strokeDasharray={`${(readinessScore.score / 100) * 87.96} 87.96`}
+                              />
+                            </svg>
+                            <span className="absolute text-[9px] font-bold text-white tabular-nums">
+                              {readinessScore.score}%
+                            </span>
+                          </div>
+                        )}
+                        <span
+                          className={`whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[10px] font-semibold sm:text-[11px] ${badgeClass}`}
+                        >
+                          {badgeText}
+                        </span>
                       </div>
                     </div>
 
@@ -3508,11 +3476,11 @@ export default function Dashboard() {
                             return (
                               <div className="mt-2 flex items-center justify-between gap-2 text-[10px]">
                                 <span
-                                  className={`rounded-full border px-2 py-0.5 font-semibold ${forecast.toneClass}`}
+                                  className={`shrink-0 whitespace-nowrap rounded-full border px-2.5 py-0.5 font-semibold ${forecast.toneClass}`}
                                 >
                                   {forecast.badgeLabel}
                                 </span>
-                                <span className="truncate text-white/55">
+                                <span className="min-w-0 flex-1 truncate text-right text-[11px] text-white/55">
                                   {forecast.detailLabel}
                                 </span>
                               </div>
@@ -3549,6 +3517,51 @@ export default function Dashboard() {
                           Exam date passed
                         </span>
                       )}
+                    </div>
+
+                    {/* Clean Action Pill Footer */}
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-white/[0.06] pt-2.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setInsightExam(exam)}
+                          className="inline-flex h-6.5 items-center rounded-full border border-sky-400/20 bg-sky-500/[0.08] px-2.5 text-[10px] font-medium text-sky-200 transition hover:bg-sky-500/15"
+                        >
+                          <span>
+                            📈 Pace<span className="hidden sm:inline"> &amp; Scores</span>
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setArchiveGradeDraft("");
+                            setArchivingExamId((prev) =>
+                              prev === exam.id ? null : exam.id
+                            );
+                          }}
+                          className="inline-flex h-6.5 items-center rounded-full border border-amber-400/20 bg-amber-500/[0.08] px-2.5 text-[10px] font-medium text-amber-200/90 transition hover:bg-amber-500/15"
+                        >
+                          🎓 Archive
+                        </button>
+                        {isPro && (
+                          <a
+                            href={buildGoogleCalendarExamUrl(exam)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex h-6.5 items-center rounded-full border border-emerald-400/20 bg-emerald-500/[0.08] px-2.5 text-[10px] font-medium text-emerald-200 transition hover:bg-emerald-500/15"
+                          >
+                            + GCal
+                          </a>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteExam(exam.id)}
+                        className="inline-flex h-6.5 items-center rounded-full px-2 text-[10px] font-medium text-white/40 transition hover:bg-rose-500/10 hover:text-rose-300"
+                      >
+                        Remove
+                      </button>
                     </div>
 
                     {/* Exam Syllabus / Chapter Checklist */}
