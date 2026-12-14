@@ -123,6 +123,11 @@ export async function fetchUnlockedChallengeEffectsForUsers(
   }
 }
 
+const CHALLENGE_COLUMNS =
+  "id, scope, mode, group_id, creator_id, title, target_minutes, duration_hours, reward_effect_id, status, started_at, ends_at, winner_id, completed_at, created_at";
+const CHALLENGE_PARTICIPANT_COLUMNS =
+  "id, challenge_id, user_id, status, reward_claimed, joined_at";
+
 export async function fetchUserChallenges(
   userId: string,
   groupIds: number[]
@@ -151,15 +156,18 @@ export async function fetchUserChallenges(
     groupIds.length > 0
       ? supabase
           .from("study_challenges")
-          .select("*")
+          .select(CHALLENGE_COLUMNS)
           .eq("scope", "group")
           .in("group_id", groupIds)
       : Promise.resolve({ data: [] as StudyChallengeRow[], error: null }),
-    supabase.from("study_challenges").select("*").eq("creator_id", userId),
+    supabase
+      .from("study_challenges")
+      .select(CHALLENGE_COLUMNS)
+      .eq("creator_id", userId),
     participantChallengeIds.length > 0
       ? supabase
           .from("study_challenges")
-          .select("*")
+          .select(CHALLENGE_COLUMNS)
           .in("id", participantChallengeIds)
       : Promise.resolve({ data: [] as StudyChallengeRow[], error: null }),
   ]);
@@ -195,7 +203,7 @@ export async function fetchUserChallenges(
   const allChallengeIds = challenges.map((c) => c.id);
   const allParticipantsRes = await supabase
     .from("study_challenge_participants")
-    .select("*")
+    .select(CHALLENGE_PARTICIPANT_COLUMNS)
     .in("challenge_id", allChallengeIds);
 
   if (isChallengeTableMissingError(allParticipantsRes.error)) {

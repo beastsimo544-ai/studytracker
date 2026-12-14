@@ -1,5 +1,16 @@
+import {
+  GOLDEN_TARGET_QUALIFIED_INVITES,
+  countCompletedReferrals,
+  hasUnlockedGoldenCoupon,
+} from "@/lib/golden-coupon";
 import { SITE_URL } from "@/lib/site-config";
 import { supabase } from "@/lib/supabase";
+
+export {
+  GOLDEN_TARGET_QUALIFIED_INVITES,
+  countCompletedReferrals,
+  hasUnlockedGoldenCoupon,
+};
 
 export const REFERRAL_REQUIRED_DAYS = 5;
 export const REFERRAL_REQUIRED_MINUTES = 600;

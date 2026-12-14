@@ -4,10 +4,38 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
+  resolvePostLoginPath,
+  sanitizeNextPath,
+} from "@/lib/auth-redirect";
+import {
   normalizeReferralCode,
   savePendingReferralCode,
 } from "@/lib/referrals";
+import { SITE_URL } from "@/lib/site-config";
 import { supabase } from "@/lib/supabase";
+
+function GoogleIcon() {
+  return (
+    <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#EA4335"
+        d="M12 10.2v3.9h5.5c-.24 1.25-.96 2.3-2.04 3.01l3.3 2.56c1.92-1.77 3.04-4.38 3.04-7.47 0-.72-.06-1.41-.18-2.08H12z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 22c2.7 0 4.96-.9 6.62-2.43l-3.3-2.56c-.9.6-2.05.96-3.32.96-2.55 0-4.71-1.72-5.48-4.04H3.1v2.64A10 10 0 0 0 12 22z"
+      />
+      <path
+        fill="#4A90E2"
+        d="M6.52 13.93A6 6 0 0 1 6.2 12c0-.67.12-1.32.32-1.93V7.43H3.1A10 10 0 0 0 2 12c0 1.61.39 3.13 1.1 4.57l3.42-2.64z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M12 6.03c1.47 0 2.79.5 3.83 1.5l2.87-2.87C16.95 3.03 14.7 2 12 2A10 10 0 0 0 3.1 7.43l3.42 2.64C7.29 7.75 9.45 6.03 12 6.03z"
+      />
+    </svg>
+  );
+}
 
 export default function Login() {
   const router = useRouter();
@@ -16,6 +44,7 @@ export default function Login() {
   const [message, setMessage] = useState("");
   const [isUnverifiedEmail, setIsUnverifiedEmail] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isOAuthLoading, setIsOAuthLoading] = useState(false);
   const [isResending, setIsResending] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
   const [isResetMode, setIsResetMode] = useState(false);
@@ -66,9 +95,46 @@ export default function Login() {
     }
 
     setMessage("Login successful! Redirecting...");
-    const hasSavedTimer = Boolean(localStorage.getItem("studyTimer"));
-    router.push(hasSavedTimer ? "/timer" : "/dashboard");
+    const nextParam =
+      typeof window !== "undefined"
+        ? new URLSearchParams(window.location.search).get("next")
+        : null;
+    let rawTimer: string | null = null;
+    try {
+      rawTimer = localStorage.getItem("studyTimer");
+    } catch {
+      rawTimer = null;
+    }
+    router.push(resolvePostLoginPath(nextParam, rawTimer));
     router.refresh();
+  };
+
+  const handleGoogleSignIn = async () => {
+    if (isSubmitting || isOAuthLoading) return;
+    setIsOAuthLoading(true);
+    setIsUnverifiedEmail(false);
+    setMessage("");
+
+    const safeNext =
+      typeof window !== "undefined"
+        ? sanitizeNextPath(new URLSearchParams(window.location.search).get("next"))
+        : null;
+    const redirectTo =
+      typeof window !== "undefined" && window.location.protocol.startsWith("http")
+        ? `${window.location.origin}${safeNext || "/dashboard"}`
+        : `${SITE_URL}/dashboard`;
+
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: { redirectTo },
+    });
+
+    if (error) {
+      setIsOAuthLoading(false);
+      setMessage(
+        "Google sign-in isn't enabled right now or was cancelled. You can sign in with email below."
+      );
+    }
   };
 
   const handleResendVerification = async () => {
@@ -198,7 +264,27 @@ export default function Login() {
               Sign in to sync your study sessions, streaks, and friends.
             </p>
 
-            <form onSubmit={handleLogin} className="mt-6 space-y-4">
+            <button
+              type="button"
+              disabled={isSubmitting || isOAuthLoading}
+              onClick={() => void handleGoogleSignIn()}
+              className="mt-5 flex h-11 w-full items-center justify-center gap-2.5 rounded-xl border border-white/15 bg-[#09090b] px-4 text-sm font-medium text-white transition hover:border-white/30 hover:bg-white/[0.04] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <GoogleIcon />
+              <span>
+                {isOAuthLoading ? "Connecting Google..." : "Continue with Google"}
+              </span>
+            </button>
+
+            <div className="my-4 flex items-center gap-3">
+              <div className="h-px flex-1 bg-white/10" />
+              <span className="text-[11px] text-white/40">
+                or continue with email
+              </span>
+              <div className="h-px flex-1 bg-white/10" />
+            </div>
+
+            <form onSubmit={handleLogin} className="space-y-4">
               <div>
                 <label className="text-xs font-medium text-white/70">
                   Email

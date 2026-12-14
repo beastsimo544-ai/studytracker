@@ -11,7 +11,31 @@ import {
   savePendingReferralCode,
   type ReferralLookupResult,
 } from "@/lib/referrals";
+import { SITE_URL } from "@/lib/site-config";
 import { supabase } from "@/lib/supabase";
+
+function GoogleIcon() {
+  return (
+    <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#EA4335"
+        d="M12 10.2v3.9h5.5c-.24 1.25-.96 2.3-2.04 3.01l3.3 2.56c1.92-1.77 3.04-4.38 3.04-7.47 0-.72-.06-1.41-.18-2.08H12z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 22c2.7 0 4.96-.9 6.62-2.43l-3.3-2.56c-.9.6-2.05.96-3.32.96-2.55 0-4.71-1.72-5.48-4.04H3.1v2.64A10 10 0 0 0 12 22z"
+      />
+      <path
+        fill="#4A90E2"
+        d="M6.52 13.93A6 6 0 0 1 6.2 12c0-.67.12-1.32.32-1.93V7.43H3.1A10 10 0 0 0 2 12c0 1.61.39 3.13 1.1 4.57l3.42-2.64z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M12 6.03c1.47 0 2.79.5 3.83 1.5l2.87-2.87C16.95 3.03 14.7 2 12 2A10 10 0 0 0 3.1 7.43l3.42 2.64C7.29 7.75 9.45 6.03 12 6.03z"
+      />
+    </svg>
+  );
+}
 
 export default function Register() {
   const [email, setEmail] = useState("");
@@ -25,6 +49,7 @@ export default function Register() {
   const [needsVerification, setNeedsVerification] = useState(false);
   const [pendingEmail, setPendingEmail] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isOAuthLoading, setIsOAuthLoading] = useState(false);
   const [isResending, setIsResending] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
 
@@ -212,6 +237,36 @@ export default function Register() {
     );
   };
 
+  const handleGoogleSignUp = async () => {
+    if (isSubmitting || isOAuthLoading) return;
+    setIsOAuthLoading(true);
+    setIsError(false);
+    setMessage("");
+
+    const cleanedReferralCode = normalizeReferralCode(referralCode);
+    if (cleanedReferralCode) {
+      savePendingReferralCode(cleanedReferralCode);
+    }
+
+    const redirectTo =
+      typeof window !== "undefined" && window.location.protocol.startsWith("http")
+        ? `${window.location.origin}/dashboard`
+        : `${SITE_URL}/dashboard`;
+
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: { redirectTo },
+    });
+
+    if (error) {
+      setIsOAuthLoading(false);
+      setIsError(true);
+      setMessage(
+        "Google sign-up isn't enabled right now or was cancelled. You can create your account with email below."
+      );
+    }
+  };
+
   return (
     <main className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-4 py-8 sm:px-6 sm:py-14">
       <div className="rounded-2xl border border-white/[0.08] bg-[#111113] p-5 sm:p-7">
@@ -221,7 +276,27 @@ export default function Register() {
           Sign up to save your study sessions and build streaks.
         </p>
 
-        <form onSubmit={handleRegister} className="mt-6 space-y-4">
+        <button
+          type="button"
+          disabled={isSubmitting || isOAuthLoading}
+          onClick={() => void handleGoogleSignUp()}
+          className="mt-5 flex h-11 w-full items-center justify-center gap-2.5 rounded-xl border border-white/15 bg-[#09090b] px-4 text-sm font-medium text-white transition hover:border-white/30 hover:bg-white/[0.04] disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          <GoogleIcon />
+          <span>
+            {isOAuthLoading ? "Connecting Google..." : "Continue with Google"}
+          </span>
+        </button>
+
+        <div className="my-4 flex items-center gap-3">
+          <div className="h-px flex-1 bg-white/10" />
+          <span className="text-[11px] text-white/40">
+            or sign up with email
+          </span>
+          <div className="h-px flex-1 bg-white/10" />
+        </div>
+
+        <form onSubmit={handleRegister} className="space-y-4">
           <div>
             <label className="text-xs font-medium text-white/70">Email</label>
 

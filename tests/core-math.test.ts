@@ -52,6 +52,14 @@ import {
   formatCountryBadge,
   normalizeCountryCode,
 } from "../src/lib/country-format.ts";
+import {
+  resolvePostLoginPath,
+  sanitizeNextPath,
+} from "../src/lib/auth-redirect.ts";
+import {
+  countCompletedReferrals,
+  hasUnlockedGoldenCoupon,
+} from "../src/lib/golden-coupon.ts";
 
 test("country helpers normalize ISO codes, build flags, and reject placeholders", () => {
   assert.equal(normalizeCountryCode(" ma "), "MA");
@@ -651,4 +659,63 @@ test("computeTrimmedSessionState trims overnight inflation and clampTrackedBreak
     clampedSeconds: MAX_TRACKED_BREAK_SECONDS,
     wasCapped: true,
   });
+});
+
+test("sanitizeNextPath and resolvePostLoginPath honor safe next paths and active timers only", () => {
+  assert.equal(sanitizeNextPath("/invite"), "/invite");
+  assert.equal(sanitizeNextPath("/pricing?code=TEST"), "/pricing?code=TEST");
+  assert.equal(sanitizeNextPath("//evil.com"), null);
+  assert.equal(sanitizeNextPath("https://evil.com"), null);
+  assert.equal(sanitizeNextPath("/\\evil"), null);
+  assert.equal(sanitizeNextPath("/login"), null);
+  assert.equal(sanitizeNextPath("/register?ref=ABC"), null);
+
+  assert.equal(
+    resolvePostLoginPath("/invite", JSON.stringify({ isRunning: true })),
+    "/invite"
+  );
+  assert.equal(
+    resolvePostLoginPath("https://evil.com", JSON.stringify({ isRunning: false })),
+    "/dashboard"
+  );
+  assert.equal(
+    resolvePostLoginPath(null, JSON.stringify({ isRunning: true })),
+    "/timer"
+  );
+  assert.equal(
+    resolvePostLoginPath(null, JSON.stringify({ isRunning: false })),
+    "/dashboard"
+  );
+  assert.equal(resolvePostLoginPath(null, "not-json"), "/dashboard");
+});
+
+test("countCompletedReferrals and hasUnlockedGoldenCoupon require 5 completed invites", () => {
+  assert.equal(countCompletedReferrals(null), 0);
+  assert.equal(hasUnlockedGoldenCoupon(null), false);
+
+  const partial = {
+    referrer_referrals: [
+      { status: "completed" },
+      { status: "completed" },
+      { status: "completed" },
+      { status: "completed" },
+      { status: "pending" },
+      { status: "pending" },
+    ],
+  };
+  assert.equal(countCompletedReferrals(partial), 4);
+  assert.equal(hasUnlockedGoldenCoupon(partial), false);
+
+  const unlocked = {
+    referrer_referrals: [
+      { status: "completed" },
+      { status: "completed" },
+      { status: "completed" },
+      { status: "completed" },
+      { status: "pending" },
+      { status: "completed" },
+    ],
+  };
+  assert.equal(countCompletedReferrals(unlocked), 5);
+  assert.equal(hasUnlockedGoldenCoupon(unlocked), true);
 });

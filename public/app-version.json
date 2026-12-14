@@ -1,8 +1,8 @@
 {
-  "version": "2.2.13",
-  "buildCode": 49,
+  "version": "2.2.14",
+  "buildCode": 50,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Added Free Pro Month activation and Month 2 friend-referral guide to the onboarding setup flow, plus popup coordination during onboarding.",
-  "releasedAt": "2026-12-14T16:33:00Z"
+  "notes": "Gated Golden coupon eligibility, added Lifetime Pro option, Continue with Google OAuth, fixed post-login redirect, added 4 AM Study Room day-splitting & offline sync, paginated session loading, and added Android in-app update banner.",
+  "releasedAt": "2026-12-14T16:56:00Z"
 }

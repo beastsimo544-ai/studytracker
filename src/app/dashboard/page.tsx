@@ -11,6 +11,7 @@ import {
 } from "@/lib/goal-color";
 import { useNotifications } from "@/components/notification-provider";
 import { isOnboardingCompleted } from "@/lib/onboarding-state";
+import { fetchAllUserStudySessions } from "@/lib/sessions-loader";
 import { DashboardSkeleton } from "@/components/page-skeletons";
 
 const MonthlyStudyTrendChart = dynamic(
@@ -487,27 +488,11 @@ export default function Dashboard() {
       };
 
       const fetchSessions = async () => {
-        const fullSessionsRes = await supabase
-          .from("study_sessions")
-          .select("id, subject, duration, created_at, note")
-          .eq("user_id", user.id)
-          .order("created_at", { ascending: false });
-
-        if (
-          fullSessionsRes.error &&
-          fullSessionsRes.error.message.includes("note")
-        ) {
-          const fallbackSessionsRes = await supabase
-            .from("study_sessions")
-            .select("id, subject, duration, created_at")
-            .eq("user_id", user.id)
-            .order("created_at", { ascending: false });
-          return (fallbackSessionsRes.data || []) as StudySession[];
-        }
-        if (!fullSessionsRes.error) {
-          return (fullSessionsRes.data || []) as StudySession[];
-        }
-        return [];
+        const res = await fetchAllUserStudySessions(user.id, {
+          includeNote: true,
+          maxRows: 5000,
+        });
+        return res.sessions as StudySession[];
       };
 
       const fetchExams = async () => {

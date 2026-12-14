@@ -11,12 +11,19 @@ import {
   type BillingProfile,
 } from "@/lib/billing";
 import { redeemGiftPromoCode } from "@/lib/promo-codes";
-import { dispatchReferralUpdated } from "@/lib/referrals";
+import {
+  GOLDEN_TARGET_QUALIFIED_INVITES,
+  countCompletedReferrals,
+  dispatchReferralUpdated,
+  hasUnlockedGoldenCoupon,
+  loadReferralSummary,
+} from "@/lib/referrals";
 import {
   PADDLE_CLIENT_TOKEN,
   PADDLE_DISCOUNT_ID_1USD,
   PADDLE_DISCOUNT_ID_YEARLY_12USD,
   PADDLE_ENV,
+  PADDLE_PRICE_LIFETIME,
   PADDLE_PRICE_MONTHLY,
   PADDLE_PRICE_MONTHLY_1USD,
   PADDLE_PRICE_YEARLY,
@@ -110,6 +117,34 @@ function loadPaddleSdk(): Promise<PaddleInstance> {
   return paddleScriptPromise;
 }
 
+async function verifyGoldenCouponEligibility(
+  currentUserId: string | null,
+  isAdmin: boolean
+): Promise<{ allowed: boolean; completed: number; reason?: string }> {
+  if (!currentUserId) {
+    return {
+      allowed: false,
+      completed: 0,
+      reason: "Sign in first to verify your Golden coupon eligibility.",
+    };
+  }
+  if (isAdmin) {
+    return { allowed: true, completed: GOLDEN_TARGET_QUALIFIED_INVITES };
+  }
+
+  const res = await loadReferralSummary();
+  const completed = countCompletedReferrals(res.data);
+  if (hasUnlockedGoldenCoupon(res.data)) {
+    return { allowed: true, completed };
+  }
+
+  return {
+    allowed: false,
+    completed,
+    reason: `This Golden coupon unlocks after ${GOLDEN_TARGET_QUALIFIED_INVITES} invited friends complete 5 study days & 10 hours (${completed}/${GOLDEN_TARGET_QUALIFIED_INVITES} completed). Track your progress on the Invite page.`,
+  };
+}
+
 export default function PricingPlans({
   compact = false,
 }: {
@@ -117,9 +152,9 @@ export default function PricingPlans({
 }) {
   const router = useRouter();
   const { toast } = useNotifications();
-  const [billingCycle, setBillingCycle] = useState<"monthly" | "yearly">(
-    "monthly"
-  );
+  const [billingCycle, setBillingCycle] = useState<
+    "monthly" | "yearly" | "lifetime"
+  >("monthly");
   const [userId, setUserId] = useState<string | null>(null);
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [billingProfile, setBillingProfile] = useState<BillingProfile>(
@@ -137,49 +172,76 @@ export default function PricingPlans({
 
   useEffect(() => {
     let mounted = true;
-    const prefillFromQuery = async () => {
-      await Promise.resolve();
-      if (!mounted || typeof window === "undefined") return;
-      const params = new URLSearchParams(window.location.search);
-      const qCode = (params.get("code") || params.get("gift") || "")
-        .trim()
-        .toUpperCase()
-        .replace(/\s+/g, "");
-      if (qCode) {
-        setDiscountInput(qCode);
-        if (qCode === PRO_DISCOUNT_CODE || qCode === PRO_YEARLY_DISCOUNT_CODE) {
-          if (qCode === PRO_YEARLY_DISCOUNT_CODE) {
-            setBillingCycle("yearly");
-          }
-          setAppliedDiscountCode(qCode);
-          setDiscountError(false);
-          setDiscountMessage(
-            `Code ${qCode} applied! Pro is ${PRICING.pro.discountedMonthlyPriceLabel}/mo or ${PRICING.pro.discountedYearlyPriceLabel}/yr.`
-          );
+
+    const loadInitialPricingState = async () => {
+      let qCode = "";
+      if (typeof window !== "undefined") {
+        const params = new URLSearchParams(window.location.search);
+        qCode = (params.get("code") || params.get("gift") || "")
+          .trim()
+          .toUpperCase()
+          .replace(/\s+/g, "");
+        if (qCode) {
+          setDiscountInput(qCode);
         }
       }
-    };
-    void prefillFromQuery();
 
-    supabase.auth
-      .getUser()
-      .then(async ({ data }) => {
-        if (!mounted || !data.user) return;
-        setUserId(data.user.id);
-        setUserEmail(data.user.email ?? null);
-        trackFunnelEvent(data.user.id, "pricing_viewed", { compact });
-        const profile = await loadUserBillingProfile(data.user.id);
-        if (mounted) {
+      try {
+        const { data } = await supabase.auth.getUser();
+        if (!mounted) return;
+        const signedInUser = data.user;
+        let isUserAdmin = false;
+
+        if (signedInUser) {
+          setUserId(signedInUser.id);
+          setUserEmail(signedInUser.email ?? null);
+          trackFunnelEvent(signedInUser.id, "pricing_viewed", { compact });
+          const profile = await loadUserBillingProfile(signedInUser.id);
+          if (!mounted) return;
           setBillingProfile(profile);
+          isUserAdmin = profile.isAdmin;
         }
-      })
-      .catch(() => {});
+
+        if (
+          qCode &&
+          (qCode === PRO_DISCOUNT_CODE || qCode === PRO_YEARLY_DISCOUNT_CODE)
+        ) {
+          const eligibility = await verifyGoldenCouponEligibility(
+            signedInUser?.id ?? null,
+            isUserAdmin
+          );
+          if (!mounted) return;
+          if (eligibility.allowed) {
+            if (qCode === PRO_YEARLY_DISCOUNT_CODE) {
+              setBillingCycle("yearly");
+            }
+            setAppliedDiscountCode(qCode);
+            setDiscountError(false);
+            setDiscountMessage(
+              `Code ${qCode} applied! Pro is ${PRICING.pro.discountedMonthlyPriceLabel}/mo or ${PRICING.pro.discountedYearlyPriceLabel}/yr.`
+            );
+          } else {
+            setAppliedDiscountCode(null);
+            setDiscountError(true);
+            setDiscountMessage(
+              eligibility.reason ||
+                "You have not unlocked this Golden coupon yet."
+            );
+          }
+        }
+      } catch {
+        // Ignore auth check errors on public pricing view
+      }
+    };
+
+    void loadInitialPricingState();
     return () => {
       mounted = false;
     };
   }, [compact]);
 
-  const isDiscountApplied = appliedDiscountCode !== null;
+  const isDiscountApplied =
+    appliedDiscountCode !== null && billingCycle !== "lifetime";
   const effectivePaddleDiscountCode = isDiscountApplied
     ? billingCycle === "yearly"
       ? PRO_YEARLY_DISCOUNT_CODE
@@ -188,13 +250,17 @@ export default function PricingPlans({
   const activeDiscountedPriceId =
     billingCycle === "monthly"
       ? PADDLE_PRICE_MONTHLY_1USD
-      : PADDLE_PRICE_YEARLY_12USD;
+      : billingCycle === "yearly"
+        ? PADDLE_PRICE_YEARLY_12USD
+        : "";
   const selectedPriceId =
-    isDiscountApplied && activeDiscountedPriceId
-      ? activeDiscountedPriceId
-      : billingCycle === "monthly"
-        ? PADDLE_PRICE_MONTHLY
-        : PADDLE_PRICE_YEARLY;
+    billingCycle === "lifetime"
+      ? PADDLE_PRICE_LIFETIME
+      : isDiscountApplied && activeDiscountedPriceId
+        ? activeDiscountedPriceId
+        : billingCycle === "monthly"
+          ? PADDLE_PRICE_MONTHLY
+          : PADDLE_PRICE_YEARLY;
   const isPaddleReady = Boolean(PADDLE_CLIENT_TOKEN && selectedPriceId);
 
   const handleApplyDiscount = async (e: React.FormEvent) => {
@@ -208,10 +274,31 @@ export default function PricingPlans({
     }
 
     if (cleaned === PRO_DISCOUNT_CODE || cleaned === PRO_YEARLY_DISCOUNT_CODE) {
+      setIsRedeemingCode(true);
+      setDiscountError(false);
+      setDiscountMessage("");
+      const eligibility = await verifyGoldenCouponEligibility(
+        userId,
+        billingProfile.isAdmin
+      );
+      setIsRedeemingCode(false);
+
+      if (!eligibility.allowed) {
+        setDiscountError(true);
+        setDiscountMessage(
+          eligibility.reason || "You have not unlocked this Golden coupon yet."
+        );
+        return;
+      }
+
       const nextCycle =
-        cleaned === PRO_YEARLY_DISCOUNT_CODE ? "yearly" : billingCycle;
-      if (cleaned === PRO_YEARLY_DISCOUNT_CODE && billingCycle !== "yearly") {
-        setBillingCycle("yearly");
+        cleaned === PRO_YEARLY_DISCOUNT_CODE
+          ? "yearly"
+          : billingCycle === "lifetime"
+            ? "monthly"
+            : billingCycle;
+      if (nextCycle !== billingCycle) {
+        setBillingCycle(nextCycle);
       }
 
       setAppliedDiscountCode(cleaned);
@@ -282,7 +369,9 @@ export default function PricingPlans({
       const discountedLabel =
         billingCycle === "monthly"
           ? `${PRICING.pro.discountedMonthlyPriceLabel}/mo`
-          : `${PRICING.pro.discountedYearlyPriceLabel}/yr`;
+          : billingCycle === "yearly"
+            ? `${PRICING.pro.discountedYearlyPriceLabel}/yr`
+            : `${PRICING.pro.lifetimePriceLabel} once`;
       const priceNote = effectivePaddleDiscountCode
         ? ` (Discount code ${effectivePaddleDiscountCode} applied for ${discountedLabel})`
         : "";
@@ -297,6 +386,9 @@ export default function PricingPlans({
       const paddle = await loadPaddleSdk();
       const customData: Record<string, string> = {};
       if (userId) customData.userId = userId;
+      if (billingCycle === "lifetime") {
+        customData.planCycle = "lifetime";
+      }
       if (effectivePaddleDiscountCode) {
         customData.discountCode = effectivePaddleDiscountCode;
       }
@@ -376,6 +468,28 @@ export default function PricingPlans({
               }`}
             >
               Save {PRICING.pro.yearlySavingsPercent}%
+            </span>
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={billingCycle === "lifetime"}
+            onClick={() => setBillingCycle("lifetime")}
+            className={`flex items-center gap-2 rounded-full px-4 py-1.5 text-xs font-semibold transition sm:text-sm ${
+              billingCycle === "lifetime"
+                ? "bg-white text-black shadow-sm"
+                : "text-white/65 hover:text-white"
+            }`}
+          >
+            <span>Lifetime</span>
+            <span
+              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                billingCycle === "lifetime"
+                  ? "bg-amber-500/20 text-amber-900"
+                  : "bg-amber-500/15 text-amber-300"
+              }`}
+            >
+              Pay once
             </span>
           </button>
         </div>
@@ -458,16 +572,23 @@ export default function PricingPlans({
                 isDiscountApplied ? "text-emerald-300" : "text-white"
               }`}
             >
-              {billingCycle === "monthly"
-                ? isDiscountApplied
-                  ? PRICING.pro.discountedMonthlyPriceLabel
-                  : PRICING.pro.monthlyPriceLabel
-                : isDiscountApplied
-                  ? PRICING.pro.discountedYearlyPriceLabel
-                  : PRICING.pro.yearlyPriceLabel}
+              {billingCycle === "lifetime"
+                ? PRICING.pro.lifetimePriceLabel
+                : billingCycle === "monthly"
+                  ? isDiscountApplied
+                    ? PRICING.pro.discountedMonthlyPriceLabel
+                    : PRICING.pro.monthlyPriceLabel
+                  : isDiscountApplied
+                    ? PRICING.pro.discountedYearlyPriceLabel
+                    : PRICING.pro.yearlyPriceLabel}
             </span>
             <span className="text-xs text-white/50 sm:text-sm">
-              / {billingCycle === "monthly" ? "month" : "year"}
+              /{" "}
+              {billingCycle === "lifetime"
+                ? "one-time"
+                : billingCycle === "monthly"
+                  ? "month"
+                  : "year"}
             </span>
             {effectivePaddleDiscountCode && (
               <span className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
@@ -482,6 +603,11 @@ export default function PricingPlans({
                   ? PRICING.pro.discountedYearlyMonthlyEquivalent
                   : PRICING.pro.yearlyMonthlyEquivalent}
                 /mo billed annually)
+              </span>
+            )}
+            {billingCycle === "lifetime" && (
+              <span className="text-xs font-medium text-amber-300">
+                Pay once &middot; StudyTracker Pro forever &middot; No recurring bills
               </span>
             )}
           </div>
@@ -575,13 +701,15 @@ export default function PricingPlans({
           >
             {openingCheckout
               ? "Opening Checkout..."
-              : billingCycle === "monthly"
-                ? isDiscountApplied
-                  ? `Upgrade to Pro — ${PRICING.pro.discountedMonthlyPriceLabel}/mo`
-                  : `Upgrade to Pro — ${PRICING.pro.monthlyPriceLabel}/mo`
-                : isDiscountApplied
-                  ? `Upgrade to Pro — ${PRICING.pro.discountedYearlyPriceLabel}/yr`
-                  : `Upgrade to Pro — ${PRICING.pro.yearlyPriceLabel}/yr`}
+              : billingCycle === "lifetime"
+                ? `Upgrade to Pro — ${PRICING.pro.lifetimePriceLabel} lifetime`
+                : billingCycle === "monthly"
+                  ? isDiscountApplied
+                    ? `Upgrade to Pro — ${PRICING.pro.discountedMonthlyPriceLabel}/mo`
+                    : `Upgrade to Pro — ${PRICING.pro.monthlyPriceLabel}/mo`
+                  : isDiscountApplied
+                    ? `Upgrade to Pro — ${PRICING.pro.discountedYearlyPriceLabel}/yr`
+                    : `Upgrade to Pro — ${PRICING.pro.yearlyPriceLabel}/yr`}
           </button>
 
           {userId && !billingProfile.freeTrialClaimed && !billingProfile.isPro && (

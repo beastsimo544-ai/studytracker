@@ -1351,6 +1351,12 @@ export default function NotificationProvider({
     window.addEventListener("focus", handleFocusCheck);
 
     const interval = window.setInterval(() => {
+      if (
+        typeof document !== "undefined" &&
+        document.visibilityState === "hidden"
+      ) {
+        return;
+      }
       void checkForAppUpdate();
     }, 30 * 60 * 1000);
 

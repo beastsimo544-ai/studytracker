@@ -9,6 +9,9 @@ import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 
 const MAX_WEBHOOK_BODY_BYTES = 512 * 1024;
+const LIFETIME_PRICE_ID = (
+  process.env.NEXT_PUBLIC_PADDLE_PRICE_LIFETIME || ""
+).trim();
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -223,15 +226,20 @@ export async function POST(req: Request) {
         txStatus === "billed" ||
         txStatus === "paid"
       ) {
+        const isLifetime =
+          data.custom_data?.planCycle === "lifetime" ||
+          Boolean(LIFETIME_PRICE_ID && priceId && priceId === LIFETIME_PRICE_ID);
         const patch: ProfileBillingPatch = {
           plan: "pro",
-          subscription_status: "active",
+          subscription_status: isLifetime ? "lifetime" : "active",
           cancel_at_period_end: false,
         };
         if (customerId) patch.paddle_customer_id = customerId;
         if (subscriptionId) patch.paddle_subscription_id = subscriptionId;
         if (priceId) patch.paddle_price_id = priceId;
-        if (data.billing_period?.ends_at) {
+        if (isLifetime) {
+          patch.current_period_end = null;
+        } else if (data.billing_period?.ends_at) {
           patch.current_period_end = data.billing_period.ends_at;
         }
         await upsertProfileBilling(userId, patch);
@@ -258,6 +266,20 @@ export async function POST(req: Request) {
       eventType === "subscription.canceled" ||
       eventType === "subscription.paused"
     ) {
+      const admin = getSupabaseAdmin();
+      const existingStatusRes = await admin
+        .from("profiles")
+        .select("subscription_status")
+        .eq("user_id", userId)
+        .maybeSingle();
+      if (existingStatusRes.data?.subscription_status === "lifetime") {
+        return NextResponse.json({
+          received: true,
+          eventType,
+          matched: true,
+          preservedLifetime: true,
+        });
+      }
       const patch: ProfileBillingPatch = {
         plan: "free",
         subscription_status: data.status ?? "canceled",

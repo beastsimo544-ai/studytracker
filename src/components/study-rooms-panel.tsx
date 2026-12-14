@@ -19,6 +19,11 @@ import {
   type PublicStudyRoomSummary,
   type StudyRoomState,
 } from "@/lib/study-rooms";
+import {
+  enqueueOfflineSession,
+  isLikelyNetworkError,
+} from "@/lib/offline-session-queue";
+import { splitSessionByLocalDay } from "@/lib/session-day-split";
 import { SITE_URL } from "@/lib/site-config";
 import { supabase } from "@/lib/supabase";
 
@@ -314,20 +319,79 @@ export default function StudyRoomsPanel({
     if (!activeRoom || !currentUserId || isSavingBlock) return;
     const subjectName = mySubjectInput.trim() || "Focus Room Study";
     const durationSecs = activeRoom.focus_minutes * 60;
+    const finishMs = Date.now();
+    const noteLabel = `Synced Study Room: ${activeRoom.name}`;
     setIsSavingBlock(true);
 
-    const { error } = await supabase.from("study_sessions").insert({
-      user_id: currentUserId,
-      subject: subjectName,
-      duration: durationSecs,
-      note: `Synced Study Room: ${activeRoom.name}`,
+    const daySlices = splitSessionByLocalDay({
+      totalSeconds: durationSecs,
+      fallbackStartMs: finishMs - durationSecs * 1000,
+      finishMs,
     });
+    const slicesToSave =
+      daySlices.length > 0
+        ? daySlices
+        : [
+            {
+              durationSeconds: durationSecs,
+              createdAtIso: new Date(finishMs).toISOString(),
+            },
+          ];
+
+    let insertRes = await supabase.from("study_sessions").insert(
+      slicesToSave.map((slice) => ({
+        user_id: currentUserId,
+        subject: subjectName,
+        duration: slice.durationSeconds,
+        note: noteLabel,
+        created_at: slice.createdAtIso,
+      }))
+    );
+
+    if (insertRes.error && insertRes.error.message.includes("note")) {
+      insertRes = await supabase.from("study_sessions").insert(
+        slicesToSave.map((slice) => ({
+          user_id: currentUserId,
+          subject: subjectName,
+          duration: slice.durationSeconds,
+          created_at: slice.createdAtIso,
+        }))
+      );
+    }
 
     setIsSavingBlock(false);
-    if (error) {
-      toast.error("Could not save session", error.message);
+    if (insertRes.error) {
+      if (isLikelyNetworkError(insertRes.error)) {
+        for (const slice of slicesToSave) {
+          enqueueOfflineSession({
+            user_id: currentUserId,
+            subject: subjectName,
+            duration: slice.durationSeconds,
+            note: noteLabel,
+            created_at: slice.createdAtIso,
+          });
+        }
+        setHasFinishedFocusBlock(false);
+        toast.info(
+          "Saved offline",
+          `${subjectName} · ${activeRoom.focus_minutes}m queued and will sync automatically.`
+        );
+        return;
+      }
+      toast.error("Could not save session", insertRes.error.message);
       return;
     }
+
+    try {
+      sessionStorage.removeItem(`studytracker_dash_cache_v1_${currentUserId}`);
+      sessionStorage.removeItem(`studytracker_history_v1_${currentUserId}`);
+      sessionStorage.removeItem(
+        `studytracker_friends_cache_v1_${currentUserId}`
+      );
+    } catch {
+      // Ignore storage errors
+    }
+
     setHasFinishedFocusBlock(false);
     toast.success(
       "Study block saved!",

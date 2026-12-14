@@ -7,6 +7,7 @@ import UserAvatar from "@/components/user-avatar";
 import { playSubtleCue, triggerHaptic } from "@/lib/haptics-audio";
 import { PRO_DISCOUNT_CODE } from "@/lib/site-config";
 import {
+  GOLDEN_TARGET_QUALIFIED_INVITES,
   REFERRAL_REQUIRED_DAYS,
   REFERRAL_REQUIRED_MINUTES,
   formatStudyHoursProgress,
@@ -14,8 +15,6 @@ import {
   type ReferralRecord,
 } from "@/lib/referrals";
 import { supabase } from "@/lib/supabase";
-
-const GOLDEN_TARGET_QUALIFIED_INVITES = 5;
 
 type ProfileSnippet = {
   username: string | null;

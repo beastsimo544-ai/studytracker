@@ -37,6 +37,10 @@ export const PADDLE_PRICE_YEARLY = (
   process.env.NEXT_PUBLIC_PADDLE_PRICE_YEARLY || ""
 ).trim();
 
+export const PADDLE_PRICE_LIFETIME = (
+  process.env.NEXT_PUBLIC_PADDLE_PRICE_LIFETIME || ""
+).trim();
+
 export const PRO_DISCOUNT_CODE = (
   process.env.NEXT_PUBLIC_PRO_DISCOUNT_CODE || "STUDY1"
 )
@@ -96,6 +100,8 @@ export const PRICING = {
     discountedYearlyMonthlyEquivalent: "1.00",
     yearlyMonthlyEquivalent: "2.50",
     yearlySavingsPercent: 17,
+    lifetimePrice: 49,
+    lifetimePriceLabel: "$49",
     description:
       "Full analytics, distraction & screen-time guard, profile customization, and unlimited planning.",
     features: [

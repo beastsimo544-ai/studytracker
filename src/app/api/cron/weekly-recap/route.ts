@@ -12,6 +12,15 @@ function formatHours(totalSeconds: number): string {
   return `${mins}m`;
 }
 
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 export async function GET(req: Request) {
   const secret = process.env.CRON_SECRET?.trim();
   const authHeader = req.headers.get("authorization") || "";
@@ -30,18 +39,77 @@ export async function GET(req: Request) {
   }
 
   const weekAgoIso = new Date(Date.now() - 7 * 86400 * 1000).toISOString();
+  const todayDateStr = new Date().toISOString().slice(0, 10);
+  const pageSize = 1000;
 
-  const [sessionsRes, examsRes, usersRes] = await Promise.all([
-    supabaseAdmin
-      .from("study_sessions")
-      .select("user_id, duration, subject")
-      .gte("created_at", weekAgoIso),
-    supabaseAdmin
-      .from("exams")
-      .select("user_id, title, exam_date")
-      .gte("exam_date", new Date().toISOString().slice(0, 10))
-      .order("exam_date", { ascending: true }),
-    supabaseAdmin.auth.admin.listUsers({ page: 1, perPage: 1000 }),
+  const fetchAllSessions = async () => {
+    const rows: Array<{
+      user_id: string | null;
+      duration: number | null;
+      subject: string | null;
+    }> = [];
+    for (let pageIdx = 0; pageIdx < 50; pageIdx += 1) {
+      const from = pageIdx * pageSize;
+      const to = from + pageSize - 1;
+      const res = await supabaseAdmin
+        .from("study_sessions")
+        .select("user_id, duration, subject")
+        .gte("created_at", weekAgoIso)
+        .range(from, to);
+      if (res.error) {
+        return { rows, error: res.error };
+      }
+      const batch = res.data || [];
+      rows.push(...batch);
+      if (batch.length < pageSize) break;
+    }
+    return { rows, error: null };
+  };
+
+  const fetchAllExams = async () => {
+    const rows: Array<{
+      user_id: string | null;
+      title: string | null;
+      exam_date: string | null;
+    }> = [];
+    for (let pageIdx = 0; pageIdx < 25; pageIdx += 1) {
+      const from = pageIdx * pageSize;
+      const to = from + pageSize - 1;
+      const res = await supabaseAdmin
+        .from("exams")
+        .select("user_id, title, exam_date")
+        .gte("exam_date", todayDateStr)
+        .order("exam_date", { ascending: true })
+        .range(from, to);
+      if (res.error) {
+        break;
+      }
+      const batch = res.data || [];
+      rows.push(...batch);
+      if (batch.length < pageSize) break;
+    }
+    return rows;
+  };
+
+  const fetchAllUsers = async () => {
+    const collected: Array<{ id: string; email?: string | null }> = [];
+    for (let page = 1; page <= 25; page += 1) {
+      const res = await supabaseAdmin.auth.admin.listUsers({
+        page,
+        perPage: pageSize,
+      });
+      if (res.error) break;
+      const batch = res.data?.users || [];
+      collected.push(...batch);
+      if (batch.length < pageSize) break;
+    }
+    return collected;
+  };
+
+  const [sessionsRes, examRows, users] = await Promise.all([
+    fetchAllSessions(),
+    fetchAllExams(),
+    fetchAllUsers(),
   ]);
 
   if (sessionsRes.error) {
@@ -53,7 +121,7 @@ export async function GET(req: Request) {
 
   const secondsByUser: Record<string, number> = {};
   const topSubjectByUser: Record<string, Record<string, number>> = {};
-  for (const row of sessionsRes.data || []) {
+  for (const row of sessionsRes.rows) {
     const uid = String(row.user_id || "");
     const dur = Math.max(0, Number(row.duration) || 0);
     if (!uid || dur <= 0) continue;
@@ -64,7 +132,7 @@ export async function GET(req: Request) {
   }
 
   const nextExamByUser: Record<string, { title: string; exam_date: string }> = {};
-  for (const row of examsRes.data || []) {
+  for (const row of examRows) {
     const uid = String(row.user_id || "");
     if (!uid || nextExamByUser[uid]) continue;
     nextExamByUser[uid] = {
@@ -77,7 +145,6 @@ export async function GET(req: Request) {
   const fromEmail =
     process.env.RESEND_FROM_EMAIL?.trim() ||
     "StudyTracker <hello@studyingtracker.com>";
-  const users = usersRes.data?.users || [];
 
   let sentCount = 0;
   let eligibleCount = 0;
@@ -95,8 +162,9 @@ export async function GET(req: Request) {
 
     if (!resendKey) continue;
 
+    const safeTopSubj = escapeHtml(topSubj);
     const examLine = nextExam
-      ? `<p>Next upcoming exam: <strong>${nextExam.title}</strong> (${nextExam.exam_date})</p>`
+      ? `<p>Next upcoming exam: <strong>${escapeHtml(nextExam.title)}</strong> (${escapeHtml(nextExam.exam_date)})</p>`
       : "";
 
     try {
@@ -110,7 +178,7 @@ export async function GET(req: Request) {
           from: fromEmail,
           to: [email],
           subject: `Your StudyTracker Weekly Recap: ${formatHours(weekSecs)} logged`,
-          html: `<div style="font-family:sans-serif;max-width:520px;margin:0 auto;padding:20px"><h2>📊 Weekly Study Recap</h2><p>You logged <strong>${formatHours(weekSecs)}</strong> this week on StudyTracker.</p><p>Top subject: <strong>${topSubj}</strong></p>${examLine}<p><a href="https://studyingtracker.com/dashboard">Open your Dashboard &rarr;</a></p></div>`,
+          html: `<div style="font-family:sans-serif;max-width:520px;margin:0 auto;padding:20px"><h2>📊 Weekly Study Recap</h2><p>You logged <strong>${formatHours(weekSecs)}</strong> this week on StudyTracker.</p><p>Top subject: <strong>${safeTopSubj}</strong></p>${examLine}<p><a href="https://studyingtracker.com/dashboard">Open your Dashboard &rarr;</a></p></div>`,
         }),
       });
       if (resp.ok) sentCount += 1;

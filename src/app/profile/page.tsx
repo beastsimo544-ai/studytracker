@@ -16,6 +16,7 @@ import ProfileEffectOverlay, {
 } from "@/components/profile-effect-overlay";
 import { ProfileSkeleton } from "@/components/page-skeletons";
 import { ProBadge, ProChartGate } from "@/components/pro-gate-badge";
+import { fetchAllUserStudySessions } from "@/lib/sessions-loader";
 
 const MonthlyStudyTrendChart = dynamic(
   () => import("@/components/monthly-study-trend-chart"),
@@ -308,11 +309,10 @@ function ProfilePageContent() {
     if (likelySelfView) {
       const [profileRow, sessionsRes, subjectsRes] = await Promise.all([
         resolveTargetRow(),
-        supabase
-          .from("study_sessions")
-          .select("id, subject, duration, created_at")
-          .eq("user_id", user.id)
-          .order("created_at", { ascending: false }),
+        fetchAllUserStudySessions(user.id, {
+          includeNote: false,
+          maxRows: 5000,
+        }),
         supabase
           .from("subjects")
           .select("name, color")
@@ -320,10 +320,7 @@ function ProfilePageContent() {
           .order("created_at", { ascending: true }),
       ]);
       resolvedProfile = profileRow;
-      prefetchedSelfSessions =
-        !sessionsRes.error && sessionsRes.data
-          ? (sessionsRes.data as StudySession[])
-          : [];
+      prefetchedSelfSessions = sessionsRes.sessions as StudySession[];
       prefetchedSelfSubjects =
         !subjectsRes.error && subjectsRes.data
           ? (subjectsRes.data as { name: string; color?: string | null }[])

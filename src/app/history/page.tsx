@@ -17,6 +17,7 @@ import {
 import { exportSessionsToCsv } from "@/lib/csv-export";
 import { sanitizeMultilineText, sanitizeText } from "@/lib/sanitize";
 import { computeSessionFocusScore } from "@/lib/session-report";
+import { fetchUserStudySessionsPage } from "@/lib/sessions-loader";
 import {
   encodeSessionNoteWithTags,
   getReflectionTagMeta,
@@ -68,6 +69,9 @@ export default function HistoryPage() {
     Record<string, string | null>
   >({});
   const [isLoading, setIsLoading] = useState(true);
+  const [hasMoreSessions, setHasMoreSessions] = useState(false);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [isPro, setIsPro] = useState(false);
 
   const [editingSessionId, setEditingSessionId] = useState<number | null>(null);
@@ -125,6 +129,7 @@ export default function HistoryPage() {
       }
 
       currentUid = user.id;
+      setCurrentUserId(user.id);
       void refreshBilling(user.id);
 
       const historyCacheKey = `studytracker_history_v1_${user.id}`;
@@ -172,36 +177,19 @@ export default function HistoryPage() {
       };
 
       const fetchSessionsForHistory = async () => {
-        const fullSessionsRes = await supabase
-          .from("study_sessions")
-          .select("id, subject, duration, created_at, note")
-          .eq("user_id", user.id)
-          .order("created_at", { ascending: false });
-
-        if (
-          fullSessionsRes.error &&
-          fullSessionsRes.error.message.includes("note")
-        ) {
-          const fallbackSessionsRes = await supabase
-            .from("study_sessions")
-            .select("id, subject, duration, created_at")
-            .eq("user_id", user.id)
-            .order("created_at", { ascending: false });
-          if (fallbackSessionsRes.error) {
-            console.error(fallbackSessionsRes.error);
-            return null;
-          }
-          return (fallbackSessionsRes.data || []) as StudySession[];
-        }
-
-        if (fullSessionsRes.error) {
-          console.error(fullSessionsRes.error);
+        const res = await fetchUserStudySessionsPage(user.id, {
+          offset: 0,
+          limit: 300,
+          includeNote: true,
+        });
+        if (res.error) {
+          console.error(res.error);
           return null;
         }
-        return (fullSessionsRes.data || []) as StudySession[];
+        return res;
       };
 
-      const [subjectRows, loadedSessions] = await Promise.all([
+      const [subjectRows, sessionsPage] = await Promise.all([
         fetchSubjectsForHistory(),
         fetchSessionsForHistory(),
       ]);
@@ -218,15 +206,16 @@ export default function HistoryPage() {
         setManualSubject((prev) => prev || subjectNames[0]);
       }
 
-      if (loadedSessions) {
-        setSessions(loadedSessions);
+      if (sessionsPage) {
+        setSessions(sessionsPage.sessions);
+        setHasMoreSessions(sessionsPage.hasMore);
         try {
           sessionStorage.setItem(
             historyCacheKey,
             JSON.stringify({
               subjectNames,
               colorBySubject: colors,
-              sessions: loadedSessions.slice(0, 300),
+              sessions: sessionsPage.sessions.slice(0, 300),
             })
           );
         } catch {
@@ -256,6 +245,27 @@ export default function HistoryPage() {
 
   const formatDate = (date: string) => {
     return new Date(date).toLocaleString();
+  };
+
+  const handleLoadOlderSessions = async () => {
+    if (!currentUserId || isLoadingMore || !hasMoreSessions) return;
+    setIsLoadingMore(true);
+    const res = await fetchUserStudySessionsPage(currentUserId, {
+      offset: sessions.length,
+      limit: 300,
+      includeNote: true,
+    });
+    setIsLoadingMore(false);
+    if (res.error) {
+      toast.error("Could not load older sessions", res.error);
+      return;
+    }
+    setSessions((prev) => {
+      const seen = new Set(prev.map((item) => item.id));
+      const appended = res.sessions.filter((item) => !seen.has(item.id));
+      return [...prev, ...appended];
+    });
+    setHasMoreSessions(res.hasMore);
   };
 
   const handleAddManualSession = async (e: React.FormEvent) => {
@@ -1177,6 +1187,19 @@ export default function HistoryPage() {
                 </div>
               );
             })}
+          </div>
+        )}
+
+        {!isLoading && hasMoreSessions && (
+          <div className="mt-4 flex justify-center">
+            <button
+              type="button"
+              disabled={isLoadingMore}
+              onClick={() => void handleLoadOlderSessions()}
+              className="h-9 rounded-xl border border-white/15 bg-[#111113] px-4 text-xs font-medium text-white/80 transition hover:border-white/30 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isLoadingMore ? "Loading..." : "Load older sessions"}
+            </button>
           </div>
         )}
       </div>

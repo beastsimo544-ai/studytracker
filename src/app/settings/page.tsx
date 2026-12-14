@@ -1,17 +1,34 @@
 "use client";
 
 import { Capacitor } from "@capacitor/core";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
-import BillingSettingsCard from "@/components/billing-settings-card";
-import DistractionSitesManager from "@/components/distraction-sites-manager";
 import { openFeedbackModal } from "@/components/feedback-modal";
-import OwnerGiftPanel from "@/components/owner-gift-panel";
-import ProfileEffectPicker from "@/components/profile-effect-picker";
 import { ProBadge } from "@/components/pro-gate-badge";
-import ReferralHubCard from "@/components/referral-hub-card";
+
+const BillingSettingsCard = dynamic(
+  () => import("@/components/billing-settings-card"),
+  { ssr: false }
+);
+const DistractionSitesManager = dynamic(
+  () => import("@/components/distraction-sites-manager"),
+  { ssr: false }
+);
+const OwnerGiftPanel = dynamic(
+  () => import("@/components/owner-gift-panel"),
+  { ssr: false }
+);
+const ProfileEffectPicker = dynamic(
+  () => import("@/components/profile-effect-picker"),
+  { ssr: false }
+);
+const ReferralHubCard = dynamic(
+  () => import("@/components/referral-hub-card"),
+  { ssr: false }
+);
 import {
   BILLING_UPDATED_EVENT,
   loadUserBillingProfile,
