@@ -1,8 +1,8 @@
 {
-  "version": "2.2.12",
-  "buildCode": 48,
+  "version": "2.2.13",
+  "buildCode": 49,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Added Forgotten Timer Guard (2.5h check-in, 3h auto-pause, trim/save/discard recovery modal), 4h long-session confirmation, 12h session ceiling, and 2h overnight break cap.",
-  "releasedAt": "2026-12-14T15:08:00Z"
+  "notes": "Added Free Pro Month activation and Month 2 friend-referral guide to the onboarding setup flow, plus popup coordination during onboarding.",
+  "releasedAt": "2026-12-14T16:33:00Z"
 }

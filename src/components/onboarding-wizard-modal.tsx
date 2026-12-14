@@ -2,10 +2,30 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
-import { trackFunnelEvent } from "@/lib/funnel-analytics";
+import {
+  claimFreeTrial,
+  dispatchBillingUpdated,
+  loadUserBillingProfile,
+} from "@/lib/billing";
 import { saveDailyGoalMode, type DailyGoalMode } from "@/lib/exam-planner";
-import { triggerHaptic } from "@/lib/haptics-audio";
+import { trackFunnelEvent } from "@/lib/funnel-analytics";
+import { playSubtleCue, triggerHaptic } from "@/lib/haptics-audio";
 import { requestNotificationPermissions } from "@/lib/notifications";
+import {
+  clearOnboardingCompleted,
+  isOnboardingCompleted,
+  markOnboardingCompleted,
+  recordFreeTrialModalDismissed,
+  setOnboardingModalOpen,
+} from "@/lib/onboarding-state";
+import {
+  REFERRAL_REQUIRED_DAYS,
+  REFERRAL_REQUIRED_MINUTES,
+  buildInviteUrl,
+  dispatchReferralUpdated,
+  loadReferralSummary,
+  type ReferralSummary,
+} from "@/lib/referrals";
 import { sanitizeText } from "@/lib/sanitize";
 import { SUBJECT_COLOR_OPTIONS } from "@/lib/subject-colors";
 import { supabase } from "@/lib/supabase";
@@ -51,13 +71,18 @@ export type OnboardingCompletePayload = {
   openTimer?: boolean;
 };
 
-import {
-  clearOnboardingCompleted,
-  isOnboardingCompleted,
-  markOnboardingCompleted,
-} from "@/lib/onboarding-state";
-
 export { clearOnboardingCompleted, isOnboardingCompleted, markOnboardingCompleted };
+
+function formatTrialExpiryDate(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toLocaleDateString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
+}
 
 function getDateInputOffset(daysFromToday: number): string {
   const d = new Date();
@@ -153,7 +178,7 @@ function OnboardingWizardContent({
   onDismiss: () => void;
 }) {
   const { toast, refreshSchedules } = useNotifications();
-  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+  const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(1);
 
   // Step 1: Account name + personal quote
   const [usernameInput, setUsernameInput] = useState(
@@ -195,9 +220,99 @@ function OnboardingWizardContent({
   const [autoSyncExamGoal, setAutoSyncExamGoal] = useState(true);
   const [manualGoalMinutes, setManualGoalMinutes] = useState(120);
 
-  // Step 4: Reminders
+  // Step 4: Free Pro Month & Referral Month 2
+  const [rewardsLoaded, setRewardsLoaded] = useState(false);
+  const [isProActive, setIsProActive] = useState(false);
+  const [freeTrialClaimed, setFreeTrialClaimed] = useState(false);
+  const [premiumExpiresAt, setPremiumExpiresAt] = useState<string | null>(null);
+  const [referralSummary, setReferralSummary] = useState<ReferralSummary | null>(
+    null
+  );
+  const [isActivatingTrial, setIsActivatingTrial] = useState(false);
+  const [trialError, setTrialError] = useState("");
+  const [copiedInvite, setCopiedInvite] = useState(false);
+
+  // Step 5: Reminders
   const [remindersEnabled, setRemindersEnabled] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+
+  useEffect(() => {
+    setOnboardingModalOpen(true);
+    return () => {
+      setOnboardingModalOpen(false);
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+
+    const loadRewardsState = async () => {
+      const [billing, summaryRes] = await Promise.all([
+        loadUserBillingProfile(userId),
+        loadReferralSummary(),
+      ]);
+      if (!active) return;
+      setIsProActive(billing.isPro);
+      setFreeTrialClaimed(billing.freeTrialClaimed);
+      setPremiumExpiresAt(billing.premiumExpiresAt);
+      setReferralSummary(summaryRes.data);
+      setRewardsLoaded(true);
+    };
+
+    void loadRewardsState();
+
+    return () => {
+      active = false;
+    };
+  }, [userId]);
+
+  const handleActivateTrial = async () => {
+    if (isActivatingTrial) return;
+    setIsActivatingTrial(true);
+    setTrialError("");
+
+    const res = await claimFreeTrial();
+    setIsActivatingTrial(false);
+
+    if (!res.ok) {
+      setTrialError(
+        res.schemaMissing
+          ? "Free trial setup migration is still pending in Supabase."
+          : res.error || "Could not activate your free Pro month right now."
+      );
+      return;
+    }
+
+    triggerHaptic("success");
+    playSubtleCue("goal");
+    setIsProActive(true);
+    setFreeTrialClaimed(true);
+    setPremiumExpiresAt(res.premiumExpiresAt ?? null);
+    dispatchBillingUpdated();
+    dispatchReferralUpdated();
+
+    const expiryLabel = formatTrialExpiryDate(res.premiumExpiresAt);
+    toast.achievement(
+      "🎉 1-Month Free Pro Activated!",
+      expiryLabel
+        ? `StudyTracker Pro unlocked until ${expiryLabel} — no card required.`
+        : "30 days of StudyTracker Pro unlocked — no card required."
+    );
+  };
+
+  const handleCopyInviteLink = async () => {
+    if (!referralSummary?.referral_code) return;
+    const url = buildInviteUrl(referralSummary.referral_code);
+    try {
+      await navigator.clipboard.writeText(url);
+      triggerHaptic("light");
+      setCopiedInvite(true);
+      toast.success("Invite link copied!", "Share it with a friend to unlock Month 2.");
+      window.setTimeout(() => setCopiedInvite(false), 2000);
+    } catch {
+      toast.error("Copy failed", "You can always copy your link from the Invite page.");
+    }
+  };
 
   const cleanUsername = usernameInput.trim().replace(/^@+/, "");
 
@@ -476,6 +591,7 @@ function OnboardingWizardContent({
         subjects: subjectsToSave.length,
         goalMinutes: resolvedDailyGoalMinutes,
         goalMode: resolvedDailyGoalMode,
+        freeTrialActivated: isProActive || freeTrialClaimed,
       });
       refreshSchedules();
       triggerHaptic("success");
@@ -515,7 +631,7 @@ function OnboardingWizardContent({
       >
         <div className="flex items-center justify-between gap-2">
           <span className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-300">
-            Quick Setup · Step {step}/4
+            Quick Setup · Step {step}/5
           </span>
           <button
             type="button"
@@ -530,7 +646,7 @@ function OnboardingWizardContent({
         </div>
 
         <div className="mt-3 flex h-1.5 w-full gap-1.5">
-          {[1, 2, 3, 4].map((n) => (
+          {[1, 2, 3, 4, 5].map((n) => (
             <div
               key={n}
               className={`h-full flex-1 rounded-full transition ${
@@ -969,14 +1085,218 @@ function OnboardingWizardContent({
                 }}
                 className="h-10 rounded-xl bg-white px-5 text-xs font-semibold text-black transition hover:bg-white/90"
               >
-                Next: Reminders &amp; Tour &rarr;
+                Next: Free Pro Month &rarr;
               </button>
             </div>
           </div>
         )}
 
-        {/* STEP 4: REMINDERS + LAUNCH TOUR */}
+        {/* STEP 4: FREE PRO MONTH + HOW TO UNLOCK MONTH 2 */}
         {step === 4 && (
+          <div className="mt-5">
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-300">
+              <span aria-hidden="true">🎁</span>
+              <span>2 Months Free Pro</span>
+            </div>
+            <h2 className="mt-2 text-lg font-bold text-white sm:text-xl">
+              Claim your free Pro month
+            </h2>
+            <p className="mt-1 text-xs text-white/55">
+              Start Month 1 right now with no card required, and see how to unlock Month 2 by studying with a friend.
+            </p>
+
+            {/* Month 1 Card */}
+            <div
+              className={`mt-4 rounded-2xl border p-4 ${
+                isProActive || freeTrialClaimed
+                  ? "border-emerald-400/40 bg-emerald-500/[0.08]"
+                  : "border-emerald-400/30 bg-[#09090b]"
+              }`}
+            >
+              {isProActive || freeTrialClaimed ? (
+                <div className="flex items-start gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-emerald-400/40 bg-emerald-500/20 text-sm font-bold text-emerald-300">
+                    ✓
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-emerald-200">
+                      ✓ Month 1 Active — StudyTracker Pro
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-white/75">
+                      {formatTrialExpiryDate(premiumExpiresAt)
+                        ? `Active until ${formatTrialExpiryDate(premiumExpiresAt)}. All Pro features are unlocked.`
+                        : "All Pro features are unlocked on your account."}
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm font-bold text-white">
+                      Month 1 · 30 Days Free Pro (No Card)
+                    </p>
+                    {!rewardsLoaded && (
+                      <span className="text-[10px] text-white/40">Syncing...</span>
+                    )}
+                  </div>
+                  <ul className="mt-2.5 space-y-1.5 text-[11px] text-white/75">
+                    <li className="flex items-center gap-2">
+                      <span className="text-emerald-400">✓</span>
+                      <span>Unlimited subjects &amp; smart exam daily pacing</span>
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <span className="text-emerald-400">✓</span>
+                      <span>Deep Work Insights &amp; Screen Time Guard</span>
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <span className="text-emerald-400">✓</span>
+                      <span>Custom profile themes, badges &amp; focus soundscapes</span>
+                    </li>
+                  </ul>
+
+                  {trialError && (
+                    <p className="mt-2.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-200">
+                      {trialError}
+                    </p>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={isActivatingTrial}
+                    onClick={() => void handleActivateTrial()}
+                    className="mt-3.5 flex h-10 w-full items-center justify-center rounded-xl bg-emerald-400 px-4 text-xs font-bold text-black transition hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {isActivatingTrial
+                      ? "Activating Free Month..."
+                      : "Activate 1 Month Free Pro (No Card)"}
+                  </button>
+                </>
+              )}
+            </div>
+
+            {/* Month 2 Card */}
+            <div className="mt-3 rounded-2xl border border-white/10 bg-[#09090b] p-4">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-bold text-white sm:text-sm">
+                  How to Unlock Your 2nd Free Month
+                </p>
+                <span className="rounded-full border border-sky-400/35 bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-200">
+                  +1 Extra Month
+                </span>
+              </div>
+
+              <div className="mt-3 space-y-2.5 text-[11px]">
+                <div className="flex items-start gap-2.5">
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-sky-400/35 bg-sky-500/15 text-[10px] font-bold text-sky-200">
+                    1
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold text-white/90">
+                      Share your invite link
+                    </p>
+                    {referralSummary?.referral_code ? (
+                      <div className="mt-1.5 space-y-1.5">
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            readOnly
+                            value={buildInviteUrl(referralSummary.referral_code)}
+                            aria-label="Your invite link"
+                            className="h-8 min-w-0 flex-1 rounded-lg border border-white/12 bg-[#111114] px-2.5 text-[11px] text-white/80 outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyInviteLink()}
+                            className="h-8 shrink-0 rounded-lg border border-sky-400/35 bg-sky-500/15 px-2.5 text-[11px] font-semibold text-sky-200 transition hover:bg-sky-500/25"
+                          >
+                            {copiedInvite ? "Copied ✓" : "Copy Link"}
+                          </button>
+                        </div>
+                        <p className="text-[10px] text-white/50">
+                          Your code:{" "}
+                          <span className="rounded border border-white/15 bg-white/[0.04] px-1.5 py-0.5 font-mono font-semibold text-white/85">
+                            {referralSummary.referral_code}
+                          </span>
+                        </p>
+                      </div>
+                    ) : (
+                      <p className="mt-0.5 text-white/55">
+                        Your personal invite link is always ready in the{" "}
+                        <span className="text-white/80">🎁 Invite</span> tab.
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-2.5">
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-sky-400/35 bg-sky-500/15 text-[10px] font-bold text-sky-200">
+                    2
+                  </span>
+                  <p className="text-white/75">
+                    <strong className="text-white">Your friend joins &amp; studies:</strong>{" "}
+                    When they sign up with your link or code and log{" "}
+                    <strong className="text-emerald-300">
+                      {REFERRAL_REQUIRED_DAYS} active study days &amp;{" "}
+                      {Math.round(REFERRAL_REQUIRED_MINUTES / 60)} total hours
+                    </strong>
+                    , <strong className="text-white">+1 extra free month (+30 days)</strong> is automatically added to your Pro.
+                  </p>
+                </div>
+
+                <div className="flex items-start gap-2.5 rounded-xl border border-amber-400/25 bg-amber-500/[0.07] p-2.5">
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-amber-400/40 bg-amber-500/20 text-[10px] font-bold text-amber-200">
+                    3
+                  </span>
+                  <p className="text-amber-100/85">
+                    <strong className="text-amber-300">Bonus Golden Reward:</strong>{" "}
+                    Inviting <strong className="text-white">5 friends</strong> who complete the {REFERRAL_REQUIRED_DAYS} days &amp; {Math.round(REFERRAL_REQUIRED_MINUTES / 60)} hours requirement unlocks a{" "}
+                    <strong className="text-amber-300">hidden Golden $1/mo Pro coupon</strong> in the Invite tab.
+                  </p>
+                </div>
+
+                {referralSummary?.invitee_referral && (
+                  <p className="rounded-xl border border-sky-400/25 bg-sky-500/10 px-3 py-2 text-[11px] text-sky-200">
+                    ✓ Friend invite linked! Studying{" "}
+                    {REFERRAL_REQUIRED_DAYS} days &amp;{" "}
+                    {Math.round(REFERRAL_REQUIRED_MINUTES / 60)} hours will unlock a bonus month for you too.
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="mt-6 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setStep(3)}
+                className="h-10 rounded-xl border border-white/15 px-4 text-xs font-medium text-white/75 hover:text-white"
+              >
+                &larr; Back
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic("light");
+                  if (!isProActive && !freeTrialClaimed) {
+                    recordFreeTrialModalDismissed(userId);
+                  }
+                  setStep(5);
+                }}
+                className={
+                  isProActive || freeTrialClaimed
+                    ? "h-10 rounded-xl bg-white px-5 text-xs font-semibold text-black transition hover:bg-white/90"
+                    : "h-10 rounded-xl border border-white/15 px-4 text-xs font-medium text-white/70 transition hover:border-white/30 hover:text-white"
+                }
+              >
+                {isProActive || freeTrialClaimed
+                  ? "Next: Reminders & Launch \u2192"
+                  : "Skip for now \u2192"}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* STEP 5: REMINDERS + LAUNCH TOUR */}
+        {step === 5 && (
           <div className="mt-5">
             <h2 className="text-lg font-bold text-white sm:text-xl">
               Almost ready — stay consistent!
@@ -1030,12 +1350,17 @@ function OnboardingWizardContent({
                 Goal: {formatCompactMinutes(resolvedDailyGoalMinutes)}/day{" "}
                 {resolvedDailyGoalMode === "exam_plan" ? "(Exam Synced)" : ""}
               </span>
+              {isProActive && (
+                <span className="rounded-full border border-emerald-400/40 bg-emerald-500/20 px-2.5 py-1 font-semibold text-emerald-200">
+                  ✨ Pro Active
+                </span>
+              )}
             </div>
 
             <div className="mt-6 flex flex-wrap items-center justify-between gap-2">
               <button
                 type="button"
-                onClick={() => setStep(3)}
+                onClick={() => setStep(4)}
                 className="h-10 rounded-xl border border-white/15 px-4 text-xs font-medium text-white/75 hover:text-white"
               >
                 &larr; Back

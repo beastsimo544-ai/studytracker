@@ -12,12 +12,17 @@ import {
 } from "@/lib/billing";
 import { playSubtleCue, triggerHaptic } from "@/lib/haptics-audio";
 import {
+  FREE_TRIAL_MODAL_DISMISS_PREFIX,
+  ONBOARDING_STATE_CHANGED_EVENT,
+  isOnboardingModalOpen,
+  recordFreeTrialModalDismissed,
+} from "@/lib/onboarding-state";
+import {
   REFERRAL_UPDATED_EVENT,
   dispatchReferralUpdated,
 } from "@/lib/referrals";
 import { getFastSessionUser } from "@/lib/supabase";
 
-const DISMISS_PREFIX = "studytracker_free_trial_modal_dismissed_v1_";
 const DISMISS_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 
 const EXCLUDED_PATHS = new Set([
@@ -42,21 +47,12 @@ function isExcludedRoute(pathname: string | null): boolean {
 function wasRecentlyDismissed(userId: string): boolean {
   if (typeof window === "undefined") return false;
   try {
-    const raw = window.localStorage.getItem(`${DISMISS_PREFIX}${userId}`);
+    const raw = window.localStorage.getItem(`${FREE_TRIAL_MODAL_DISMISS_PREFIX}${userId}`);
     if (!raw) return false;
     const ts = Number(raw);
     return Number.isFinite(ts) && Date.now() - ts < DISMISS_COOLDOWN_MS;
   } catch {
     return false;
-  }
-}
-
-function recordDismiss(userId: string | null): void {
-  if (typeof window === "undefined" || !userId) return;
-  try {
-    window.localStorage.setItem(`${DISMISS_PREFIX}${userId}`, String(Date.now()));
-  } catch {
-    // Ignore storage quota errors
   }
 }
 
@@ -83,6 +79,10 @@ export default function FreeTrialPopupModal() {
   const [errorMsg, setErrorMsg] = useState("");
 
   const evaluateEligibility = useCallback(async () => {
+    if (isOnboardingModalOpen()) {
+      setOpen(false);
+      return;
+    }
     if (isExcludedRoute(pathname)) {
       setOpen(false);
       return;
@@ -138,20 +138,29 @@ export default function FreeTrialPopupModal() {
     const onUpdated = () => {
       void handleSync();
     };
+    const onOnboardingStateChanged = () => {
+      if (isOnboardingModalOpen()) {
+        setOpen(false);
+      } else {
+        void evaluateEligibility();
+      }
+    };
 
     window.addEventListener(BILLING_UPDATED_EVENT, onUpdated);
     window.addEventListener(REFERRAL_UPDATED_EVENT, onUpdated);
+    window.addEventListener(ONBOARDING_STATE_CHANGED_EVENT, onOnboardingStateChanged);
 
     return () => {
       window.clearTimeout(delayTimer);
       window.removeEventListener(BILLING_UPDATED_EVENT, onUpdated);
       window.removeEventListener(REFERRAL_UPDATED_EVENT, onUpdated);
+      window.removeEventListener(ONBOARDING_STATE_CHANGED_EVENT, onOnboardingStateChanged);
     };
   }, [evaluateEligibility, hasActivated, pathname]);
 
   const handleDismiss = () => {
     triggerHaptic("light");
-    recordDismiss(userId);
+    recordFreeTrialModalDismissed(userId);
     setOpen(false);
     setHasActivated(false);
   };
