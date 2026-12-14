@@ -1,8 +1,8 @@
 {
-  "version": "2.2.14",
-  "buildCode": 50,
+  "version": "2.2.15",
+  "buildCode": 51,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Gated Golden coupon eligibility, added Lifetime Pro option, Continue with Google OAuth, fixed post-login redirect, added 4 AM Study Room day-splitting & offline sync, paginated session loading, and added Android in-app update banner.",
-  "releasedAt": "2026-12-14T16:56:00Z"
+  "notes": "Added automatic Morocco ($1/mo & $12/yr) regional pricing and exclusive STUDY1 coupon banner on Pricing.",
+  "releasedAt": "2026-12-14T17:51:00Z"
 }

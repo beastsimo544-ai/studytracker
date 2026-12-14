@@ -60,6 +60,10 @@ import {
   countCompletedReferrals,
   hasUnlockedGoldenCoupon,
 } from "../src/lib/golden-coupon.ts";
+import {
+  isMoroccoRegionalPricingCountry,
+  resolveRegionalProPricing,
+} from "../src/lib/regional-pricing.ts";
 
 test("country helpers normalize ISO codes, build flags, and reject placeholders", () => {
   assert.equal(normalizeCountryCode(" ma "), "MA");
@@ -718,4 +722,25 @@ test("countCompletedReferrals and hasUnlockedGoldenCoupon require 5 completed in
   };
   assert.equal(countCompletedReferrals(unlocked), 5);
   assert.equal(hasUnlockedGoldenCoupon(unlocked), true);
+});
+
+test("isMoroccoRegionalPricingCountry and resolveRegionalProPricing apply $1/$12 only for MA", () => {
+  assert.equal(isMoroccoRegionalPricingCountry("MA"), true);
+  assert.equal(isMoroccoRegionalPricingCountry(" ma "), true);
+  for (const other of ["US", "FR", "GB", "XX", "T1", "", null, undefined]) {
+    assert.equal(isMoroccoRegionalPricingCountry(other), false);
+  }
+
+  assert.deepEqual(resolveRegionalProPricing("MA"), {
+    isMorocco: true,
+    monthlyPriceLabel: "$1",
+    yearlyPriceLabel: "$12",
+    yearlyMonthlyEquivalent: "1.00",
+  });
+  assert.deepEqual(resolveRegionalProPricing("US"), {
+    isMorocco: false,
+    monthlyPriceLabel: "$3",
+    yearlyPriceLabel: "$30",
+    yearlyMonthlyEquivalent: "2.50",
+  });
 });

@@ -12,11 +12,13 @@ import {
   openPaddleBillingPortal,
   type BillingProfile,
 } from "@/lib/billing";
+import { loadCachedCountryCode } from "@/lib/country-sync";
 import { redeemGiftPromoCode } from "@/lib/promo-codes";
 import {
   REFERRAL_UPDATED_EVENT,
   dispatchReferralUpdated,
 } from "@/lib/referrals";
+import { resolveRegionalProPricing } from "@/lib/regional-pricing";
 import { PRICING, SUPPORT_EMAIL } from "@/lib/site-config";
 
 function formatDateLabel(iso: string | null): string | null {
@@ -35,6 +37,7 @@ export default function BillingSettingsCard({ userId }: { userId: string }) {
   const [billing, setBilling] = useState<BillingProfile>(DEFAULT_BILLING_PROFILE);
   const [isLoading, setIsLoading] = useState(true);
   const [isNativeApp, setIsNativeApp] = useState(false);
+  const [countryCode, setCountryCode] = useState<string | null>(null);
   const [checkoutSuccess, setCheckoutSuccess] = useState(false);
   const [openingPortal, setOpeningPortal] = useState(false);
   const [giftCodeInput, setGiftCodeInput] = useState("");
@@ -53,6 +56,7 @@ export default function BillingSettingsCard({ userId }: { userId: string }) {
       if (!active) return;
 
       setIsNativeApp(Capacitor.isNativePlatform());
+      setCountryCode(loadCachedCountryCode(userId));
 
       const params = new URLSearchParams(window.location.search);
       const isSuccess = params.get("checkout") === "success";
@@ -151,6 +155,7 @@ export default function BillingSettingsCard({ userId }: { userId: string }) {
     toast.achievement("🎁 Gift Code Redeemed!", rewardLabel);
   };
 
+  const regionalPricing = resolveRegionalProPricing(countryCode);
   const formattedEndDate = formatDateLabel(billing.currentPeriodEnd);
   const formattedReferralEndDate = formatDateLabel(billing.premiumExpiresAt);
 
@@ -198,7 +203,7 @@ export default function BillingSettingsCard({ userId }: { userId: string }) {
                     ? formattedReferralEndDate
                       ? `Free StudyTracker Pro active until ${formattedReferralEndDate} (no card required).`
                       : "Free StudyTracker Pro active (no card required)."
-                    : `You are on the Free plan. Upgrade anytime to ${PRICING.pro.name} (${PRICING.pro.monthlyPriceLabel}/mo or ${PRICING.pro.yearlyPriceLabel}/yr) on the web.`}
+                    : `You are on the Free plan. Upgrade anytime to ${PRICING.pro.name} (${regionalPricing.monthlyPriceLabel}/mo or ${regionalPricing.yearlyPriceLabel}/yr) on the web.`}
           </p>
 
           {!isLoading &&

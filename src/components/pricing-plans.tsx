@@ -1,5 +1,6 @@
 "use client";
 
+import { Capacitor } from "@capacitor/core";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -10,6 +11,7 @@ import {
   loadUserBillingProfile,
   type BillingProfile,
 } from "@/lib/billing";
+import { loadCachedCountryCode, normalizeCountryCode } from "@/lib/country-sync";
 import { redeemGiftPromoCode } from "@/lib/promo-codes";
 import {
   GOLDEN_TARGET_QUALIFIED_INVITES,
@@ -18,6 +20,7 @@ import {
   hasUnlockedGoldenCoupon,
   loadReferralSummary,
 } from "@/lib/referrals";
+import { isMoroccoRegionalPricingCountry } from "@/lib/regional-pricing";
 import {
   PADDLE_CLIENT_TOKEN,
   PADDLE_DISCOUNT_ID_1USD,
@@ -31,6 +34,7 @@ import {
   PRICING,
   PRO_DISCOUNT_CODE,
   PRO_YEARLY_DISCOUNT_CODE,
+  SITE_URL,
   SUPPORT_EMAIL,
 } from "@/lib/site-config";
 import { supabase } from "@/lib/supabase";
@@ -119,8 +123,12 @@ function loadPaddleSdk(): Promise<PaddleInstance> {
 
 async function verifyGoldenCouponEligibility(
   currentUserId: string | null,
-  isAdmin: boolean
+  isAdmin: boolean,
+  isMoroccoRegion = false
 ): Promise<{ allowed: boolean; completed: number; reason?: string }> {
+  if (isMoroccoRegion) {
+    return { allowed: true, completed: GOLDEN_TARGET_QUALIFIED_INVITES };
+  }
   if (!currentUserId) {
     return {
       allowed: false,
@@ -169,6 +177,8 @@ export default function PricingPlans({
   const [discountMessage, setDiscountMessage] = useState("");
   const [discountError, setDiscountError] = useState(false);
   const [isRedeemingCode, setIsRedeemingCode] = useState(false);
+  const [isMorocco, setIsMorocco] = useState(false);
+  const [copiedMoroccoCode, setCopiedMoroccoCode] = useState(false);
 
   useEffect(() => {
     let mounted = true;
@@ -186,11 +196,27 @@ export default function PricingPlans({
         }
       }
 
+      const geoBase = Capacitor.isNativePlatform() ? SITE_URL : "";
+      const detectGeoCountry = async (): Promise<string | null> => {
+        try {
+          const res = await fetch(`${geoBase}/api/geo`, { cache: "no-store" });
+          if (!res.ok) return null;
+          const json = (await res.json()) as { countryCode?: string | null };
+          return normalizeCountryCode(json.countryCode ?? null);
+        } catch {
+          return null;
+        }
+      };
+
       try {
-        const { data } = await supabase.auth.getUser();
+        const [geoCountry, authRes] = await Promise.all([
+          detectGeoCountry(),
+          supabase.auth.getUser(),
+        ]);
         if (!mounted) return;
-        const signedInUser = data.user;
+        const signedInUser = authRes.data.user;
         let isUserAdmin = false;
+        let resolvedCountry = geoCountry;
 
         if (signedInUser) {
           setUserId(signedInUser.id);
@@ -200,7 +226,26 @@ export default function PricingPlans({
           if (!mounted) return;
           setBillingProfile(profile);
           isUserAdmin = profile.isAdmin;
+
+          if (!resolvedCountry) {
+            resolvedCountry = loadCachedCountryCode(signedInUser.id);
+            if (!resolvedCountry) {
+              const { data: countryRow } = await supabase
+                .from("profiles")
+                .select("country_code")
+                .eq("user_id", signedInUser.id)
+                .maybeSingle();
+              if (!mounted) return;
+              resolvedCountry = normalizeCountryCode(
+                (countryRow as { country_code?: string | null } | null)
+                  ?.country_code ?? null
+              );
+            }
+          }
         }
+
+        const moroccoDetected = isMoroccoRegionalPricingCountry(resolvedCountry);
+        setIsMorocco(moroccoDetected);
 
         if (
           qCode &&
@@ -208,7 +253,8 @@ export default function PricingPlans({
         ) {
           const eligibility = await verifyGoldenCouponEligibility(
             signedInUser?.id ?? null,
-            isUserAdmin
+            isUserAdmin,
+            moroccoDetected
           );
           if (!mounted) return;
           if (eligibility.allowed) {
@@ -228,6 +274,13 @@ export default function PricingPlans({
                 "You have not unlocked this Golden coupon yet."
             );
           }
+        } else if (moroccoDetected && !qCode) {
+          setDiscountInput(PRO_DISCOUNT_CODE);
+          setAppliedDiscountCode(PRO_DISCOUNT_CODE);
+          setDiscountError(false);
+          setDiscountMessage(
+            `🇲🇦 Morocco pricing applied! Pro is ${PRICING.pro.discountedMonthlyPriceLabel}/mo or ${PRICING.pro.discountedYearlyPriceLabel}/yr with code ${PRO_DISCOUNT_CODE}.`
+          );
         }
       } catch {
         // Ignore auth check errors on public pricing view
@@ -279,7 +332,8 @@ export default function PricingPlans({
       setDiscountMessage("");
       const eligibility = await verifyGoldenCouponEligibility(
         userId,
-        billingProfile.isAdmin
+        billingProfile.isAdmin,
+        isMorocco
       );
       setIsRedeemingCode(false);
 
@@ -358,6 +412,33 @@ export default function PricingPlans({
     setDiscountMessage("");
   };
 
+  const handleCopyMoroccoCode = async () => {
+    try {
+      await navigator.clipboard.writeText(PRO_DISCOUNT_CODE);
+      setCopiedMoroccoCode(true);
+      toast.success(
+        `Copied ${PRO_DISCOUNT_CODE}!`,
+        `Pro is ${PRICING.pro.discountedMonthlyPriceLabel}/mo or ${PRICING.pro.discountedYearlyPriceLabel}/yr.`
+      );
+      window.setTimeout(() => setCopiedMoroccoCode(false), 2000);
+    } catch {
+      toast.info("Morocco coupon code", `Use code ${PRO_DISCOUNT_CODE} below.`);
+    }
+  };
+
+  const handleApplyMoroccoCoupon = () => {
+    const nextCycle = billingCycle === "lifetime" ? "monthly" : billingCycle;
+    if (nextCycle !== billingCycle) {
+      setBillingCycle(nextCycle);
+    }
+    setDiscountInput(PRO_DISCOUNT_CODE);
+    setAppliedDiscountCode(PRO_DISCOUNT_CODE);
+    setDiscountError(false);
+    setDiscountMessage(
+      `🇲🇦 Morocco pricing applied! Pro is ${PRICING.pro.discountedMonthlyPriceLabel}/mo or ${PRICING.pro.discountedYearlyPriceLabel}/yr with code ${PRO_DISCOUNT_CODE}.`
+    );
+  };
+
   const handleProClick = async () => {
     setCheckoutNotice(null);
 
@@ -386,6 +467,7 @@ export default function PricingPlans({
       const paddle = await loadPaddleSdk();
       const customData: Record<string, string> = {};
       if (userId) customData.userId = userId;
+      if (isMorocco) customData.region = "MA";
       if (billingCycle === "lifetime") {
         customData.planCycle = "lifetime";
       }
@@ -494,6 +576,54 @@ export default function PricingPlans({
           </button>
         </div>
       </div>
+
+      {/* Morocco Regional Coupon Banner */}
+      {isMorocco && (
+        <div className="mx-auto mt-5 flex max-w-4xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/35 bg-gradient-to-r from-amber-500/15 via-emerald-500/10 to-[#111113] px-4 py-3 sm:px-5">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-200">
+                🇲🇦 Morocco Pricing Active
+              </span>
+              <span className="text-xs font-semibold text-white sm:text-sm">
+                StudyTracker Pro is {PRICING.pro.discountedMonthlyPriceLabel}/month or{" "}
+                {PRICING.pro.discountedYearlyPriceLabel}/year in Morocco
+              </span>
+            </div>
+            <p className="mt-1 text-[11px] text-white/65">
+              Use coupon code{" "}
+              <span className="rounded border border-amber-400/40 bg-amber-500/15 px-1.5 py-0.5 font-mono font-bold text-amber-200">
+                {PRO_DISCOUNT_CODE}
+              </span>{" "}
+              for {PRICING.pro.discountedMonthlyPriceLabel}/mo monthly or{" "}
+              {PRICING.pro.discountedYearlyPriceLabel}/yr annual checkout.
+            </p>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleCopyMoroccoCode()}
+              className="h-8 rounded-lg border border-amber-400/35 bg-amber-500/15 px-3 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25"
+            >
+              {copiedMoroccoCode ? "Copied ✓" : `Copy ${PRO_DISCOUNT_CODE}`}
+            </button>
+            {appliedDiscountCode ? (
+              <span className="inline-flex h-8 items-center rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-3 text-xs font-semibold text-emerald-200">
+                Applied ✓
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={handleApplyMoroccoCoupon}
+                className="h-8 rounded-lg bg-amber-300 px-3 text-xs font-bold text-black transition hover:bg-amber-200"
+              >
+                Apply {PRO_DISCOUNT_CODE}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Pricing cards */}
       <div
