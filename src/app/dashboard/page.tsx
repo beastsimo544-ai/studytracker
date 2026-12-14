@@ -318,6 +318,9 @@ export default function Dashboard() {
   const [newChapterTitle, setNewChapterTitle] = useState("");
   const [dueReviews, setDueReviews] = useState<ScheduledReviewItem[]>([]);
   const [insightExam, setInsightExam] = useState<ExamItem | null>(null);
+  const [mobileDashTab, setMobileDashTab] = useState<
+    "overview" | "plan" | "insights"
+  >("overview");
   const [archivedExams, setArchivedExams] = useState<ArchivedExamRecord[]>([]);
   const [archivingExamId, setArchivingExamId] = useState<number | null>(null);
   const [archiveGradeDraft, setArchiveGradeDraft] = useState("");
@@ -1874,11 +1877,11 @@ export default function Dashboard() {
   }
 
   return (
-    <main className="mx-auto w-full max-w-6xl overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-10">
+    <main className="mx-auto w-full max-w-6xl overflow-x-clip px-3.5 py-3.5 sm:px-6 sm:py-10">
       {/* HEADER */}
       <section className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
         <div>
-          <h1 className="text-xl font-bold tracking-tight sm:text-3xl">
+          <h1 className="text-lg font-semibold tracking-tight sm:text-3xl sm:font-bold">
             Dashboard
           </h1>
           <p className="mt-0.5 hidden text-xs text-white/55 sm:block sm:text-sm">
@@ -1903,16 +1906,16 @@ export default function Dashboard() {
               aria-expanded={headerMenuOpen}
               aria-haspopup="menu"
               onClick={() => setHeaderMenuOpen((prev) => !prev)}
-              className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition sm:h-11 sm:px-3.5 sm:text-sm ${
+              className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[11px] font-medium transition sm:h-11 sm:rounded-xl sm:px-3.5 sm:text-sm sm:font-semibold ${
                 headerMenuOpen
-                  ? "border-white/35 bg-white/10 text-white"
-                  : "border-white/15 bg-[#111113] text-white/85 hover:border-white/30 hover:bg-white/[0.06]"
+                  ? "border-white/30 bg-white/10 text-white"
+                  : "border-white/[0.1] bg-white/[0.04] text-white/80 hover:border-white/30 hover:bg-white/[0.06] sm:border-white/15 sm:bg-[#111113]"
               }`}
             >
               <span>Tools</span>
               <span
                 aria-hidden="true"
-                className="text-[10px] text-white/55 transition-transform"
+                className="text-[9px] text-white/50 transition-transform"
               >
                 {headerMenuOpen ? "▲" : "▼"}
               </span>
@@ -2031,7 +2034,7 @@ export default function Dashboard() {
 
           <Link
             href="/timer"
-            className="flex h-9 shrink-0 items-center rounded-xl bg-white px-3.5 text-xs font-semibold text-black transition hover:bg-white/90 sm:h-11 sm:px-5 sm:text-sm"
+            className="flex h-8 shrink-0 items-center rounded-full bg-white px-3.5 text-[11px] font-semibold text-black transition hover:bg-white/90 sm:h-11 sm:rounded-xl sm:px-5 sm:text-sm"
           >
             <span>
               Start<span className="hidden sm:inline"> Studying</span>
@@ -2040,8 +2043,36 @@ export default function Dashboard() {
         </div>
       </section>
 
+      {/* Mobile Clean 3-Tab Switcher (Overview / Plan & Exams / Insights) */}
+      <div className="no-print mt-3 grid grid-cols-3 rounded-xl border border-white/[0.06] bg-[#111114]/90 p-0.5 md:hidden">
+        {(
+          [
+            { id: "overview", label: "Overview" },
+            { id: "plan", label: "Plan & Exams" },
+            { id: "insights", label: "Insights" },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setMobileDashTab(tab.id)}
+            className={`h-7 rounded-[10px] text-[11px] font-medium transition ${
+              mobileDashTab === tab.id
+                ? "bg-white/[0.12] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
+                : "text-white/45 hover:text-white/80"
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
       {priorityAdvice && (
-        <section className="no-print mt-4 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-sky-400/25 bg-gradient-to-r from-sky-500/[0.08] via-[#111113] to-[#111113] px-4 py-3">
+        <section
+          className={`no-print mt-3.5 flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-sky-400/20 bg-gradient-to-r from-sky-500/[0.07] via-[#111114] to-[#111114] px-3.5 py-2.5 sm:mt-4 sm:px-4 sm:py-3 ${
+            mobileDashTab === "plan" ? "flex" : "hidden md:flex"
+          }`}
+        >
           <div className="min-w-0">
             <p className="text-xs font-semibold text-sky-200">
               🎯 Smart Priority Advisor: Study{" "}
@@ -2053,7 +2084,7 @@ export default function Dashboard() {
           </div>
           <Link
             href={`/timer?subject=${encodeURIComponent(priorityAdvice.subject)}`}
-            className="inline-flex h-8 shrink-0 items-center rounded-xl border border-sky-400/40 bg-sky-500/15 px-3 text-xs font-semibold text-sky-100 transition hover:bg-sky-500/25"
+            className="inline-flex h-7 shrink-0 items-center rounded-full border border-sky-400/35 bg-sky-500/15 px-3 text-[11px] font-semibold text-sky-100 transition hover:bg-sky-500/25 sm:h-8 sm:rounded-xl sm:text-xs"
           >
             ▶ Start Focus
           </Link>
@@ -2061,163 +2092,193 @@ export default function Dashboard() {
       )}
 
       {currentUserId && (
-        <GettingStartedChecklist
-          userId={currentUserId}
-          username={username}
-          hasSubjects={availableSubjects.length > 0}
-          hasExamOrCustomGoal={
-            exams.length > 0 || dailyGoalMinutes !== 120 || dailyGoalMode === "exam_plan"
+        <div
+          className={
+            mobileDashTab === "overview" ? "block" : "hidden md:block"
           }
-          hasFirstSession={sessions.length > 0}
-          totalSessions={sessions.length}
-          onOpenSetup={() => setShowOnboarding(true)}
-          onStartTour={() => startAppGuideTour(0)}
-        />
+        >
+          <GettingStartedChecklist
+            userId={currentUserId}
+            username={username}
+            hasSubjects={availableSubjects.length > 0}
+            hasExamOrCustomGoal={
+              exams.length > 0 ||
+              dailyGoalMinutes !== 120 ||
+              dailyGoalMode === "exam_plan"
+            }
+            hasFirstSession={sessions.length > 0}
+            totalSessions={sessions.length}
+            onOpenSetup={() => setShowOnboarding(true)}
+            onStartTour={() => startAppGuideTour(0)}
+          />
+        </div>
       )}
 
-      {/* 2x2 MOBILE / 4-COL DESKTOP OVERVIEW METRICS */}
-      <section className="mt-3.5 grid grid-cols-2 gap-2.5 sm:mt-7 sm:gap-4 lg:grid-cols-4">
-        {stats.map((stat) => (
-          <article
-            key={stat.label}
-            className="rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 sm:p-5"
-          >
-            <p className="text-xs font-medium text-white/50">{stat.label}</p>
-            <p className="mt-1.5 text-lg font-bold tracking-tight tabular-nums sm:mt-2 sm:text-2xl">
-              {stat.value}
-            </p>
-            {stat.sub && (
-              <p className="mt-1 text-[11px] text-white/40">{stat.sub}</p>
-            )}
-          </article>
-        ))}
-      </section>
-
-      {/* TRACKED BREAK TIME OVERVIEW STRIP */}
-      <section className="mt-2.5 rounded-2xl border border-white/[0.08] bg-[#111113] px-3.5 py-3 sm:mt-4 sm:px-5 sm:py-3.5">
-        <div className="flex items-center justify-between gap-2 sm:hidden">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-blue-300/90">
-            ☕ Tracked Breaks
-          </span>
-          <Link
-            href="/timer?break=1"
-            className="no-print inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-blue-400/35 bg-blue-500/12 px-2.5 text-[11px] font-semibold text-blue-200 transition hover:bg-blue-500/22"
-          >
-            <span>☕ Take a Break</span>
-          </Link>
-        </div>
-
-        <div className="mt-2.5 grid grid-cols-3 divide-x divide-white/[0.08] rounded-xl bg-[#09090b]/70 py-2 text-center sm:hidden">
-          <div className="px-1">
-            <p className="text-[10px] font-medium uppercase tracking-wide text-blue-300/80">
-              Today
-            </p>
-            <p className="mt-0.5 font-mono text-xs font-bold text-blue-200 tabular-nums">
-              {formatDuration(breakSummary.todaySeconds)}
-            </p>
-          </div>
-          <div className="px-1">
-            <p className="text-[10px] font-medium uppercase tracking-wide text-white/45">
-              Week
-            </p>
-            <p className="mt-0.5 font-mono text-xs font-semibold text-white/85 tabular-nums">
-              {formatDuration(breakSummary.weekSeconds)}
-            </p>
-          </div>
-          <div className="px-1">
-            <p className="text-[10px] font-medium uppercase tracking-wide text-white/45">
-              Month
-            </p>
-            <p className="mt-0.5 font-mono text-xs font-semibold text-white/85 tabular-nums">
-              {formatDuration(breakSummary.monthSeconds)}
-            </p>
-          </div>
-        </div>
-
-        <div className="hidden flex-wrap items-center justify-between gap-3 sm:flex">
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-            <div>
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-blue-300/90">
-                ☕ Break Today
+      {/* UNIFIED HAIRLINE METRICS (MOBILE) / 4-COL CARDS (DESKTOP) */}
+      <div
+        className={
+          mobileDashTab === "overview" ? "block" : "hidden md:block"
+        }
+      >
+        <section className="st-glass-card mt-3 grid grid-cols-2 divide-x divide-y divide-white/[0.05] overflow-hidden rounded-2xl border sm:hidden">
+          {stats.map((stat) => (
+            <article key={stat.label} className="p-3">
+              <p className="text-[11px] font-medium text-white/45">
+                {stat.label}
               </p>
-              <p className="mt-0.5 font-mono text-base font-bold text-blue-200 tabular-nums">
+              <p className="mt-1 text-base font-semibold tracking-tight tabular-nums text-white">
+                {stat.value}
+              </p>
+              {stat.sub && (
+                <p className="mt-0.5 truncate text-[10px] text-white/38">
+                  {stat.sub}
+                </p>
+              )}
+            </article>
+          ))}
+        </section>
+
+        <section className="mt-3.5 hidden gap-4 sm:mt-7 sm:grid sm:grid-cols-2 lg:grid-cols-4">
+          {stats.map((stat) => (
+            <article
+              key={stat.label}
+              className="rounded-2xl border border-white/[0.08] bg-[#111113] p-5"
+            >
+              <p className="text-xs font-medium text-white/50">{stat.label}</p>
+              <p className="mt-2 text-2xl font-bold tracking-tight tabular-nums">
+                {stat.value}
+              </p>
+              {stat.sub && (
+                <p className="mt-1 text-[11px] text-white/40">{stat.sub}</p>
+              )}
+            </article>
+          ))}
+        </section>
+
+        {/* TRACKED BREAK TIME OVERVIEW STRIP */}
+        <section className="st-glass-card mt-2.5 rounded-2xl border px-3 py-2.5 sm:mt-4 sm:px-5 sm:py-3.5">
+          <div className="flex items-center justify-between gap-2 sm:hidden">
+            <span className="text-[11px] font-medium tracking-wide text-blue-200/85">
+              ☕ Tracked Breaks
+            </span>
+            <Link
+              href="/timer?break=1"
+              className="no-print inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-blue-400/25 bg-blue-500/10 px-2.5 text-[11px] font-medium text-blue-200 transition hover:bg-blue-500/20"
+            >
+              <span>Take a Break</span>
+            </Link>
+          </div>
+
+          <div className="mt-2 grid grid-cols-3 divide-x divide-white/[0.06] rounded-xl bg-[#09090b]/60 py-1.5 text-center sm:hidden">
+            <div className="px-1">
+              <p className="text-[10px] text-blue-300/75">Today</p>
+              <p className="mt-0.5 font-mono text-xs font-semibold text-blue-200 tabular-nums">
                 {formatDuration(breakSummary.todaySeconds)}
               </p>
             </div>
-            <div className="h-7 w-px bg-white/10" aria-hidden="true" />
-            <div>
-              <p className="text-[10px] font-medium uppercase tracking-wider text-white/45">
-                Break This Week
-              </p>
-              <p className="mt-0.5 font-mono text-sm font-semibold text-white/85 tabular-nums">
+            <div className="px-1">
+              <p className="text-[10px] text-white/45">Week</p>
+              <p className="mt-0.5 font-mono text-xs font-medium text-white/80 tabular-nums">
                 {formatDuration(breakSummary.weekSeconds)}
               </p>
             </div>
-            <div className="h-7 w-px bg-white/10" aria-hidden="true" />
-            <div>
-              <p className="text-[10px] font-medium uppercase tracking-wider text-white/45">
-                Break This Month
-              </p>
-              <p className="mt-0.5 font-mono text-sm font-semibold text-white/85 tabular-nums">
+            <div className="px-1">
+              <p className="text-[10px] text-white/45">Month</p>
+              <p className="mt-0.5 font-mono text-xs font-medium text-white/80 tabular-nums">
                 {formatDuration(breakSummary.monthSeconds)}
               </p>
             </div>
           </div>
 
-          <Link
-            href="/timer?break=1"
-            className="no-print inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border border-blue-400/35 bg-blue-500/12 px-3 text-xs font-semibold text-blue-200 transition hover:bg-blue-500/22"
-          >
-            <span aria-hidden="true">☕</span>
-            <span>Take a Break</span>
-          </Link>
-        </div>
-
-        {todaySeconds + breakSummary.todaySeconds > 0 && (
-          <div className="mt-3">
-            <div className="flex items-center justify-between text-[10px] text-white/45 tabular-nums">
-              <span>
-                Study vs. Break Today (
-                {Math.round(
-                  (todaySeconds /
-                    (todaySeconds + breakSummary.todaySeconds)) *
-                    100
-                )}
-                % focus)
-              </span>
-              <span>
-                {formatDuration(todaySeconds)} focus ·{" "}
-                {formatDuration(breakSummary.todaySeconds)} break
-              </span>
+          <div className="hidden flex-wrap items-center justify-between gap-3 sm:flex">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-blue-300/90">
+                  ☕ Break Today
+                </p>
+                <p className="mt-0.5 font-mono text-base font-bold text-blue-200 tabular-nums">
+                  {formatDuration(breakSummary.todaySeconds)}
+                </p>
+              </div>
+              <div className="h-7 w-px bg-white/10" aria-hidden="true" />
+              <div>
+                <p className="text-[10px] font-medium uppercase tracking-wider text-white/45">
+                  Break This Week
+                </p>
+                <p className="mt-0.5 font-mono text-sm font-semibold text-white/85 tabular-nums">
+                  {formatDuration(breakSummary.weekSeconds)}
+                </p>
+              </div>
+              <div className="h-7 w-px bg-white/10" aria-hidden="true" />
+              <div>
+                <p className="text-[10px] font-medium uppercase tracking-wider text-white/45">
+                  Break This Month
+                </p>
+                <p className="mt-0.5 font-mono text-sm font-semibold text-white/85 tabular-nums">
+                  {formatDuration(breakSummary.monthSeconds)}
+                </p>
+              </div>
             </div>
-            <div className="mt-1.5 flex h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
-              <div
-                className="h-full bg-emerald-400 transition-all"
-                style={{
-                  width: `${
+
+            <Link
+              href="/timer?break=1"
+              className="no-print inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border border-blue-400/35 bg-blue-500/12 px-3 text-xs font-semibold text-blue-200 transition hover:bg-blue-500/22"
+            >
+              <span aria-hidden="true">☕</span>
+              <span>Take a Break</span>
+            </Link>
+          </div>
+
+          {todaySeconds + breakSummary.todaySeconds > 0 && (
+            <div className="mt-2.5 sm:mt-3">
+              <div className="flex items-center justify-between text-[10px] text-white/45 tabular-nums">
+                <span>
+                  Focus Ratio (
+                  {Math.round(
                     (todaySeconds /
                       (todaySeconds + breakSummary.todaySeconds)) *
-                    100
-                  }%`,
-                }}
-              />
-              <div
-                className="h-full bg-blue-400 transition-all"
-                style={{
-                  width: `${
-                    (breakSummary.todaySeconds /
-                      (todaySeconds + breakSummary.todaySeconds)) *
-                    100
-                  }%`,
-                }}
-              />
+                      100
+                  )}
+                  %)
+                </span>
+                <span>
+                  {formatDuration(todaySeconds)} focus ·{" "}
+                  {formatDuration(breakSummary.todaySeconds)} break
+                </span>
+              </div>
+              <div className="mt-1 flex h-1 w-full overflow-hidden rounded-full bg-white/[0.06] sm:mt-1.5 sm:h-1.5">
+                <div
+                  className="h-full bg-emerald-400 transition-all"
+                  style={{
+                    width: `${
+                      (todaySeconds /
+                        (todaySeconds + breakSummary.todaySeconds)) *
+                      100
+                    }%`,
+                  }}
+                />
+                <div
+                  className="h-full bg-blue-400 transition-all"
+                  style={{
+                    width: `${
+                      (breakSummary.todaySeconds /
+                        (todaySeconds + breakSummary.todaySeconds)) *
+                      100
+                    }%`,
+                  }}
+                />
+              </div>
             </div>
-          </div>
-        )}
-      </section>
+          )}
+        </section>
+      </div>
 
       {dashboardDensity === "full" && sessions.length > 0 && (
-        <section className="no-scrollbar mt-3 flex snap-x gap-2.5 overflow-x-auto pb-1 sm:mt-4 sm:grid sm:grid-cols-3 sm:overflow-visible sm:pb-0">
+        <section
+          className={`no-scrollbar mt-3 snap-x gap-2.5 overflow-x-auto pb-1 sm:mt-4 sm:grid-cols-3 sm:overflow-visible sm:pb-0 ${
+            mobileDashTab === "insights" ? "flex sm:grid" : "hidden md:grid"
+          }`}
+        >
           <div className="flex min-w-[225px] shrink-0 snap-start items-center justify-between gap-3 rounded-2xl border border-white/[0.07] bg-[#111113]/85 px-4 py-3 sm:min-w-0">
             <div className="min-w-0">
               <p className="text-[10px] font-semibold uppercase tracking-wider text-white/45">
@@ -2274,18 +2335,34 @@ export default function Dashboard() {
       )}
 
       {dashboardDensity === "full" && (
-        <DeepWorkInsightsCard insights={deepWorkInsights} />
+        <div
+          className={
+            mobileDashTab === "insights" ? "block" : "hidden md:block"
+          }
+        >
+          <DeepWorkInsightsCard insights={deepWorkInsights} />
+        </div>
       )}
 
-      <StudyRewardsCard
-        userId={currentUserId}
-        studiedSecondsToday={todaySeconds}
-        variant="full"
-      />
+      <div className={mobileDashTab === "plan" ? "block" : "hidden md:block"}>
+        <StudyRewardsCard
+          userId={currentUserId}
+          studiedSecondsToday={todaySeconds}
+          variant="full"
+        />
+      </div>
 
       {/* STREAKS (2x3 BENTO) & DAILY GOAL */}
-      <section className="mt-4 grid grid-cols-1 gap-4 sm:mt-6 lg:grid-cols-2">
-        <div className="grid min-w-0 grid-cols-2 gap-3 sm:gap-3.5">
+      <section
+        className={`mt-3 grid-cols-1 gap-4 sm:mt-6 lg:grid-cols-2 ${
+          mobileDashTab === "plan" ? "hidden md:grid" : "grid"
+        }`}
+      >
+        <div
+          className={`min-w-0 grid-cols-2 gap-2.5 sm:gap-3.5 ${
+            mobileDashTab === "insights" ? "grid" : "hidden md:grid"
+          }`}
+        >
           <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 sm:p-4">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center justify-between gap-1">
@@ -2434,7 +2511,9 @@ export default function Dashboard() {
 
         <div
           data-tour="daily-goal"
-          className="flex min-w-0 flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-5"
+          className={`st-glass-card min-w-0 flex-col justify-between rounded-2xl border p-3.5 sm:p-5 ${
+            mobileDashTab === "overview" ? "flex" : "hidden md:flex"
+          }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -2672,6 +2751,7 @@ export default function Dashboard() {
         </div>
       </section>
 
+      <div className={mobileDashTab === "plan" ? "block" : "hidden md:block"}>
       {dashboardDensity === "full" && (
         <div data-tour="distraction-shield">
           <ScreenTimeCard
@@ -3718,10 +3798,19 @@ export default function Dashboard() {
           }))}
         />
       )}
+      </div>
 
       {/* WEEKLY CHART & MONTHLY CALENDAR */}
-      <section className="st-cv-section mt-6 grid grid-cols-1 gap-5 sm:mt-8 lg:grid-cols-2">
-        <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-6">
+      <section
+        className={`st-cv-section mt-3 grid-cols-1 gap-4 sm:mt-8 sm:gap-5 lg:grid-cols-2 ${
+          mobileDashTab === "plan" ? "hidden md:grid" : "grid"
+        }`}
+      >
+        <div
+          className={`st-glass-card min-w-0 flex-col justify-between rounded-2xl border p-3.5 sm:p-6 ${
+            mobileDashTab === "overview" ? "flex" : "hidden md:flex"
+          }`}
+        >
           {(() => {
             const { scaleMaxSeconds, goalLinePct, topLabel, midLabel } =
               computeWeeklyChartScale(maxDaySeconds, dailyGoalSeconds);
@@ -3876,7 +3965,11 @@ export default function Dashboard() {
           </div>
         </div>
 
-        <div className="min-w-0 rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-6">
+        <div
+          className={`st-glass-card min-w-0 rounded-2xl border p-3.5 sm:p-6 ${
+            mobileDashTab === "insights" ? "block" : "hidden md:block"
+          }`}
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-semibold sm:text-lg">
@@ -4064,6 +4157,11 @@ export default function Dashboard() {
         </div>
       </section>
 
+      <div
+        className={
+          mobileDashTab === "insights" ? "block" : "hidden md:block"
+        }
+      >
       {dashboardDensity === "full" && (
         <div className="st-cv-section">
           <StudyHeatmap sessions={sessions} dailyGoalMinutes={dailyGoalMinutes} />
@@ -4091,10 +4189,10 @@ export default function Dashboard() {
       )}
 
       {/* COLOR-CODED STUDY BY SUBJECT */}
-      <section className="st-cv-section mt-6 sm:mt-8">
+      <section className="st-cv-section mt-4 sm:mt-8">
         <h2 className="text-base font-semibold sm:text-lg">Study by subject</h2>
 
-        <div className="mt-3 overflow-hidden rounded-2xl border border-white/[0.08] bg-[#111113]">
+        <div className="st-glass-card mt-2.5 overflow-hidden rounded-2xl border sm:mt-3">
           {subjectData.length === 0 ? (
             <div className="px-5 py-6 text-xs text-white/50 sm:text-sm">
               No study data yet.
@@ -4207,12 +4305,17 @@ export default function Dashboard() {
         </div>
       </section>
       )}
+      </div>
 
       {/* RECENT SESSIONS */}
-      <section className="st-cv-section mt-6 sm:mt-8">
-        <h2 className="text-base font-semibold sm:text-lg">Recent sessions</h2>
+      <section
+        className={`st-cv-section mt-4 sm:mt-8 ${
+          mobileDashTab === "overview" ? "block" : "hidden md:block"
+        }`}
+      >
+        <h2 className="text-sm font-semibold sm:text-lg">Recent sessions</h2>
 
-        <div className="mt-3 overflow-hidden rounded-2xl border border-white/[0.08] bg-[#111113]">
+        <div className="st-glass-card mt-2.5 overflow-hidden rounded-2xl border sm:mt-3">
           {sessions.length === 0 ? (
             <div className="px-5 py-6 text-xs text-white/50 sm:text-sm">
               No study sessions yet.

@@ -1,8 +1,8 @@
 {
-  "version": "2.2.8",
-  "buildCode": 44,
+  "version": "2.2.9",
+  "buildCode": 45,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Decluttered mobile app UI across top bar, Dashboard, Study Timer, and Friends; improved Android gesture-bar clearance; visible Invite hub with Golden STUDY1 reward.",
-  "releasedAt": "2026-12-14T11:30:00Z"
+  "notes": "Refined proportional mobile UI with 14px mobile scale, 3-tab Dashboard (Overview / Plan & Exams / Insights), zen Study Timer with collapsible audio bar, and slimmer frosted navigation.",
+  "releasedAt": "2026-12-14T11:46:00Z"
 }

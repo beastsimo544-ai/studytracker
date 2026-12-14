@@ -132,7 +132,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           }}
         />
       </head>
-      <body className="flex min-h-dvh flex-col bg-[#09090b] pb-[calc(4.5rem+env(safe-area-inset-bottom))] text-[#f4f4f5] md:pb-0">
+      <body className="flex min-h-dvh flex-col bg-[#09090b] pb-[calc(4rem+max(0.5rem,env(safe-area-inset-bottom)))] text-[#f4f4f5] md:pb-0">
         <NotificationProvider>
           <Navbar />
           {children}

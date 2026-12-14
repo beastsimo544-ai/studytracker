@@ -444,6 +444,7 @@ export default function TimerPage() {
     useState<TimerDirection>("count_down");
   const [targetMinutes, setTargetMinutes] = useState(60);
   const [sessionIntention, setSessionIntention] = useState("");
+  const [showMobileIntention, setShowMobileIntention] = useState(false);
   const targetGoalCelebratedRef = useRef(false);
   const celebratedRewardKeysRef = useRef<Set<string>>(new Set());
   const [dailyGoalMinutes, setDailyGoalMinutes] = useState(120);
@@ -3847,31 +3848,21 @@ export default function TimerPage() {
   }
 
   return (
-    <main className="mx-auto w-full max-w-2xl px-3.5 py-3.5 sm:px-6 sm:py-10">
+    <main className="mx-auto w-full max-w-2xl px-3.5 py-3 sm:px-6 sm:py-10">
       {/* Compact Header Row */}
-      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h1 className="text-xl font-bold tracking-tight sm:text-3xl">
-              Study Timer
-            </h1>
-            <p className="mt-0.5 hidden text-xs text-white/55 sm:block sm:text-sm">
-              Open-ended stopwatch or structured Pomodoro focus.
-            </p>
-          </div>
-
-          <button
-            type="button"
-            onClick={enterMinimalFocus}
-            className="h-8 rounded-xl border border-white/12 bg-[#111113] px-2.5 text-[11px] font-medium text-white/80 transition hover:border-white/25 hover:text-white sm:hidden"
-          >
-            Focus Mode
-          </button>
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+        <div className="hidden sm:block">
+          <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
+            Study Timer
+          </h1>
+          <p className="mt-0.5 text-xs text-white/55 sm:text-sm">
+            Open-ended stopwatch or structured Pomodoro focus.
+          </p>
         </div>
 
         <div
           data-tour="timer-controls"
-          className="flex flex-wrap items-center gap-2"
+          className="flex w-full items-center gap-2 sm:w-auto sm:flex-wrap"
         >
           {pipSupported && (
             <button
@@ -3889,15 +3880,7 @@ export default function TimerPage() {
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={enterMinimalFocus}
-            className="hidden h-9 rounded-xl border border-white/12 bg-[#111113] px-3 text-xs font-medium text-white/80 transition hover:border-white/25 hover:text-white sm:inline-flex sm:items-center"
-          >
-            Focus Mode
-          </button>
-
-          <div className="grid h-9 w-full grid-cols-3 items-center rounded-xl border border-white/10 bg-[#111113] p-1 sm:inline-flex sm:w-auto">
+          <div className="grid h-8 flex-1 grid-cols-3 items-center rounded-full border border-white/[0.07] bg-[#111114] p-0.5 sm:inline-flex sm:h-9 sm:flex-none sm:rounded-xl sm:border-white/10 sm:bg-[#111113] sm:p-1">
             <button
               type="button"
               disabled={hasSessionProgress}
@@ -3905,10 +3888,10 @@ export default function TimerPage() {
                 setTimerMode("stopwatch");
                 setStatusBanner("");
               }}
-              className={`h-7 rounded-lg px-2.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 sm:px-3 ${
+              className={`h-7 rounded-full px-2 text-[11px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 sm:rounded-lg sm:px-3 sm:text-xs ${
                 timerMode === "stopwatch"
                   ? "bg-white text-black"
-                  : "text-white/60 hover:text-white"
+                  : "text-white/55 hover:text-white"
               }`}
             >
               Stopwatch
@@ -3922,10 +3905,10 @@ export default function TimerPage() {
                 setStatusBanner("");
                 triggerHaptic("light");
               }}
-              className={`h-7 rounded-lg px-2.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 sm:px-3 ${
+              className={`h-7 rounded-full px-2 text-[11px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 sm:rounded-lg sm:px-3 sm:text-xs ${
                 timerMode === "target"
                   ? "bg-white text-black"
-                  : "text-white/60 hover:text-white"
+                  : "text-white/55 hover:text-white"
               }`}
             >
               Goal
@@ -3938,15 +3921,23 @@ export default function TimerPage() {
                 setPomodoroPhase("focus");
                 setStatusBanner("");
               }}
-              className={`h-7 rounded-lg px-2.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 sm:px-3 ${
+              className={`h-7 rounded-full px-2 text-[11px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 sm:rounded-lg sm:px-3 sm:text-xs ${
                 timerMode === "pomodoro"
                   ? "bg-white text-black"
-                  : "text-white/60 hover:text-white"
+                  : "text-white/55 hover:text-white"
               }`}
             >
               Pomodoro
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={enterMinimalFocus}
+            className="inline-flex h-8 shrink-0 items-center rounded-full border border-white/[0.08] bg-[#111114] px-3 text-[11px] font-medium text-white/75 transition hover:border-white/25 hover:text-white sm:h-9 sm:rounded-xl sm:border-white/12 sm:bg-[#111113] sm:text-xs"
+          >
+            Focus<span className="hidden sm:inline">&nbsp;Mode</span>
+          </button>
         </div>
       </div>
 
@@ -4003,21 +3994,21 @@ export default function TimerPage() {
 
       {/* One-Tap Study Presets Strip (shown before session starts) */}
       {!hasSessionProgress && !isOnTrackedBreak && (
-      <div className="no-scrollbar mt-3 flex items-center gap-1.5 overflow-x-auto pb-0.5 sm:mt-4 sm:flex-wrap sm:overflow-visible sm:pb-0">
+      <div className="no-scrollbar mt-2.5 flex items-center gap-1.5 overflow-x-auto pb-0.5 sm:mt-4 sm:flex-wrap sm:overflow-visible sm:pb-0">
         {studyPresets.map((item) => (
           <div key={item.id} className="inline-flex shrink-0 items-center">
             <button
               type="button"
               disabled={hasSessionProgress}
               onClick={() => handleApplyStudyPreset(item)}
-              className={`inline-flex h-8 items-center gap-1.5 whitespace-nowrap border border-white/10 bg-[#111113] px-2.5 text-[11px] font-medium text-white/75 transition hover:border-white/25 hover:text-white disabled:cursor-not-allowed disabled:opacity-45 ${
-                item.isBuiltIn ? "rounded-xl" : "rounded-l-xl border-r-0"
+              className={`inline-flex h-7 items-center gap-1.5 whitespace-nowrap border border-white/[0.07] bg-white/[0.025] px-2.5 text-[11px] font-medium text-white/65 transition hover:border-white/25 hover:text-white disabled:cursor-not-allowed disabled:opacity-45 sm:h-8 sm:bg-[#111113] ${
+                item.isBuiltIn ? "rounded-full sm:rounded-xl" : "rounded-l-full border-r-0 sm:rounded-l-xl"
               }`}
             >
               <span aria-hidden="true">{item.emoji}</span>
               <span>{item.name}</span>
               {item.timerMode === "pomodoro" && (
-                <span className="font-mono text-[10px] text-white/45">
+                <span className="font-mono text-[10px] text-white/40">
                   {item.focusMinutes}/{item.breakMinutes}
                 </span>
               )}
@@ -4028,7 +4019,7 @@ export default function TimerPage() {
                 disabled={hasSessionProgress}
                 onClick={() => handleDeleteStudyPreset(item.id)}
                 aria-label={`Remove ${item.name} preset`}
-                className="inline-flex h-8 items-center rounded-r-xl border border-white/10 bg-[#111113] px-1.5 text-[11px] text-white/40 transition hover:text-rose-300 disabled:opacity-45"
+                className="inline-flex h-7 items-center rounded-r-full border border-white/[0.07] bg-white/[0.025] px-1.5 text-[11px] text-white/40 transition hover:text-rose-300 disabled:opacity-45 sm:h-8 sm:rounded-r-xl sm:bg-[#111113]"
               >
                 &times;
               </button>
@@ -4040,7 +4031,7 @@ export default function TimerPage() {
           disabled={hasSessionProgress}
           onClick={handleSaveCurrentPreset}
           title="Pin current mode & subject as a 1-tap preset"
-          className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-dashed border-white/15 px-2.5 text-[11px] font-medium text-white/55 transition hover:border-white/30 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+          className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-dashed border-white/[0.12] px-2.5 text-[11px] font-medium text-white/50 transition hover:border-white/30 hover:text-white disabled:cursor-not-allowed disabled:opacity-40 sm:h-8 sm:rounded-xl"
         >
           <span>+ Save Preset</span>
         </button>
@@ -4048,7 +4039,7 @@ export default function TimerPage() {
       )}
 
       {/* Main Timer Card (Fits cleanly on 1 mobile screen without scrolling) */}
-      <div className="mt-3 rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 sm:mt-6 sm:rounded-3xl sm:p-8">
+      <div className="mt-2.5 rounded-2xl border border-white/[0.06] bg-gradient-to-b from-[#131317] to-[#0e0e11] p-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] sm:mt-6 sm:rounded-3xl sm:border-white/[0.08] sm:bg-[#111113] sm:bg-none sm:p-8 sm:shadow-none">
         {timerMode === "target" && !isOnTrackedBreak && (
           <div className="mx-auto mb-5 max-w-lg border-b border-white/[0.08] pb-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -4262,11 +4253,11 @@ export default function TimerPage() {
 
         {/* Unified Subject + Session Note Pod */}
         {!isBreakPhase && (
-          <div className="mx-auto max-w-lg overflow-hidden rounded-2xl border border-white/10 bg-[#09090b] shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] transition focus-within:border-white/20">
-            <div className="grid grid-cols-1 divide-y divide-white/[0.08] sm:grid-cols-[210px_1fr] sm:divide-x sm:divide-y-0">
+          <div className="mx-auto max-w-lg overflow-hidden rounded-xl border border-white/[0.06] bg-[#09090b]/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] transition focus-within:border-white/20 sm:rounded-2xl sm:border-white/10 sm:bg-[#09090b]">
+            <div className="grid grid-cols-1 divide-y divide-white/[0.06] sm:grid-cols-[210px_1fr] sm:divide-x sm:divide-y-0">
               {/* Left Segment: Subject Selector */}
               <div
-                className={`relative px-4 py-2.5 transition ${
+                className={`relative px-3 py-2 transition sm:px-4 sm:py-2.5 ${
                   hasSessionProgress
                     ? "opacity-65"
                     : "hover:bg-white/[0.025] focus-within:bg-white/[0.03]"
@@ -4732,7 +4723,7 @@ export default function TimerPage() {
           </div>
         ) : (
           <>
-            <div className="py-4 text-center sm:py-9">
+            <div className="relative py-5 text-center sm:py-9">
           {hasPastDayStart && (
             <p className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-sky-400/35 bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-medium text-sky-200">
               {isSplittingAcrossDays
@@ -4796,9 +4787,18 @@ export default function TimerPage() {
             </div>
           </div>
 
-          <p className="font-mono text-5xl font-bold tracking-tight tabular-nums sm:text-7xl">
-            {formatTime(displaySeconds)}
-          </p>
+          <div className="relative mx-auto inline-flex items-center justify-center px-6 py-1">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 rounded-full opacity-18 blur-2xl"
+              style={{
+                background: `radial-gradient(circle, ${selectedColor} 0%, transparent 70%)`,
+              }}
+            />
+            <p className="relative font-mono text-[2.75rem] font-semibold tracking-tight tabular-nums sm:text-7xl sm:font-bold">
+              {formatTime(displaySeconds)}
+            </p>
+          </div>
 
           {timerMode === "pomodoro" ? (
             <div className="mx-auto mt-5 max-w-xs">
@@ -4961,7 +4961,23 @@ export default function TimerPage() {
             )}
         </div>
 
-        <div className="mx-auto mb-3 max-w-lg">
+        {!showMobileIntention && !sessionIntention ? (
+          <div className="mb-2.5 flex justify-center sm:hidden">
+            <button
+              type="button"
+              onClick={() => setShowMobileIntention(true)}
+              className="text-[11px] font-medium text-white/40 transition hover:text-white/70"
+            >
+              + Add session note
+            </button>
+          </div>
+        ) : null}
+
+        <div
+          className={`mx-auto mb-2.5 max-w-lg sm:mb-3 ${
+            showMobileIntention || sessionIntention ? "block" : "hidden sm:block"
+          }`}
+        >
           <input
             type="text"
             value={sessionIntention}
@@ -4969,16 +4985,16 @@ export default function TimerPage() {
             maxLength={120}
             placeholder="Session intention (e.g. Finish Ch. 4 problems)..."
             aria-label="Session intention note"
-            className="h-9 w-full rounded-xl border border-white/[0.08] bg-[#09090b]/85 px-3 text-xs text-white placeholder-white/35 outline-none transition focus:border-white/25"
+            className="h-9 w-full rounded-xl border border-white/[0.07] bg-[#09090b]/80 px-3 text-xs text-white placeholder-white/35 outline-none transition focus:border-white/25"
           />
         </div>
 
         {/* Single-Row Balanced Controls (Aligned with Session Pod) */}
-        <div className="mx-auto grid max-w-lg grid-cols-[1fr_1.35fr_1fr] gap-2.5 sm:gap-3">
+        <div className="mx-auto grid max-w-lg grid-cols-[1fr_1.35fr_1fr] gap-2 sm:gap-3">
           <button
             type="button"
             onClick={requestResetTimer}
-            className="h-11 rounded-xl border border-white/15 text-xs font-semibold text-white/80 transition hover:bg-white/5 sm:text-sm"
+            className="h-10 rounded-full border border-white/[0.1] text-xs font-semibold text-white/80 transition hover:bg-white/5 sm:h-11 sm:rounded-xl sm:border-white/15 sm:text-sm"
           >
             Reset
           </button>
@@ -4987,7 +5003,7 @@ export default function TimerPage() {
             <button
               onClick={startTimer}
               disabled={!isBreakPhase && !selectedSubject}
-              className={`h-11 rounded-xl text-sm font-semibold text-black transition disabled:cursor-not-allowed disabled:opacity-40 ${
+              className={`h-10 rounded-full text-sm font-semibold text-black transition disabled:cursor-not-allowed disabled:opacity-40 sm:h-11 sm:rounded-xl ${
                 isBreakPhase
                   ? "bg-blue-400 hover:bg-blue-300"
                   : "bg-white hover:bg-white/90"
@@ -5002,7 +5018,7 @@ export default function TimerPage() {
           ) : (
             <button
               onClick={pauseTimer}
-              className="h-11 rounded-xl bg-white text-sm font-semibold text-black transition hover:bg-white/90"
+              className="h-10 rounded-full bg-white text-sm font-semibold text-black transition hover:bg-white/90 sm:h-11 sm:rounded-xl"
             >
               Pause
             </button>
@@ -5011,7 +5027,7 @@ export default function TimerPage() {
           {isBreakPhase ? (
             <button
               onClick={skipBreak}
-              className="h-11 rounded-xl border border-white/15 text-xs font-semibold text-white/85 transition hover:bg-white/5 sm:text-sm"
+              className="h-10 rounded-full border border-white/[0.1] text-xs font-semibold text-white/85 transition hover:bg-white/5 sm:h-11 sm:rounded-xl sm:border-white/15 sm:text-sm"
             >
               Skip
             </button>
@@ -5019,7 +5035,7 @@ export default function TimerPage() {
             <button
               onClick={finishSession}
               disabled={seconds === 0 || !selectedSubject || isSaving}
-              className="h-11 rounded-xl border border-white/15 text-xs font-semibold text-white/90 transition hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-30 sm:text-sm"
+              className="h-10 rounded-full border border-white/[0.1] text-xs font-semibold text-white/90 transition hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-30 sm:h-11 sm:rounded-xl sm:border-white/15 sm:text-sm"
             >
               {isSaving ? "Saving..." : "Finish"}
             </button>
@@ -5027,16 +5043,16 @@ export default function TimerPage() {
         </div>
 
         {/* Take a Break action + Live Study vs. Break Today strip */}
-        <div className="mx-auto mt-3 flex max-w-lg items-center justify-between gap-2 rounded-2xl border border-white/[0.08] bg-[#09090b]/90 px-3 py-2 sm:mt-3.5 sm:px-3.5 sm:py-2.5">
+        <div className="mx-auto mt-3 flex max-w-lg items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-[#09090b]/60 px-3 py-2 sm:mt-3.5 sm:rounded-2xl sm:border-white/[0.08] sm:bg-[#09090b]/90 sm:px-3.5 sm:py-2.5">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] tabular-nums sm:gap-x-3 sm:text-xs">
-            <span className="inline-flex items-center gap-1.5 text-white/75">
+            <span className="inline-flex items-center gap-1.5 text-white/70">
               <span className="h-2 w-2 rounded-full bg-emerald-400" />
               Studied:{" "}
               <strong className="font-mono text-white">
                 {formatReportDuration(todayStudyTotalSeconds)}
               </strong>
             </span>
-            <span className="inline-flex items-center gap-1.5 text-white/75">
+            <span className="inline-flex items-center gap-1.5 text-white/70">
               <span className="h-2 w-2 rounded-full bg-blue-400" />
               Break:{" "}
               <strong className="font-mono text-blue-300">
@@ -5054,7 +5070,7 @@ export default function TimerPage() {
             <button
               type="button"
               onClick={startTrackedBreak}
-              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border border-blue-400/35 bg-blue-500/12 px-2.5 text-[11px] font-semibold text-blue-200 transition hover:bg-blue-500/22 sm:px-3 sm:text-xs"
+              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-blue-400/25 bg-blue-500/10 px-2.5 text-[11px] font-medium text-blue-200 transition hover:bg-blue-500/20 sm:h-8 sm:rounded-xl sm:border-blue-400/35 sm:px-3 sm:text-xs sm:font-semibold"
             >
               <span aria-hidden="true">☕</span>
               <span>

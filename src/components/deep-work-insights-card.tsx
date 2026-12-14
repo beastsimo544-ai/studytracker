@@ -43,7 +43,7 @@ const DeepWorkInsightsCard = memo(function DeepWorkInsightsCard({
           : "text-white/60";
 
   return (
-    <section className="st-cv-section mt-4 rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:mt-5 sm:p-5">
+    <section className="st-cv-section st-glass-card mt-4 rounded-2xl border p-3.5 sm:mt-5 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <span aria-hidden="true" className="text-sm">
@@ -63,16 +63,16 @@ const DeepWorkInsightsCard = memo(function DeepWorkInsightsCard({
         <button
           type="button"
           onClick={() => setCollapsed((prev) => !prev)}
-          className="rounded-lg border border-white/10 bg-[#09090b] px-2.5 py-1 text-[11px] font-medium text-white/60 transition hover:border-white/25 hover:text-white"
+          className="rounded-lg border border-white/[0.08] bg-[#09090b]/80 px-2.5 py-1 text-[11px] font-medium text-white/60 transition hover:border-white/25 hover:text-white"
         >
           {collapsed ? "Show" : "Hide"}
         </button>
       </div>
 
       {!collapsed && (
-        <div className="mt-3.5 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+        <div className="mt-3 grid grid-cols-1 gap-2 sm:mt-3.5 sm:grid-cols-3 sm:gap-2.5">
           {/* Peak Focus Window */}
-          <div className="rounded-xl border border-white/[0.08] bg-[#09090b] p-3.5">
+          <div className="rounded-xl border border-white/[0.06] bg-[#09090b]/80 p-3 sm:p-3.5">
             <p className="text-[10px] font-semibold uppercase tracking-wider text-white/45">
               ☀️ Peak Focus Window
             </p>

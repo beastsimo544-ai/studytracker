@@ -361,18 +361,18 @@ export default function SubjectPage() {
   };
 
   return (
-    <main className="mx-auto w-full max-w-4xl px-4 py-5 sm:px-6 sm:py-10">
+    <main className="mx-auto w-full max-w-4xl px-3.5 py-3.5 sm:px-6 sm:py-10">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
+        <h1 className="text-lg font-semibold tracking-tight sm:text-3xl sm:font-bold">
           Subjects
         </h1>
-        <p className="mt-1 text-xs text-white/55 sm:text-sm">
+        <p className="mt-1 hidden text-xs text-white/55 sm:block sm:text-sm">
           Create and color-code the subjects you study.
         </p>
       </div>
 
       {/* ADD SUBJECT CARD */}
-      <div className="mt-5 rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-5">
+      <div className="st-glass-card mt-3.5 rounded-2xl border p-3.5 sm:mt-5 sm:p-5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="text-white/55">
             {isPro ? (

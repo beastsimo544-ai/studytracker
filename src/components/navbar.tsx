@@ -600,14 +600,14 @@ export default function Navbar() {
       type="button"
       onClick={() => setBellOpen((prev) => !prev)}
       aria-label="Notifications"
-      className={`relative flex h-8 w-8 items-center justify-center rounded-full border border-white/12 bg-white/[0.03] transition hover:bg-white/[0.08] hover:text-white ${
+      className={`relative flex h-7 w-7 items-center justify-center rounded-full border border-white/[0.08] bg-white/[0.03] transition hover:bg-white/[0.08] hover:text-white md:h-8 md:w-8 ${
         allNotificationsMuted ? "text-white/40" : "text-white/80"
       }`}
     >
-      {renderBellIcon(allNotificationsMuted)}
+      {renderBellIcon(allNotificationsMuted, "h-3.5 w-3.5 md:h-4 md:w-4")}
 
       {!allNotificationsMuted && unreadCount > 0 && (
-        <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-400 px-1 text-[10px] font-bold text-black">
+        <span className="absolute -right-1 -top-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-emerald-400 px-1 text-[9px] font-bold text-black md:h-4 md:min-w-4 md:text-[10px]">
           {unreadCount > 9 ? "9+" : unreadCount}
         </span>
       )}
@@ -616,17 +616,17 @@ export default function Navbar() {
 
   return (
     <>
-      <header className="sticky top-0 z-40 border-b border-white/[0.08] bg-[#09090b]/90 pt-[env(safe-area-inset-top)] backdrop-blur-xl">
+      <header className="sticky top-0 z-40 border-b border-white/[0.05] bg-[#09090b]/82 pt-[env(safe-area-inset-top)] backdrop-blur-2xl">
         <nav
           ref={bellContainerRef}
-          className="relative mx-auto flex h-14 max-w-6xl items-center justify-between px-4 sm:px-6 md:h-16"
+          className="relative mx-auto flex h-12 max-w-6xl items-center justify-between px-3.5 sm:px-6 md:h-16"
         >
           {/* Brand Logo */}
           <Link
             href={isNativeApp && isLoggedIn ? "/dashboard" : "/"}
-            className="flex items-center gap-2 text-base font-bold tracking-tight sm:text-lg"
+            className="flex items-center gap-2 text-[15px] font-semibold tracking-tight md:text-lg md:font-bold"
           >
-            <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-500/30">
+            <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-500/30 md:h-7 md:w-7">
               <svg
                 viewBox="0 0 24 24"
                 fill="none"
@@ -766,10 +766,10 @@ export default function Navbar() {
               <>
                 <Link
                   href="/invite"
-                  className={`flex h-8 items-center gap-1 rounded-full border px-2.5 text-xs font-medium transition ${
+                  className={`flex h-7 items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition ${
                     isActive("/invite")
                       ? "border-white/35 bg-white text-black"
-                      : "border-amber-400/35 bg-amber-500/12 text-amber-200 hover:bg-amber-500/20"
+                      : "border-amber-300/20 bg-amber-400/[0.08] text-amber-200/90 hover:bg-amber-400/15"
                   }`}
                 >
                   <span aria-hidden="true">🎁</span>
@@ -790,7 +790,7 @@ export default function Navbar() {
                     name={displayName}
                     size="xs"
                     effectId={effectId}
-                    className="!h-7 !w-7"
+                    className="!h-6.5 !w-6.5"
                   />
                 </Link>
               </>
@@ -924,10 +924,10 @@ export default function Navbar() {
       {/* Equal-Grid Mobile Bottom Navigation Bar */}
       <nav
         aria-label="Mobile navigation"
-        className="fixed inset-x-0 bottom-0 z-50 border-t border-white/[0.08] bg-[#09090b]/96 pb-[max(0.65rem,env(safe-area-inset-bottom))] backdrop-blur-xl md:hidden"
+        className="fixed inset-x-0 bottom-0 z-50 border-t border-white/[0.06] bg-[#09090b]/92 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-2xl md:hidden"
       >
         <div
-          className={`mx-auto grid h-16 max-w-md items-center px-1 ${
+          className={`mx-auto grid h-[52px] max-w-md items-center px-1 ${
             isLoggedIn ? "grid-cols-5" : "grid-cols-3"
           }`}
         >
@@ -939,14 +939,14 @@ export default function Navbar() {
                 key={tab.href}
                 href={tab.href}
                 onClick={() => triggerHaptic("light")}
-                className={`flex flex-col items-center justify-center gap-1 py-1 text-[10px] font-medium tracking-tight leading-none transition ${
-                  active ? "text-white" : "text-white/45 active:text-white/80"
+                className={`flex flex-col items-center justify-center gap-0.5 py-0.5 text-[10px] font-medium tracking-tight leading-none transition ${
+                  active ? "text-white" : "text-white/40 active:text-white/75"
                 }`}
               >
                 <span
-                  className={`flex h-7 w-11 items-center justify-center rounded-full transition ${
+                  className={`flex h-6 w-9 items-center justify-center rounded-full transition ${
                     active
-                      ? "bg-white/[0.14] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
+                      ? "bg-white/[0.09] text-white"
                       : ""
                   }`}
                 >

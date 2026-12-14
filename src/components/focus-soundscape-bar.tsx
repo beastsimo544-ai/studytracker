@@ -35,6 +35,7 @@ export default function FocusSoundscapeBar({
   const [mode, setMode] = useState<SoundscapeMode>("off");
   const [volume, setVolume] = useState<number>(() => loadSavedSoundscapeVolume());
   const [mixerOpen, setMixerOpen] = useState(false);
+  const [mobileExpanded, setMobileExpanded] = useState(false);
 
   useEffect(() => {
     const handleOtherStart = (event: Event) => {
@@ -74,10 +75,12 @@ export default function FocusSoundscapeBar({
 
   const savedLast = loadSavedSoundscapeMode();
 
+  const showChipsOnMobile = mobileExpanded || mode !== "off" || mixerOpen;
+
   return (
     <div
-      className={`rounded-2xl border border-white/[0.08] bg-[#111113]/90 ${
-        compact ? "p-2.5" : "p-3.5"
+      className={`rounded-2xl border border-white/[0.06] bg-[#111114]/90 ${
+        compact ? "p-2.5" : "p-3 sm:p-3.5"
       }`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -123,15 +126,28 @@ export default function FocusSoundscapeBar({
                 mixerOpen
                   ? "border-emerald-400/45 bg-emerald-500/15 text-emerald-200"
                   : "border-white/15 bg-[#09090b] text-white/70 hover:text-white"
-              }`}
+              } ${showChipsOnMobile ? "inline-flex" : "hidden sm:inline-flex"}`}
             >
               {mixerOpen ? "Hide Pro Mixer" : "🎛 Pro Mixer"}
+            </button>
+          )}
+          {mode === "off" && !mixerOpen && (
+            <button
+              type="button"
+              onClick={() => setMobileExpanded((prev) => !prev)}
+              className="rounded-full border border-white/[0.1] bg-[#09090b]/80 px-2.5 py-0.5 text-[10px] font-medium text-white/70 transition hover:text-white sm:hidden"
+            >
+              {mobileExpanded ? "Hide ▴" : "Sounds ▾"}
             </button>
           )}
         </div>
       </div>
 
-      <div className="mt-2 flex flex-wrap gap-1.5">
+      <div
+        className={`mt-2 flex-wrap gap-1.5 ${
+          showChipsOnMobile ? "flex" : "hidden sm:flex"
+        }`}
+      >
         {SOUNDSCAPE_OPTIONS.map((opt) => {
           const active = mode === opt.id;
           return (

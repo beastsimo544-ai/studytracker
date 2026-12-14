@@ -532,21 +532,34 @@ export default function HistoryPage() {
       : 0;
 
   return (
-    <main className="mx-auto w-full max-w-5xl px-4 py-5 sm:px-6 sm:py-10">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
-            Study History
-          </h1>
-          <p className="mt-1 text-xs text-white/55 sm:text-sm">
-            Review, edit, export, or log past study sessions.
-          </p>
+    <main className="mx-auto w-full max-w-5xl px-3.5 py-3.5 sm:px-6 sm:py-10">
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h1 className="text-lg font-semibold tracking-tight sm:text-3xl sm:font-bold">
+              Study History
+            </h1>
+            <p className="mt-1 hidden text-xs text-white/55 sm:block sm:text-sm">
+              Review, edit, export, or log past study sessions.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setManualDateTime(getCurrentLocalDateTimeInput());
+              setShowManualForm((prev) => !prev);
+            }}
+            className="h-8 rounded-full bg-white px-3.5 text-[11px] font-semibold text-black transition hover:bg-white/90 sm:hidden"
+          >
+            {showManualForm ? "Cancel" : "+ Log"}
+          </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap sm:gap-2 sm:overflow-visible sm:pb-0">
           <Link
             href="/dashboard?wrapped=month"
-            className="no-print inline-flex h-9 items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/12 px-3.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/22 sm:h-10 sm:px-4 sm:text-sm"
+            className="no-print inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 text-[11px] font-medium text-emerald-200 transition hover:bg-emerald-500/20 sm:h-10 sm:gap-1.5 sm:rounded-xl sm:border-emerald-500/35 sm:bg-emerald-500/12 sm:px-4 sm:text-sm sm:font-semibold"
           >
             <span aria-hidden="true">✨</span>
             <span>Study Wrapped</span>
@@ -557,7 +570,7 @@ export default function HistoryPage() {
             onClick={() => {
               if (typeof window !== "undefined") window.print();
             }}
-            className="no-print inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/15 bg-[#111113] px-3.5 text-xs font-medium text-white/85 transition hover:bg-white/5 sm:h-10 sm:px-4 sm:text-sm"
+            className="no-print inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-white/[0.1] bg-[#111114] px-2.5 text-[11px] font-medium text-white/80 transition hover:bg-white/5 sm:h-10 sm:gap-1.5 sm:rounded-xl sm:border-white/15 sm:bg-[#111113] sm:px-4 sm:text-sm"
           >
             <span>🖨️ Print PDF</span>
           </button>
@@ -583,7 +596,7 @@ export default function HistoryPage() {
                 );
               }
             }}
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/15 bg-[#111113] px-3.5 text-xs font-medium transition hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-40 sm:h-10 sm:px-4 sm:text-sm"
+            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-white/[0.1] bg-[#111114] px-2.5 text-[11px] font-medium transition hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-40 sm:h-10 sm:gap-1.5 sm:rounded-xl sm:border-white/15 sm:bg-[#111113] sm:px-4 sm:text-sm"
           >
             <span>Export CSV</span>
             {!isPro && <ProBadge size="xs" />}
@@ -610,7 +623,7 @@ export default function HistoryPage() {
                 );
               }
             }}
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/15 bg-[#111113] px-3.5 text-xs font-medium transition hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-40 sm:h-10 sm:px-4 sm:text-sm"
+            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-white/[0.1] bg-[#111114] px-2.5 text-[11px] font-medium transition hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-40 sm:h-10 sm:gap-1.5 sm:rounded-xl sm:border-white/15 sm:bg-[#111113] sm:px-4 sm:text-sm"
           >
             <span>📅 Export .ics</span>
             {!isPro && <ProBadge size="xs" />}
@@ -622,7 +635,7 @@ export default function HistoryPage() {
               setManualDateTime(getCurrentLocalDateTimeInput());
               setShowManualForm((prev) => !prev);
             }}
-            className="h-9 rounded-xl bg-white px-3.5 text-xs font-semibold text-black transition hover:bg-white/90 sm:h-10 sm:px-4 sm:text-sm"
+            className="hidden h-10 shrink-0 rounded-xl bg-white px-4 text-sm font-semibold text-black transition hover:bg-white/90 sm:inline-flex sm:items-center"
           >
             {showManualForm ? "Cancel" : "+ Log Session"}
           </button>

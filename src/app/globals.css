@@ -61,6 +61,13 @@ html {
   color: var(--foreground);
   overflow-x: clip;
   max-width: 100%;
+  -webkit-font-smoothing: antialiased;
+}
+
+@media (max-width: 639px) {
+  html {
+    font-size: 14px;
+  }
 }
 
 @media (pointer: coarse) {
@@ -669,6 +676,12 @@ textarea {
 .st-cv-section {
   content-visibility: auto;
   contain-intrinsic-size: auto 340px;
+}
+
+.st-glass-card {
+  border-color: rgba(255, 255, 255, 0.06);
+  background: rgba(17, 17, 20, 0.92);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 
 .no-scrollbar {

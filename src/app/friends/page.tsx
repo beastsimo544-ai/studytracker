@@ -548,6 +548,7 @@ export default function FriendsPage() {
   const [usernameInput, setUsernameInput] = useState("");
   const [usernameMessage, setUsernameMessage] = useState("");
   const [isSavingUsername, setIsSavingUsername] = useState(false);
+  const [showMoreProfileActions, setShowMoreProfileActions] = useState(false);
   const [isSavingAvatar, setIsSavingAvatar] = useState(false);
   const [isEditingUsername, setIsEditingUsername] = useState(false);
 
@@ -2847,12 +2848,12 @@ export default function FriendsPage() {
   }
 
   return (
-    <main className="mx-auto w-full max-w-4xl overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-10">
+    <main className="mx-auto w-full max-w-4xl overflow-x-clip px-3.5 py-3.5 sm:px-6 sm:py-10">
       {/* HEADER + FRIENDS / GROUPS SWITCHER */}
       <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <h1 className="text-xl font-bold tracking-tight sm:text-3xl">
+            <h1 className="text-lg font-semibold tracking-tight sm:text-3xl sm:font-bold">
               Friends &amp; Groups
             </h1>
             <p className="mt-0.5 hidden text-xs text-white/55 sm:block sm:text-sm">
@@ -2866,10 +2867,10 @@ export default function FriendsPage() {
             aria-checked={effectsDisabled}
             onClick={() => notifyEffectsDisabledUpdated(!effectsDisabled)}
             title="Toggle distraction-free mode (hide all profile effects and banner GIFs)"
-            className={`inline-flex h-8 shrink-0 items-center rounded-xl border px-2.5 text-[11px] font-semibold transition sm:hidden ${
+            className={`inline-flex h-7 shrink-0 items-center rounded-full border px-2.5 text-[11px] font-medium transition sm:hidden ${
               effectsDisabled
                 ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-                : "border-white/10 bg-[#111113] text-white/75 hover:border-white/25 hover:text-white"
+                : "border-white/[0.08] bg-[#111114] text-white/70 hover:border-white/25 hover:text-white"
             }`}
           >
             <span>{effectsDisabled ? "Effects Off" : "Effects On"}</span>
@@ -2894,15 +2895,15 @@ export default function FriendsPage() {
 
           <div
             data-tour="friends-social"
-            className="grid h-9 w-full shrink-0 grid-cols-4 items-center rounded-xl border border-white/10 bg-[#111113] p-1 sm:inline-flex sm:w-auto"
+            className="grid h-8 w-full shrink-0 grid-cols-4 items-center rounded-xl border border-white/[0.06] bg-[#111114] p-0.5 sm:inline-flex sm:h-9 sm:w-auto sm:border-white/10 sm:bg-[#111113] sm:p-1"
           >
             <button
               type="button"
               onClick={() => setActiveTab("friends")}
-              className={`h-7 whitespace-nowrap rounded-lg px-2 text-center text-xs font-semibold transition sm:px-3.5 ${
+              className={`h-7 whitespace-nowrap rounded-[10px] px-2 text-center text-[11px] font-semibold transition sm:rounded-lg sm:px-3.5 sm:text-xs ${
                 activeTab === "friends"
-                  ? "bg-white text-black"
-                  : "text-white/60 hover:text-white"
+                  ? "bg-white/[0.12] text-white sm:bg-white sm:text-black"
+                  : "text-white/50 hover:text-white sm:text-white/60"
               }`}
             >
               Friends
@@ -2911,10 +2912,10 @@ export default function FriendsPage() {
             <button
               type="button"
               onClick={() => setActiveTab("groups")}
-              className={`h-7 whitespace-nowrap rounded-lg px-2 text-center text-xs font-semibold transition sm:px-3.5 ${
+              className={`h-7 whitespace-nowrap rounded-[10px] px-2 text-center text-[11px] font-semibold transition sm:rounded-lg sm:px-3.5 sm:text-xs ${
                 activeTab === "groups"
-                  ? "bg-white text-black"
-                  : "text-white/60 hover:text-white"
+                  ? "bg-white/[0.12] text-white sm:bg-white sm:text-black"
+                  : "text-white/50 hover:text-white sm:text-white/60"
               }`}
             >
               Groups{myGroups.length > 0 ? ` (${myGroups.length})` : ""}
@@ -2923,10 +2924,10 @@ export default function FriendsPage() {
             <button
               type="button"
               onClick={() => setActiveTab("rooms")}
-              className={`h-7 whitespace-nowrap rounded-lg px-2 text-center text-xs font-semibold transition sm:px-3.5 ${
+              className={`h-7 whitespace-nowrap rounded-[10px] px-2 text-center text-[11px] font-semibold transition sm:rounded-lg sm:px-3.5 sm:text-xs ${
                 activeTab === "rooms"
-                  ? "bg-white text-black"
-                  : "text-white/60 hover:text-white"
+                  ? "bg-white/[0.12] text-white sm:bg-white sm:text-black"
+                  : "text-white/50 hover:text-white sm:text-white/60"
               }`}
             >
               Rooms
@@ -2935,10 +2936,10 @@ export default function FriendsPage() {
             <button
               type="button"
               onClick={() => setActiveTab("global")}
-              className={`h-7 whitespace-nowrap rounded-lg px-2 text-center text-xs font-semibold transition sm:px-3.5 ${
+              className={`h-7 whitespace-nowrap rounded-[10px] px-2 text-center text-[11px] font-semibold transition sm:rounded-lg sm:px-3.5 sm:text-xs ${
                 activeTab === "global"
-                  ? "bg-white text-black"
-                  : "text-white/60 hover:text-white"
+                  ? "bg-white/[0.12] text-white sm:bg-white sm:text-black"
+                  : "text-white/50 hover:text-white sm:text-white/60"
               }`}
             >
               Global<span className="hidden sm:inline"> Rank</span>
@@ -2951,17 +2952,17 @@ export default function FriendsPage() {
         <>
           {/* YOUR PROFILE & USERNAME CARD */}
           <section
-            className={`relative mt-4 overflow-hidden rounded-2xl border bg-[#111113] sm:mt-7 ${
+            className={`relative mt-3.5 overflow-hidden rounded-2xl border bg-[#111114]/95 sm:mt-7 ${
               !effectsDisabled && myActiveEffect
                 ? myActiveEffect.borderClass
-                : "border-white/[0.08]"
+                : "border-white/[0.06]"
             }`}
           >
             <ProfileEffectOverlay effectId={myActiveEffect?.id ?? null} />
 
             <div className="relative z-10 p-3.5 sm:p-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+              <div className="flex items-center gap-3">
                 <UserAvatar
                   avatarUrl={myAvatarUrl}
                   name={myUsername || "you"}
@@ -2979,7 +2980,7 @@ export default function FriendsPage() {
                   {myUsername && !isEditingUsername ? (
                     <Link
                       href="/profile"
-                      className="font-mono text-base font-bold text-white transition hover:underline sm:text-lg"
+                      className="font-mono text-sm font-bold text-white transition hover:underline sm:text-lg"
                     >
                       @{myUsername}
                     </Link>
@@ -2991,7 +2992,7 @@ export default function FriendsPage() {
                 </div>
               </div>
 
-              <div className="grid w-full grid-cols-2 gap-1.5 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:gap-2">
+              <div className="flex items-center gap-1.5 sm:flex-wrap sm:gap-2">
                 <input
                   id={avatarInputId}
                   type="file"
@@ -3003,22 +3004,34 @@ export default function FriendsPage() {
 
                 <Link
                   href="/profile"
-                  className="inline-flex h-8.5 items-center justify-center rounded-xl bg-white px-3 text-xs font-semibold text-black transition hover:bg-white/90 sm:h-9 sm:px-3.5"
+                  className="inline-flex h-8 items-center justify-center rounded-full bg-white px-3 text-[11px] font-semibold text-black transition hover:bg-white/90 sm:h-9 sm:rounded-xl sm:px-3.5 sm:text-xs"
                 >
-                  View Profile
+                  <span className="sm:hidden">Profile</span>
+                  <span className="hidden sm:inline">View Profile</span>
                 </Link>
 
                 <button
                   type="button"
                   onClick={() => setIsEffectPickerOpen(true)}
-                  className="inline-flex h-8.5 items-center justify-center rounded-xl border border-white/15 bg-[#09090b]/80 px-3 text-xs font-medium text-white/90 transition hover:border-white/30 hover:bg-white/5 sm:h-9"
+                  className="inline-flex h-8 items-center justify-center rounded-full border border-white/[0.1] bg-[#09090b]/80 px-3 text-[11px] font-medium text-white/85 transition hover:border-white/30 hover:bg-white/5 sm:h-9 sm:rounded-xl sm:text-xs"
                 >
-                  Customize Profile
+                  <span className="sm:hidden">Style</span>
+                  <span className="hidden sm:inline">Customize Profile</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowMoreProfileActions((prev) => !prev)}
+                  aria-expanded={showMoreProfileActions}
+                  aria-label="More profile options"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/[0.1] bg-[#09090b]/80 text-xs text-white/70 transition hover:text-white sm:hidden"
+                >
+                  •••
                 </button>
 
                 <label
                   htmlFor={avatarInputId}
-                  className={`inline-flex h-8.5 cursor-pointer items-center justify-center rounded-xl border border-white/15 px-3 text-xs font-medium transition hover:bg-white/5 sm:h-9 ${
+                  className={`hidden h-9 cursor-pointer items-center justify-center rounded-xl border border-white/15 px-3 text-xs font-medium transition hover:bg-white/5 sm:inline-flex ${
                     isSavingAvatar ? "pointer-events-none opacity-50" : ""
                   }`}
                 >
@@ -3037,13 +3050,44 @@ export default function FriendsPage() {
                       setUsernameMessage("");
                       setIsEditingUsername(true);
                     }}
-                    className="inline-flex h-8.5 items-center justify-center rounded-xl border border-white/15 px-3 text-xs font-medium transition hover:bg-white/5 sm:h-9"
+                    className="hidden h-9 items-center justify-center rounded-xl border border-white/15 px-3 text-xs font-medium transition hover:bg-white/5 sm:inline-flex"
                   >
                     Edit @username
                   </button>
                 )}
               </div>
             </div>
+
+            {showMoreProfileActions && (
+              <div className="mt-2.5 grid grid-cols-2 gap-1.5 border-t border-white/[0.06] pt-2.5 sm:hidden">
+                <label
+                  htmlFor={avatarInputId}
+                  className={`inline-flex h-8 cursor-pointer items-center justify-center rounded-xl border border-white/[0.1] bg-[#09090b]/60 px-3 text-[11px] font-medium text-white/85 ${
+                    isSavingAvatar ? "pointer-events-none opacity-50" : ""
+                  }`}
+                >
+                  {isSavingAvatar
+                    ? "Uploading..."
+                    : myAvatarUrl
+                      ? "Change photo"
+                      : "Add photo"}
+                </label>
+                {myUsername && !isEditingUsername && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUsernameInput(myUsername);
+                      setUsernameMessage("");
+                      setIsEditingUsername(true);
+                      setShowMoreProfileActions(false);
+                    }}
+                    className="inline-flex h-8 items-center justify-center rounded-xl border border-white/[0.1] bg-[#09090b]/60 px-3 text-[11px] font-medium text-white/85"
+                  >
+                    Edit @username
+                  </button>
+                )}
+              </div>
+            )}
 
             {(!myUsername || isEditingUsername) && (
               <form
