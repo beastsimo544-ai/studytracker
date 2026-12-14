@@ -1,8 +1,8 @@
 {
-  "version": "2.2.10",
-  "buildCode": 46,
+  "version": "2.2.11",
+  "buildCode": 47,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Fixed mobile Upcoming Exam cards and Study History session rows with clean pill footers, single-line forecast badges, and zero text overlap.",
-  "releasedAt": "2026-12-14T12:00:00Z"
+  "notes": "Fixed Timer selected subject persistence across navigation, stale view caches after edits, Goal mode in floating mini-timer, 4 AM reset alignment in heatmap and notifications, and tracked-break keyboard shortcuts.",
+  "releasedAt": "2026-12-14T13:15:00Z"
 }

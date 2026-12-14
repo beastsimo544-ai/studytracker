@@ -9,10 +9,11 @@ import {
 } from "@/lib/live-tab-indicator";
 
 type StoredTimerPayload = {
-  timerMode?: "stopwatch" | "pomodoro";
+  timerMode?: "stopwatch" | "pomodoro" | "target";
   pomodoroPhase?: "focus" | "break";
   focusMinutes?: number;
   breakMinutes?: number;
+  targetMinutes?: number;
   accumulatedMs?: number;
   startedAt?: number | null;
   selectedSubject?: string | null;
@@ -21,6 +22,18 @@ type StoredTimerPayload = {
 import { STUDY_TIMER_UPDATED_EVENT } from "@/lib/ui-events";
 
 export { STUDY_TIMER_UPDATED_EVENT };
+
+function readTargetDirection(): "count_up" | "count_down" {
+  if (typeof window === "undefined") return "count_down";
+  try {
+    const raw = window.localStorage.getItem("studytracker_timer_direction_v1");
+    if (!raw) return "count_down";
+    const parsed = JSON.parse(raw) as { target?: string };
+    return parsed?.target === "count_up" ? "count_up" : "count_down";
+  } catch {
+    return "count_down";
+  }
+}
 
 function readStoredTimer(): StoredTimerPayload | null {
   if (typeof window === "undefined") return null;
@@ -106,16 +119,23 @@ export default function FloatingMiniTimer() {
 
   const isBreakPhase =
     timerState?.timerMode === "pomodoro" && timerState?.pomodoroPhase === "break";
+  const targetDirection = readTargetDirection();
   const targetSeconds =
     timerState?.timerMode === "pomodoro"
       ? (isBreakPhase
           ? timerState.breakMinutes || 5
           : timerState.focusMinutes || 25) * 60
-      : 0;
+      : timerState?.timerMode === "target"
+        ? (timerState.targetMinutes || 60) * 60
+        : 0;
   const displaySeconds =
     timerState?.timerMode === "pomodoro"
       ? Math.max(0, targetSeconds - elapsedSeconds)
-      : elapsedSeconds;
+      : timerState?.timerMode === "target"
+        ? targetDirection === "count_up"
+          ? elapsedSeconds
+          : Math.max(0, targetSeconds - elapsedSeconds)
+        : elapsedSeconds;
 
   const subjectLabel = isBreakPhase
     ? "Break"

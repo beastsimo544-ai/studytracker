@@ -140,9 +140,46 @@ type PomodoroPhase = "focus" | "break";
 type TimerDirection = "count_up" | "count_down";
 
 const TIMER_DIRECTION_STORAGE_KEY = "studytracker_timer_direction_v1";
+const LAST_SELECTED_SUBJECT_KEY = "studytracker_last_subject_v1";
 const DAILY_GOAL_CACHE_PREFIX = "studytracker_daily_goal_cache_v1_";
 const DAILY_GOAL_CELEBRATED_KEY = "studytracker_daily_goal_celebrated_v1";
 const SUBJECT_GOAL_CELEBRATED_KEY = "studytracker_subject_goal_celebrated_v1";
+
+function readLastSelectedSubject(userId: string | null): string {
+  if (typeof window === "undefined") return "";
+  try {
+    const scopedKey = userId
+      ? `${LAST_SELECTED_SUBJECT_KEY}_${userId}`
+      : LAST_SELECTED_SUBJECT_KEY;
+    return (
+      window.localStorage.getItem(scopedKey) ||
+      window.localStorage.getItem(LAST_SELECTED_SUBJECT_KEY) ||
+      ""
+    ).trim();
+  } catch {
+    return "";
+  }
+}
+
+function writeLastSelectedSubject(userId: string | null, subject: string): void {
+  if (typeof window === "undefined") return;
+  const clean = subject.trim();
+  try {
+    if (!clean) {
+      window.localStorage.removeItem(LAST_SELECTED_SUBJECT_KEY);
+      if (userId) {
+        window.localStorage.removeItem(`${LAST_SELECTED_SUBJECT_KEY}_${userId}`);
+      }
+      return;
+    }
+    window.localStorage.setItem(LAST_SELECTED_SUBJECT_KEY, clean);
+    if (userId) {
+      window.localStorage.setItem(`${LAST_SELECTED_SUBJECT_KEY}_${userId}`, clean);
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 function getNowMs(): number {
   return Date.now();
@@ -538,6 +575,20 @@ export default function TimerPage() {
   const studySegmentsRef = useRef<StudyTimeSegment[]>([]);
   const prevTodayDayKeyRef = useRef<string>(todayDayKey);
   const sessionBaselineRef = useRef<ScreenTimeBaseline | null>(null);
+  const userPickedSubjectRef = useRef(false);
+
+  const selectSubjectAndRemember = useCallback(
+    (nextSubject: string, markUserPick = true) => {
+      if (markUserPick) {
+        userPickedSubjectRef.current = true;
+      }
+      setSelectedSubject(nextSubject);
+      if (nextSubject) {
+        writeLastSelectedSubject(currentUserIdRef.current, nextSubject);
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     isProRef.current = isPro;
@@ -1319,15 +1370,25 @@ export default function TimerPage() {
 
       if (!user) {
         setSubjects(publicSubjects);
+        const rememberedGuestSubject = readLastSelectedSubject(null);
 
-        if (
+        if (userPickedSubjectRef.current) {
+          setSelectedSubject((prev) =>
+            prev && publicSubjects.includes(prev) ? prev : publicSubjects[0]
+          );
+        } else if (
           !hasSavedProgress &&
           querySubject &&
           publicSubjects.includes(querySubject)
         ) {
-          setSelectedSubject(querySubject);
+          selectSubjectAndRemember(querySubject, false);
         } else if (savedSubject && publicSubjects.includes(savedSubject)) {
           setSelectedSubject(savedSubject);
+        } else if (
+          rememberedGuestSubject &&
+          publicSubjects.includes(rememberedGuestSubject)
+        ) {
+          setSelectedSubject(rememberedGuestSubject);
         } else {
           setSelectedSubject(publicSubjects[0]);
         }
@@ -1520,15 +1581,27 @@ export default function TimerPage() {
       }
 
       setSubjects(subjectNames);
+      const rememberedSubject = readLastSelectedSubject(user.id);
 
-      if (
+      if (userPickedSubjectRef.current) {
+        setSelectedSubject((prev) => {
+          if (prev && subjectNames.includes(prev)) return prev;
+          if (rememberedSubject && subjectNames.includes(rememberedSubject)) {
+            return rememberedSubject;
+          }
+          return subjectNames[0] ?? "";
+        });
+      } else if (
         !hasSavedProgress &&
         querySubject &&
         subjectNames.includes(querySubject)
       ) {
         setSelectedSubject(querySubject);
+        writeLastSelectedSubject(user.id, querySubject);
       } else if (savedSubject && subjectNames.includes(savedSubject)) {
         setSelectedSubject(savedSubject);
+      } else if (rememberedSubject && subjectNames.includes(rememberedSubject)) {
+        setSelectedSubject(rememberedSubject);
       } else if (subjectNames.length > 0) {
         setSelectedSubject(subjectNames[0]);
       } else {
@@ -1537,7 +1610,12 @@ export default function TimerPage() {
     };
 
     initTimerAndSubjects();
-  }, [applyTaskState, broadcastLiveStatus, reconcileTasksWithUser]);
+  }, [
+    applyTaskState,
+    broadcastLiveStatus,
+    reconcileTasksWithUser,
+    selectSubjectAndRemember,
+  ]);
 
   // Pull fresh tasks when returning to tab or resuming mobile app
   useEffect(() => {
@@ -1644,6 +1722,12 @@ export default function TimerPage() {
     selectedSubject,
     hasHydrated,
   ]);
+
+  // Keep remembered subject persisted even when idle timer storage clears
+  useEffect(() => {
+    if (!hasHydrated || !selectedSubject) return;
+    writeLastSelectedSubject(currentUserIdRef.current, selectedSubject);
+  }, [hasHydrated, selectedSubject]);
 
   // Track active focus-timer windows for screen time gating (PC extension + Android)
   useEffect(() => {
@@ -2021,7 +2105,7 @@ export default function TimerPage() {
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
       const isFocusProgress =
         hasSessionProgress &&
-        (timerMode === "stopwatch" || pomodoroPhase === "focus");
+        (timerMode !== "pomodoro" || pomodoroPhase === "focus");
       if (isFocusProgress) {
         event.preventDefault();
         event.returnValue = "";
@@ -2816,9 +2900,11 @@ export default function TimerPage() {
 
   const timerShortcutsRef = useRef({
     isRunning: false,
+    isOnTrackedBreak: false,
     hasSubject: false,
     start: () => {},
     pause: () => {},
+    endBreakAndResume: () => {},
     toggleFocus: () => {},
     togglePip: () => {},
     finish: () => {},
@@ -2902,7 +2988,9 @@ export default function TimerPage() {
       `;
 
       doc.getElementById("st-pip-toggle")?.addEventListener("click", () => {
-        if (timerShortcutsRef.current.isRunning) {
+        if (timerShortcutsRef.current.isOnTrackedBreak) {
+          timerShortcutsRef.current.endBreakAndResume();
+        } else if (timerShortcutsRef.current.isRunning) {
           timerShortcutsRef.current.pause();
         } else {
           timerShortcutsRef.current.start();
@@ -2935,9 +3023,11 @@ export default function TimerPage() {
   useEffect(() => {
     timerShortcutsRef.current = {
       isRunning,
+      isOnTrackedBreak: activeBreakStartedAtMs !== null,
       hasSubject: Boolean(selectedSubject) || (timerMode === "pomodoro" && pomodoroPhase === "break"),
       start: startTimer,
       pause: pauseTimer,
+      endBreakAndResume: () => endTrackedBreak(true),
       toggleFocus: () => setIsMinimalFocus((prev) => !prev),
       togglePip: () => {
         void togglePipWindow();
@@ -2983,7 +3073,9 @@ export default function TimerPage() {
 
       if (event.code === "Space") {
         event.preventDefault();
-        if (timerShortcutsRef.current.isRunning) {
+        if (timerShortcutsRef.current.isOnTrackedBreak) {
+          timerShortcutsRef.current.endBreakAndResume();
+        } else if (timerShortcutsRef.current.isRunning) {
           timerShortcutsRef.current.pause();
         } else if (timerShortcutsRef.current.hasSubject) {
           timerShortcutsRef.current.start();
@@ -3128,7 +3220,7 @@ export default function TimerPage() {
       }
     }
     if (item.subject && subjects.includes(item.subject)) {
-      setSelectedSubject(item.subject);
+      selectSubjectAndRemember(item.subject);
     }
     setStatusBanner(`Preset "${item.name}" applied`);
   };
@@ -3966,7 +4058,7 @@ export default function TimerPage() {
                   disabled={hasSessionProgress}
                   onClick={() => {
                     if (subjects.includes(rev.subject)) {
-                      setSelectedSubject(rev.subject);
+                      selectSubjectAndRemember(rev.subject);
                     }
                     setStatusBanner(`Reviewing: ${rev.topic}`);
                   }}
@@ -4315,7 +4407,7 @@ export default function TimerPage() {
 
                     <select
                       value={selectedSubject}
-                      onChange={(e) => setSelectedSubject(e.target.value)}
+                      onChange={(e) => selectSubjectAndRemember(e.target.value)}
                       disabled={hasSessionProgress || subjects.length === 0}
                       aria-label="Subject"
                       className="absolute inset-0 z-10 h-full w-full cursor-pointer bg-[#111113] text-white opacity-0 disabled:cursor-not-allowed"

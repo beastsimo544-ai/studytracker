@@ -23,6 +23,19 @@ type Subject = {
   color?: string | null;
 };
 
+const LAST_SELECTED_SUBJECT_KEY = "studytracker_last_subject_v1";
+
+function invalidateUserViewCaches(userId: string) {
+  if (typeof window === "undefined" || !userId) return;
+  try {
+    sessionStorage.removeItem(`studytracker_dash_cache_v1_${userId}`);
+    sessionStorage.removeItem(`studytracker_history_v1_${userId}`);
+    sessionStorage.removeItem(`studytracker_friends_cache_v1_${userId}`);
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 export default function SubjectPage() {
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [newSubject, setNewSubject] = useState("");
@@ -171,6 +184,7 @@ export default function SubjectPage() {
         ...previous,
         { ...(fallbackInsert.data as Subject), color: newColor },
       ]);
+      invalidateUserViewCaches(user.id);
       setNewSubject("");
       return;
     }
@@ -182,6 +196,7 @@ export default function SubjectPage() {
     }
 
     setSubjects((previous) => [...previous, fullInsert.data as Subject]);
+    invalidateUserViewCaches(user.id);
     setNewSubject("");
     toast.success("Subject added!", trimmedSubject);
   };
@@ -235,6 +250,19 @@ export default function SubjectPage() {
     setSubjects((previous) =>
       previous.filter((subject) => subject.id !== subjectId)
     );
+    invalidateUserViewCaches(user.id);
+    try {
+      for (const k of [
+        LAST_SELECTED_SUBJECT_KEY,
+        `${LAST_SELECTED_SUBJECT_KEY}_${user.id}`,
+      ]) {
+        if (localStorage.getItem(k) === targetSubject.name) {
+          localStorage.removeItem(k);
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
   };
 
   const saveSubjectEdit = async (subjectId: number) => {
@@ -348,6 +376,18 @@ export default function SubjectPage() {
           // Ignore malformed timer state
         }
       }
+      try {
+        for (const k of [
+          LAST_SELECTED_SUBJECT_KEY,
+          `${LAST_SELECTED_SUBJECT_KEY}_${user.id}`,
+        ]) {
+          if (localStorage.getItem(k) === currentSubject.name) {
+            localStorage.setItem(k, trimmedName);
+          }
+        }
+      } catch {
+        // Ignore storage errors
+      }
     }
 
     setSubjects((previous) =>
@@ -355,6 +395,7 @@ export default function SubjectPage() {
         subject.id === subjectId && updatedSubject ? updatedSubject : subject
       )
     );
+    invalidateUserViewCaches(user.id);
 
     setEditingSubjectId(null);
     setEditingName("");

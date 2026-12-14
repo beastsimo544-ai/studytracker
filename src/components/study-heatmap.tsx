@@ -1,6 +1,11 @@
 "use client";
 
 import { memo, useEffect, useMemo, useRef, useState } from "react";
+import {
+  getStudyDayDate,
+  toCalendarDateKey,
+  toStudyDayKey,
+} from "@/lib/study-day";
 
 export type HeatmapSession = {
   duration: number;
@@ -51,13 +56,6 @@ const LEVEL_CLASSES: Record<0 | 1 | 2 | 3 | 4, string> = {
   3: "bg-emerald-600/90 border-emerald-400/45 hover:border-emerald-300/80",
   4: "bg-emerald-400 border-emerald-300/70 hover:border-white/80 shadow-[0_0_8px_rgba(52,211,153,0.22)]",
 };
-
-function toLocalDateKey(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
 
 function addDays(base: Date, days: number): Date {
   const next = new Date(base.getFullYear(), base.getMonth(), base.getDate() + days);
@@ -113,9 +111,8 @@ const StudyHeatmap = memo(function StudyHeatmap({
     goalSeconds,
   } = useMemo(() => {
     const now = new Date();
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    today.setHours(0, 0, 0, 0);
-    const currentKey = toLocalDateKey(today);
+    const today = getStudyDayDate(now);
+    const currentKey = toCalendarDateKey(today);
 
     // Monday = 0, ..., Sunday = 6
     const todayWeekdayIndex = (today.getDay() + 6) % 7;
@@ -127,7 +124,7 @@ const StudyHeatmap = memo(function StudyHeatmap({
       if (!session || session.duration <= 0) continue;
       const parsed = new Date(session.created_at);
       if (Number.isNaN(parsed.getTime())) continue;
-      const key = toLocalDateKey(parsed);
+      const key = toStudyDayKey(parsed);
       secondsByDay.set(key, (secondsByDay.get(key) ?? 0) + session.duration);
     }
 
@@ -147,7 +144,7 @@ const StudyHeatmap = memo(function StudyHeatmap({
 
       for (let row = 0; row < 7; row += 1) {
         const cellDate = addDays(gridStartMonday, col * 7 + row);
-        const key = toLocalDateKey(cellDate);
+        const key = toCalendarDateKey(cellDate);
         const isFuture = cellDate.getTime() > today.getTime();
         const seconds = isFuture ? 0 : (secondsByDay.get(key) ?? 0);
         const level = isFuture ? 0 : getLevel(seconds, effectiveGoalSeconds);

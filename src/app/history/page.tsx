@@ -50,6 +50,17 @@ function getCurrentLocalDateTimeInput() {
   return `${y}-${m}-${d}T${hh}:${mm}`;
 }
 
+function invalidateUserViewCaches(userId: string) {
+  if (typeof window === "undefined" || !userId) return;
+  try {
+    sessionStorage.removeItem(`studytracker_dash_cache_v1_${userId}`);
+    sessionStorage.removeItem(`studytracker_history_v1_${userId}`);
+    sessionStorage.removeItem(`studytracker_friends_cache_v1_${userId}`);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export default function HistoryPage() {
   const [sessions, setSessions] = useState<StudySession[]>([]);
   const [availableSubjects, setAvailableSubjects] = useState<string[]>([]);
@@ -340,6 +351,7 @@ export default function HistoryPage() {
             new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
         )
       );
+      invalidateUserViewCaches(user.id);
     }
 
     setManualNote("");
@@ -378,6 +390,10 @@ export default function HistoryPage() {
     setSessions((currentSessions) =>
       currentSessions.filter((session) => session.id !== id)
     );
+    const user = await getFastSessionUser();
+    if (user) {
+      invalidateUserViewCaches(user.id);
+    }
   };
 
   const saveEdit = async (id: number) => {
@@ -451,6 +467,10 @@ export default function HistoryPage() {
           : session
       )
     );
+    const user = await getFastSessionUser();
+    if (user) {
+      invalidateUserViewCaches(user.id);
+    }
 
     setEditingSessionId(null);
     setEditSubject("");

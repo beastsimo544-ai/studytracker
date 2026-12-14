@@ -112,6 +112,13 @@ import {
 } from "@/lib/philosopher-quotes";
 import { parseDailyChampionQuote } from "@/lib/champion-quote";
 import {
+  getStudyDayDate,
+  getStudyDayStartDate,
+  getStudyWeekStartDate,
+  toCalendarDateKey,
+  toStudyDayKey,
+} from "@/lib/study-day";
+import {
   REFERRAL_UPDATED_EVENT,
   clearPendingReferralCode,
   dispatchReferralUpdated,
@@ -262,10 +269,7 @@ function writeStoredBreakAlarm(alarm: BreakAlarmState | null) {
 }
 
 function toLocalDateKey(date: Date) {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const d = String(date.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
+  return toStudyDayKey(date);
 }
 
 const MAX_LIVE_ALERT_AGE_MS = 6 * 60 * 60 * 1000;
@@ -282,16 +286,10 @@ function formatStudySummaryDuration(totalSeconds: number): string {
 
 function getWeekAndTodayBoundaries() {
   const now = new Date();
-  const todayStart = new Date(now);
-  todayStart.setHours(0, 0, 0, 0);
-
-  const weekStart = new Date(now);
-  const day = now.getDay();
-  const daysSinceMonday = day === 0 ? 6 : day - 1;
-  weekStart.setDate(now.getDate() - daysSinceMonday);
-  weekStart.setHours(0, 0, 0, 0);
-
-  return { todayStart, weekStart };
+  return {
+    todayStart: getStudyDayStartDate(now),
+    weekStart: getStudyWeekStartDate(now),
+  };
 }
 
 function buildFriendStudyingBody(
@@ -480,20 +478,18 @@ function computeTotalsFromSessions(
 
 function computeStreakAndStudiedToday(sessionIsos: string[]) {
   const studiedKeys = new Set(
-    sessionIsos.map((iso) => toLocalDateKey(new Date(iso)))
+    sessionIsos.map((iso) => toStudyDayKey(new Date(iso)))
   );
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const todayKey = toLocalDateKey(today);
+  const checkDate = getStudyDayDate(new Date());
+  const todayKey = toCalendarDateKey(checkDate);
   const studiedToday = studiedKeys.has(todayKey);
 
-  const checkDate = new Date(today);
   if (!studiedToday) {
     checkDate.setDate(checkDate.getDate() - 1);
   }
 
   let streak = 0;
-  while (studiedKeys.has(toLocalDateKey(checkDate))) {
+  while (studiedKeys.has(toCalendarDateKey(checkDate))) {
     streak += 1;
     checkDate.setDate(checkDate.getDate() - 1);
   }
@@ -2584,9 +2580,7 @@ export default function NotificationProvider({
           !prefsRef.current.allNotificationsMuted &&
           prefsRef.current.examRemindersEnabled
         ) {
-          const today = new Date(now);
-          today.setHours(0, 0, 0, 0);
-          const todayKey = toLocalDateKey(today);
+          const todayKey = toLocalDateKey(now);
 
           const focusCheck = analyzeExamFocusCheck({
             exams: examsRes.data,
