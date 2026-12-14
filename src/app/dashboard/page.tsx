@@ -1874,23 +1874,23 @@ export default function Dashboard() {
   }
 
   return (
-    <main className="mx-auto w-full max-w-6xl overflow-x-clip px-4 py-5 sm:px-6 sm:py-10">
+    <main className="mx-auto w-full max-w-6xl overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-10">
       {/* HEADER */}
-      <section className="flex flex-wrap items-center justify-between gap-3">
+      <section className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
+          <h1 className="text-xl font-bold tracking-tight sm:text-3xl">
             Dashboard
           </h1>
-          <p className="mt-0.5 text-xs text-white/55 sm:text-sm">
+          <p className="mt-0.5 hidden text-xs text-white/55 sm:block sm:text-sm">
             Your study overview &amp; consistency.
           </p>
         </div>
 
-        <div className="no-print flex flex-wrap items-center gap-2">
+        <div className="no-print flex items-center gap-2">
           <button
             type="button"
             onClick={() => setShowWeeklyReport(true)}
-            className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-white/15 bg-[#111113] px-3.5 text-xs font-semibold text-white/90 transition hover:border-white/30 hover:bg-white/[0.06] sm:h-11 sm:px-4 sm:text-sm"
+            className="hidden h-10 shrink-0 items-center gap-1.5 rounded-xl border border-white/15 bg-[#111113] px-3.5 text-xs font-semibold text-white/90 transition hover:border-white/30 hover:bg-white/[0.06] sm:inline-flex sm:h-11 sm:px-4 sm:text-sm"
           >
             <span aria-hidden="true">📊</span>
             <span>Weekly Report</span>
@@ -1903,7 +1903,7 @@ export default function Dashboard() {
               aria-expanded={headerMenuOpen}
               aria-haspopup="menu"
               onClick={() => setHeaderMenuOpen((prev) => !prev)}
-              className={`inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition sm:h-11 sm:px-3.5 sm:text-sm ${
+              className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition sm:h-11 sm:px-3.5 sm:text-sm ${
                 headerMenuOpen
                   ? "border-white/35 bg-white/10 text-white"
                   : "border-white/15 bg-[#111113] text-white/85 hover:border-white/30 hover:bg-white/[0.06]"
@@ -1923,6 +1923,22 @@ export default function Dashboard() {
                 role="menu"
                 className="absolute right-0 top-full z-40 mt-2 w-56 overflow-hidden rounded-2xl border border-white/12 bg-[#111113] p-1.5 shadow-2xl"
               >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setHeaderMenuOpen(false);
+                    setShowWeeklyReport(true);
+                  }}
+                  className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium text-white/85 transition hover:bg-white/[0.07] hover:text-white sm:hidden"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <span aria-hidden="true">📊</span>
+                    <span>Weekly Report</span>
+                  </span>
+                  {!isPro && <ProBadge size="xs" />}
+                </button>
+
                 <Link
                   href="/friends?tab=global"
                   role="menuitem"
@@ -2015,9 +2031,11 @@ export default function Dashboard() {
 
           <Link
             href="/timer"
-            className="flex h-10 shrink-0 items-center rounded-xl bg-white px-4 text-xs font-semibold text-black transition hover:bg-white/90 sm:h-11 sm:px-5 sm:text-sm"
+            className="flex h-9 shrink-0 items-center rounded-xl bg-white px-3.5 text-xs font-semibold text-black transition hover:bg-white/90 sm:h-11 sm:px-5 sm:text-sm"
           >
-            Start Studying
+            <span>
+              Start<span className="hidden sm:inline"> Studying</span>
+            </span>
           </Link>
         </div>
       </section>
@@ -2058,14 +2076,14 @@ export default function Dashboard() {
       )}
 
       {/* 2x2 MOBILE / 4-COL DESKTOP OVERVIEW METRICS */}
-      <section className="mt-5 grid grid-cols-2 gap-3 sm:mt-7 sm:gap-4 lg:grid-cols-4">
+      <section className="mt-3.5 grid grid-cols-2 gap-2.5 sm:mt-7 sm:gap-4 lg:grid-cols-4">
         {stats.map((stat) => (
           <article
             key={stat.label}
-            className="rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-5"
+            className="rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 sm:p-5"
           >
             <p className="text-xs font-medium text-white/50">{stat.label}</p>
-            <p className="mt-2 text-xl font-bold tracking-tight tabular-nums sm:text-2xl">
+            <p className="mt-1.5 text-lg font-bold tracking-tight tabular-nums sm:mt-2 sm:text-2xl">
               {stat.value}
             </p>
             {stat.sub && (
@@ -2076,8 +2094,47 @@ export default function Dashboard() {
       </section>
 
       {/* TRACKED BREAK TIME OVERVIEW STRIP */}
-      <section className="mt-3 rounded-2xl border border-white/[0.08] bg-[#111113] px-4 py-3.5 sm:mt-4 sm:px-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <section className="mt-2.5 rounded-2xl border border-white/[0.08] bg-[#111113] px-3.5 py-3 sm:mt-4 sm:px-5 sm:py-3.5">
+        <div className="flex items-center justify-between gap-2 sm:hidden">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-blue-300/90">
+            ☕ Tracked Breaks
+          </span>
+          <Link
+            href="/timer?break=1"
+            className="no-print inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-blue-400/35 bg-blue-500/12 px-2.5 text-[11px] font-semibold text-blue-200 transition hover:bg-blue-500/22"
+          >
+            <span>☕ Take a Break</span>
+          </Link>
+        </div>
+
+        <div className="mt-2.5 grid grid-cols-3 divide-x divide-white/[0.08] rounded-xl bg-[#09090b]/70 py-2 text-center sm:hidden">
+          <div className="px-1">
+            <p className="text-[10px] font-medium uppercase tracking-wide text-blue-300/80">
+              Today
+            </p>
+            <p className="mt-0.5 font-mono text-xs font-bold text-blue-200 tabular-nums">
+              {formatDuration(breakSummary.todaySeconds)}
+            </p>
+          </div>
+          <div className="px-1">
+            <p className="text-[10px] font-medium uppercase tracking-wide text-white/45">
+              Week
+            </p>
+            <p className="mt-0.5 font-mono text-xs font-semibold text-white/85 tabular-nums">
+              {formatDuration(breakSummary.weekSeconds)}
+            </p>
+          </div>
+          <div className="px-1">
+            <p className="text-[10px] font-medium uppercase tracking-wide text-white/45">
+              Month
+            </p>
+            <p className="mt-0.5 font-mono text-xs font-semibold text-white/85 tabular-nums">
+              {formatDuration(breakSummary.monthSeconds)}
+            </p>
+          </div>
+        </div>
+
+        <div className="hidden flex-wrap items-center justify-between gap-3 sm:flex">
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
             <div>
               <p className="text-[10px] font-semibold uppercase tracking-wider text-blue-300/90">
@@ -2160,8 +2217,8 @@ export default function Dashboard() {
       </section>
 
       {dashboardDensity === "full" && sessions.length > 0 && (
-        <section className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-          <div className="flex items-center justify-between gap-3 rounded-2xl border border-white/[0.07] bg-[#111113]/85 px-4 py-3">
+        <section className="no-scrollbar mt-3 flex snap-x gap-2.5 overflow-x-auto pb-1 sm:mt-4 sm:grid sm:grid-cols-3 sm:overflow-visible sm:pb-0">
+          <div className="flex min-w-[225px] shrink-0 snap-start items-center justify-between gap-3 rounded-2xl border border-white/[0.07] bg-[#111113]/85 px-4 py-3 sm:min-w-0">
             <div className="min-w-0">
               <p className="text-[10px] font-semibold uppercase tracking-wider text-white/45">
                 🏆 Longest Session PR
@@ -2179,7 +2236,7 @@ export default function Dashboard() {
             )}
           </div>
 
-          <div className="flex items-center justify-between gap-3 rounded-2xl border border-white/[0.07] bg-[#111113]/85 px-4 py-3">
+          <div className="flex min-w-[225px] shrink-0 snap-start items-center justify-between gap-3 rounded-2xl border border-white/[0.07] bg-[#111113]/85 px-4 py-3 sm:min-w-0">
             <div className="min-w-0">
               <p className="text-[10px] font-semibold uppercase tracking-wider text-white/45">
                 ⚡ Best Week PR
@@ -2195,7 +2252,7 @@ export default function Dashboard() {
             </span>
           </div>
 
-          <div className="flex items-center justify-between gap-3 rounded-2xl border border-white/[0.07] bg-[#111113]/85 px-4 py-3">
+          <div className="flex min-w-[225px] shrink-0 snap-start items-center justify-between gap-3 rounded-2xl border border-white/[0.07] bg-[#111113]/85 px-4 py-3 sm:min-w-0">
             <div className="min-w-0">
               <p className="text-[10px] font-semibold uppercase tracking-wider text-white/45">
                 🎖️ Top Subject

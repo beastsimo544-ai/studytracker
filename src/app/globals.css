@@ -670,3 +670,19 @@ textarea {
   content-visibility: auto;
   contain-intrinsic-size: auto 340px;
 }
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  button,
+  a {
+    -webkit-tap-highlight-color: transparent;
+  }
+}

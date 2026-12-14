@@ -737,32 +737,29 @@ export default function Navbar() {
           {/* Mobile Top Right Actions (Clean & Uncluttered) */}
           <div className="flex items-center gap-1.5 md:hidden">
             {renderOfflineStatusPill(true)}
-            {renderMuteToggleButton(true)}
-            {renderFeedbackButton()}
             {!isNativeApp && !isLoggedIn && (
-              <Link
-                href="/pricing"
-                className={`flex h-8 items-center rounded-full border px-3 text-xs font-medium transition ${
-                  isActive("/pricing")
-                    ? "border-white/35 bg-white/15 text-white"
-                    : "border-white/15 bg-white/[0.03] text-white/80"
-                }`}
-              >
-                Pricing
-              </Link>
-            )}
-
-            {!isNativeApp && (
-              <Link
-                href="/download"
-                className={`flex h-8 items-center rounded-full border px-3 text-xs font-medium transition ${
-                  isActive("/download")
-                    ? "border-white/35 bg-white/15 text-white"
-                    : "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                }`}
-              >
-                App
-              </Link>
+              <>
+                <Link
+                  href="/pricing"
+                  className={`flex h-8 items-center rounded-full border px-3 text-xs font-medium transition ${
+                    isActive("/pricing")
+                      ? "border-white/35 bg-white/15 text-white"
+                      : "border-white/15 bg-white/[0.03] text-white/80"
+                  }`}
+                >
+                  Pricing
+                </Link>
+                <Link
+                  href="/download"
+                  className={`flex h-8 items-center rounded-full border px-3 text-xs font-medium transition ${
+                    isActive("/download")
+                      ? "border-white/35 bg-white/15 text-white"
+                      : "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                  }`}
+                >
+                  App
+                </Link>
+              </>
             )}
 
             {isLoggedIn && (
@@ -900,13 +897,23 @@ export default function Navbar() {
                 )}
               </div>
 
-              <div className="border-t border-white/[0.08] bg-black/40 px-4 py-2.5 text-right">
+              <div className="flex items-center justify-between gap-2 border-t border-white/[0.08] bg-black/40 px-4 py-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBellOpen(false);
+                    setFeedbackOpen(true);
+                  }}
+                  className="text-xs font-medium text-white/65 transition hover:text-white"
+                >
+                  💬 Send feedback
+                </button>
                 <Link
                   href="/settings"
                   onClick={() => setBellOpen(false)}
                   className="text-xs text-white/65 hover:text-white"
                 >
-                  Reminder &amp; notification settings →
+                  Settings →
                 </Link>
               </div>
             </div>
@@ -917,7 +924,7 @@ export default function Navbar() {
       {/* Equal-Grid Mobile Bottom Navigation Bar */}
       <nav
         aria-label="Mobile navigation"
-        className="fixed inset-x-0 bottom-0 z-50 border-t border-white/[0.08] bg-[#09090b]/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden"
+        className="fixed inset-x-0 bottom-0 z-50 border-t border-white/[0.08] bg-[#09090b]/96 pb-[max(0.65rem,env(safe-area-inset-bottom))] backdrop-blur-xl md:hidden"
       >
         <div
           className={`mx-auto grid h-16 max-w-md items-center px-1 ${
@@ -932,13 +939,15 @@ export default function Navbar() {
                 key={tab.href}
                 href={tab.href}
                 onClick={() => triggerHaptic("light")}
-                className={`flex flex-col items-center justify-center gap-1 py-1 text-[10px] font-medium leading-none transition ${
+                className={`flex flex-col items-center justify-center gap-1 py-1 text-[10px] font-medium tracking-tight leading-none transition ${
                   active ? "text-white" : "text-white/45 active:text-white/80"
                 }`}
               >
                 <span
                   className={`flex h-7 w-11 items-center justify-center rounded-full transition ${
-                    active ? "bg-white/14 text-white" : ""
+                    active
+                      ? "bg-white/[0.14] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
+                      : ""
                   }`}
                 >
                   {tab.icon}

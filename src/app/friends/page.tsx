@@ -2249,8 +2249,8 @@ export default function FriendsPage() {
   };
 
   const renderLeaderboardDaySwitcher = () => (
-    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-[#111113] px-3 py-2">
-      <div className="flex items-center gap-1.5">
+    <div className="no-scrollbar mt-3 flex items-center justify-between gap-2 overflow-x-auto rounded-xl border border-white/[0.08] bg-[#111113] px-3 py-2">
+      <div className="flex shrink-0 items-center gap-1.5">
         <button
           type="button"
           onClick={() =>
@@ -2288,7 +2288,7 @@ export default function FriendsPage() {
         </button>
       </div>
 
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex shrink-0 items-center gap-1.5">
         <button
           type="button"
           onClick={() => setSelectedDayOffset(0)}
@@ -2553,37 +2553,41 @@ export default function FriendsPage() {
                     {!entry.is_self && acceptedFriendRelation && (
                       <button
                         type="button"
+                        aria-label={`Cheer @${entry.username}`}
                         onClick={() =>
                           setCheerPopoverUserId((prev) =>
                             prev === entry.user_id ? null : entry.user_id
                           )
                         }
-                        className={`rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
+                        className={`inline-flex h-7 items-center justify-center rounded-lg border px-2 text-xs font-medium transition ${
                           cheerPopoverUserId === entry.user_id
                             ? "border-amber-400/45 bg-amber-500/15 text-amber-200"
                             : "border-white/12 bg-white/[0.03] text-white/80 hover:border-white/25"
                         }`}
                       >
-                        🔥 Cheer
+                        🔥
                       </button>
                     )}
                     <Link
                       href={profileHref}
-                      className="rounded-lg border border-white/12 bg-white/[0.03] px-2.5 py-1 text-[11px] font-medium text-white/80 transition hover:border-white/25 hover:text-white"
+                      className="inline-flex h-7 items-center rounded-lg border border-white/12 bg-white/[0.03] px-2.5 text-[11px] font-medium text-white/80 transition hover:border-white/25 hover:text-white"
                     >
                       Profile
                     </Link>
                     {relation && (
                       <button
+                        type="button"
+                        aria-label={`Remove @${entry.username}`}
+                        title="Remove friend"
                         onClick={() =>
                           removeFriendship(
                             relation.id,
                             `Remove @${entry.username} from your friends?`
                           )
                         }
-                        className="rounded-lg border border-white/10 px-2 py-1 text-[11px] text-white/45 transition hover:border-red-500/30 hover:text-red-400"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 text-xs text-white/45 transition hover:border-red-500/30 hover:text-red-400"
                       >
-                        Remove
+                        ✕
                       </button>
                     )}
                   </div>
@@ -2843,26 +2847,43 @@ export default function FriendsPage() {
   }
 
   return (
-    <main className="mx-auto w-full max-w-4xl overflow-x-clip px-4 py-5 sm:px-6 sm:py-10">
+    <main className="mx-auto w-full max-w-4xl overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-10">
       {/* HEADER + FRIENDS / GROUPS SWITCHER */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
-            Friends &amp; Groups
-          </h1>
-          <p className="mt-0.5 text-xs text-white/55 sm:text-sm">
-            Study together, compete in groups, and claim the #1 Champion Quote.
-          </p>
-        </div>
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h1 className="text-xl font-bold tracking-tight sm:text-3xl">
+              Friends &amp; Groups
+            </h1>
+            <p className="mt-0.5 hidden text-xs text-white/55 sm:block sm:text-sm">
+              Study together, compete in groups, and claim the #1 Champion Quote.
+            </p>
+          </div>
 
-        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             role="switch"
             aria-checked={effectsDisabled}
             onClick={() => notifyEffectsDisabledUpdated(!effectsDisabled)}
             title="Toggle distraction-free mode (hide all profile effects and banner GIFs)"
-            className={`inline-flex h-9 shrink-0 items-center rounded-xl border px-3 text-xs font-semibold transition ${
+            className={`inline-flex h-8 shrink-0 items-center rounded-xl border px-2.5 text-[11px] font-semibold transition sm:hidden ${
+              effectsDisabled
+                ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                : "border-white/10 bg-[#111113] text-white/75 hover:border-white/25 hover:text-white"
+            }`}
+          >
+            <span>{effectsDisabled ? "Effects Off" : "Effects On"}</span>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={effectsDisabled}
+            onClick={() => notifyEffectsDisabledUpdated(!effectsDisabled)}
+            title="Toggle distraction-free mode (hide all profile effects and banner GIFs)"
+            className={`hidden h-9 shrink-0 items-center rounded-xl border px-3 text-xs font-semibold transition sm:inline-flex ${
               effectsDisabled
                 ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
                 : "border-white/10 bg-[#111113] text-white/75 hover:border-white/25 hover:text-white"
@@ -2873,12 +2894,12 @@ export default function FriendsPage() {
 
           <div
             data-tour="friends-social"
-            className="inline-flex h-9 max-w-full shrink-0 items-center overflow-x-auto rounded-xl border border-white/10 bg-[#111113] p-1"
+            className="grid h-9 w-full shrink-0 grid-cols-4 items-center rounded-xl border border-white/10 bg-[#111113] p-1 sm:inline-flex sm:w-auto"
           >
             <button
               type="button"
               onClick={() => setActiveTab("friends")}
-              className={`h-7 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition sm:px-3.5 ${
+              className={`h-7 whitespace-nowrap rounded-lg px-2 text-center text-xs font-semibold transition sm:px-3.5 ${
                 activeTab === "friends"
                   ? "bg-white text-black"
                   : "text-white/60 hover:text-white"
@@ -2890,7 +2911,7 @@ export default function FriendsPage() {
             <button
               type="button"
               onClick={() => setActiveTab("groups")}
-              className={`h-7 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition sm:px-3.5 ${
+              className={`h-7 whitespace-nowrap rounded-lg px-2 text-center text-xs font-semibold transition sm:px-3.5 ${
                 activeTab === "groups"
                   ? "bg-white text-black"
                   : "text-white/60 hover:text-white"
@@ -2902,7 +2923,7 @@ export default function FriendsPage() {
             <button
               type="button"
               onClick={() => setActiveTab("rooms")}
-              className={`h-7 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition sm:px-3.5 ${
+              className={`h-7 whitespace-nowrap rounded-lg px-2 text-center text-xs font-semibold transition sm:px-3.5 ${
                 activeTab === "rooms"
                   ? "bg-white text-black"
                   : "text-white/60 hover:text-white"
@@ -2914,7 +2935,7 @@ export default function FriendsPage() {
             <button
               type="button"
               onClick={() => setActiveTab("global")}
-              className={`h-7 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition sm:px-3.5 ${
+              className={`h-7 whitespace-nowrap rounded-lg px-2 text-center text-xs font-semibold transition sm:px-3.5 ${
                 activeTab === "global"
                   ? "bg-white text-black"
                   : "text-white/60 hover:text-white"
@@ -2930,7 +2951,7 @@ export default function FriendsPage() {
         <>
           {/* YOUR PROFILE & USERNAME CARD */}
           <section
-            className={`relative mt-5 overflow-hidden rounded-2xl border bg-[#111113] sm:mt-7 ${
+            className={`relative mt-4 overflow-hidden rounded-2xl border bg-[#111113] sm:mt-7 ${
               !effectsDisabled && myActiveEffect
                 ? myActiveEffect.borderClass
                 : "border-white/[0.08]"
@@ -2938,7 +2959,7 @@ export default function FriendsPage() {
           >
             <ProfileEffectOverlay effectId={myActiveEffect?.id ?? null} />
 
-            <div className="relative z-10 p-4 sm:p-5">
+            <div className="relative z-10 p-3.5 sm:p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3.5">
                 <UserAvatar
@@ -2970,7 +2991,7 @@ export default function FriendsPage() {
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="grid w-full grid-cols-2 gap-1.5 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:gap-2">
                 <input
                   id={avatarInputId}
                   type="file"
@@ -2982,7 +3003,7 @@ export default function FriendsPage() {
 
                 <Link
                   href="/profile"
-                  className="inline-flex h-9 items-center rounded-xl bg-white px-3.5 text-xs font-semibold text-black transition hover:bg-white/90"
+                  className="inline-flex h-8.5 items-center justify-center rounded-xl bg-white px-3 text-xs font-semibold text-black transition hover:bg-white/90 sm:h-9 sm:px-3.5"
                 >
                   View Profile
                 </Link>
@@ -2990,14 +3011,14 @@ export default function FriendsPage() {
                 <button
                   type="button"
                   onClick={() => setIsEffectPickerOpen(true)}
-                  className="h-9 rounded-xl border border-white/15 bg-[#09090b]/80 px-3 text-xs font-medium text-white/90 transition hover:border-white/30 hover:bg-white/5"
+                  className="inline-flex h-8.5 items-center justify-center rounded-xl border border-white/15 bg-[#09090b]/80 px-3 text-xs font-medium text-white/90 transition hover:border-white/30 hover:bg-white/5 sm:h-9"
                 >
                   Customize Profile
                 </button>
 
                 <label
                   htmlFor={avatarInputId}
-                  className={`inline-flex h-9 cursor-pointer items-center rounded-xl border border-white/15 px-3 text-xs font-medium transition hover:bg-white/5 ${
+                  className={`inline-flex h-8.5 cursor-pointer items-center justify-center rounded-xl border border-white/15 px-3 text-xs font-medium transition hover:bg-white/5 sm:h-9 ${
                     isSavingAvatar ? "pointer-events-none opacity-50" : ""
                   }`}
                 >
@@ -3016,7 +3037,7 @@ export default function FriendsPage() {
                       setUsernameMessage("");
                       setIsEditingUsername(true);
                     }}
-                    className="h-9 rounded-xl border border-white/15 px-3 text-xs font-medium transition hover:bg-white/5"
+                    className="inline-flex h-8.5 items-center justify-center rounded-xl border border-white/15 px-3 text-xs font-medium transition hover:bg-white/5 sm:h-9"
                   >
                     Edit @username
                   </button>

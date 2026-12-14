@@ -1,8 +1,8 @@
 {
-  "version": "2.2.7",
-  "buildCode": 43,
+  "version": "2.2.8",
+  "buildCode": 44,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Cleaner timer UI, reliable friend country badges across profiles and leaderboards, and full owner user directory.",
-  "releasedAt": "2026-12-13T13:00:00Z"
+  "notes": "Decluttered mobile app UI across top bar, Dashboard, Study Timer, and Friends; improved Android gesture-bar clearance; visible Invite hub with Golden STUDY1 reward.",
+  "releasedAt": "2026-12-14T11:30:00Z"
 }

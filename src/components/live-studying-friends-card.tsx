@@ -520,9 +520,9 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
   return (
     <section
       aria-label={scope === "global" ? "Global studying now" : "Friends studying now"}
-      className="mt-4 rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-5"
+      className="mt-3 rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 sm:mt-4 sm:p-5"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
+      <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <span
             aria-hidden="true"
@@ -535,7 +535,10 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
             }`}
           />
           <h2 className="truncate text-xs font-semibold text-white sm:text-sm">
-            {scope === "global" ? "Global Studying Now" : "Friends Studying Now"}
+            <span className="hidden sm:inline">
+              {scope === "global" ? "Global " : "Friends "}
+            </span>
+            Studying Now
           </h2>
           {displayedUsers.length > 0 && (
             <span
@@ -578,7 +581,7 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
 
           <Link
             href={scope === "global" ? "/friends?tab=global" : "/friends"}
-            className="shrink-0 text-xs font-medium text-white/60 transition hover:text-white"
+            className="hidden shrink-0 text-xs font-medium text-white/60 transition hover:text-white sm:inline"
           >
             {scope === "global" ? "Global →" : "Friends →"}
           </Link>

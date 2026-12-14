@@ -136,7 +136,7 @@ const StudyRewardsCard = memo(function StudyRewardsCard({
   if (variant === "compact") {
     if (summary.items.length === 0) {
       return (
-        <div className="mx-auto mt-2.5 flex max-w-lg items-center justify-between rounded-xl border border-white/[0.06] bg-[#09090b]/70 px-3 py-2 text-[11px] text-white/50">
+        <div className="mx-auto mt-2.5 hidden max-w-lg items-center justify-between rounded-xl border border-white/[0.06] bg-[#09090b]/70 px-3 py-2 text-[11px] text-white/50 sm:flex">
           <span>🎁 Set custom study rewards (e.g. 2h → Chocolate)</span>
           <Link
             href="/dashboard#study-rewards"
