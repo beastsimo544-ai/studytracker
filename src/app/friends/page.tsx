@@ -21,12 +21,10 @@ import {
   parseLiveBreakStatus,
 } from "@/lib/break-tracker";
 import {
-  FRIEND_CHEER_PRESETS,
   STUDY_NUDGE_PRESET,
   getStudyNudgeCooldownRemainingMin,
   sendFriendCheer,
   sendStudyNudge,
-  type FriendCheerPreset,
 } from "@/lib/friend-cheers";
 import { playSubtleCue, triggerHaptic } from "@/lib/haptics-audio";
 
@@ -607,10 +605,10 @@ export default function FriendsPage() {
 
   const [isLoading, setIsLoading] = useState(true);
   const [setupRequired, setSetupRequired] = useState(false);
-  const [cheerPopoverUserId, setCheerPopoverUserId] = useState<string | null>(
+  const [sendingNudgeUserId, setSendingNudgeUserId] = useState<string | null>(
     null
   );
-  const [isSendingCheer, setIsSendingCheer] = useState(false);
+  const [nudgeTick, setNudgeTick] = useState(0);
 
   const visibleUserIdsRef = useRef<Set<string>>(new Set());
   const unlockedEffectsByUserRef = useRef<Record<string, ProfileEffectId[]>>({});
@@ -2382,40 +2380,9 @@ export default function FriendsPage() {
   const groupDailyChampion = getDailyChampion(groupLeaderboard);
   const groupSelectedDayChampion = getDailyChampion(displayedGroupEntries);
 
-  const handleSendCheer = async (
-    entry: LeaderboardEntry,
-    preset: FriendCheerPreset
-  ) => {
-    if (!currentUserId || isSendingCheer || entry.is_self) return;
-    setIsSendingCheer(true);
-    const res = await sendFriendCheer({
-      senderId: currentUserId,
-      recipientId: entry.user_id,
-      emoji: preset.emoji,
-      message: preset.message,
-      subject: isLiveBreakStatus(entry.studying_subject)
-        ? "Break"
-        : (entry.studying_subject ?? null),
-    });
-    setIsSendingCheer(false);
-    setCheerPopoverUserId(null);
-
-    if (!res.ok) {
-      toast.info("Could not send cheer", res.error);
-      return;
-    }
-
-    triggerHaptic("success");
-    playSubtleCue("cheer");
-    toast.success(
-      `${preset.emoji} Cheered @${entry.username}!`,
-      preset.message
-    );
-  };
-
   const handleSendStudyNudge = async (entry: LeaderboardEntry) => {
-    if (!currentUserId || isSendingCheer || entry.is_self) return;
-    setIsSendingCheer(true);
+    if (!currentUserId || sendingNudgeUserId || entry.is_self) return;
+    setSendingNudgeUserId(entry.user_id);
     const activeSelfEntry = leaderboard.find((item) => item.is_self);
     const activeSelfSubject =
       activeSelfEntry &&
@@ -2428,14 +2395,14 @@ export default function FriendsPage() {
       recipientId: entry.user_id,
       subject: activeSelfSubject,
     });
-    setIsSendingCheer(false);
-    setCheerPopoverUserId(null);
+    setSendingNudgeUserId(null);
 
     if (!res.ok) {
       toast.info("Could not invite friend", res.error);
       return;
     }
 
+    setNudgeTick((prev) => prev + 1);
     triggerHaptic("success");
     playSubtleCue("cheer");
     toast.success(
@@ -2604,24 +2571,34 @@ export default function FriendsPage() {
                   </div>
 
                   <div className="flex shrink-0 items-center gap-1.5 sm:hidden">
-                    {!entry.is_self && acceptedFriendRelation && (
-                      <button
-                        type="button"
-                        aria-label={`Cheer @${entry.username}`}
-                        onClick={() =>
-                          setCheerPopoverUserId((prev) =>
-                            prev === entry.user_id ? null : entry.user_id
-                          )
-                        }
-                        className={`inline-flex h-7 items-center justify-center rounded-lg border px-2 text-xs font-medium transition ${
-                          cheerPopoverUserId === entry.user_id
-                            ? "border-amber-400/45 bg-amber-500/15 text-amber-200"
-                            : "border-white/12 bg-white/[0.03] text-white/80 hover:border-white/25"
-                        }`}
-                      >
-                        🔥
-                      </button>
-                    )}
+                    {!entry.is_self && acceptedFriendRelation && (() => {
+                      const cooldownMin =
+                        nudgeTick >= 0
+                          ? getStudyNudgeCooldownRemainingMin(entry.user_id)
+                          : 0;
+                      const isSendingThis = sendingNudgeUserId === entry.user_id;
+                      return (
+                        <button
+                          type="button"
+                          aria-label={`Invite @${entry.username} to study with you`}
+                          title="Study With Me invite"
+                          disabled={Boolean(sendingNudgeUserId) || cooldownMin > 0}
+                          onClick={() => void handleSendStudyNudge(entry)}
+                          className={`inline-flex h-7 items-center justify-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                            cooldownMin > 0
+                              ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-300"
+                              : "border-emerald-500/35 bg-emerald-500/15 text-emerald-200 hover:border-emerald-400/55 hover:bg-emerald-500/25"
+                          }`}
+                        >
+                          <span>{STUDY_NUDGE_PRESET.emoji}</span>
+                          {isSendingThis ? (
+                            <span>...</span>
+                          ) : cooldownMin > 0 ? (
+                            <span>{cooldownMin}m</span>
+                          ) : null}
+                        </button>
+                      );
+                    })()}
                     <Link
                       href={profileHref}
                       className="inline-flex h-7 items-center rounded-lg border border-white/12 bg-white/[0.03] px-2.5 text-[11px] font-medium text-white/80 transition hover:border-white/25 hover:text-white"
@@ -2764,23 +2741,34 @@ export default function FriendsPage() {
                 </div>
               </div>
 
-              {!entry.is_self && acceptedFriendRelation && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setCheerPopoverUserId((prev) =>
-                      prev === entry.user_id ? null : entry.user_id
-                    )
-                  }
-                  className={`hidden h-8 shrink-0 rounded-lg border px-2.5 text-xs font-medium transition sm:inline-flex sm:items-center ${
-                    cheerPopoverUserId === entry.user_id
-                      ? "border-amber-400/45 bg-amber-500/15 text-amber-200"
-                      : "border-white/12 bg-white/[0.03] text-white/80 hover:border-white/25 hover:text-white"
-                  }`}
-                >
-                  🔥 Cheer
-                </button>
-              )}
+              {!entry.is_self && acceptedFriendRelation && (() => {
+                const cooldownMin =
+                  nudgeTick >= 0
+                    ? getStudyNudgeCooldownRemainingMin(entry.user_id)
+                    : 0;
+                const isSendingThis = sendingNudgeUserId === entry.user_id;
+                return (
+                  <button
+                    type="button"
+                    disabled={Boolean(sendingNudgeUserId) || cooldownMin > 0}
+                    onClick={() => void handleSendStudyNudge(entry)}
+                    className={`hidden h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-50 sm:inline-flex ${
+                      cooldownMin > 0
+                        ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-300"
+                        : "border-emerald-500/35 bg-emerald-500/15 text-emerald-200 hover:border-emerald-400/55 hover:bg-emerald-500/25"
+                    }`}
+                  >
+                    <span>{STUDY_NUDGE_PRESET.emoji}</span>
+                    <span>
+                      {isSendingThis
+                        ? "Sending..."
+                        : cooldownMin > 0
+                          ? `Sent (${cooldownMin}m)`
+                          : "Study With Me"}
+                    </span>
+                  </button>
+                );
+              })()}
 
               <Link
                 href={profileHref}
@@ -2804,48 +2792,6 @@ export default function FriendsPage() {
               )}
             </div>
           </div>
-
-          {!entry.is_self &&
-            acceptedFriendRelation &&
-            cheerPopoverUserId === entry.user_id && (
-              <div className="mt-2.5 flex flex-wrap items-center gap-1.5 rounded-xl border border-amber-400/25 bg-[#09090b]/90 px-3 py-2">
-                <span className="mr-1 text-[11px] font-medium text-white/60">
-                  Cheer @{entry.username}:
-                </span>
-                {FRIEND_CHEER_PRESETS.map((preset) => (
-                  <button
-                    key={preset.emoji}
-                    type="button"
-                    disabled={isSendingCheer}
-                    onClick={() => void handleSendCheer(entry, preset)}
-                    className="inline-flex items-center gap-1 rounded-full border border-white/12 bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-white/85 transition hover:border-amber-400/45 hover:bg-amber-500/15 hover:text-amber-100 disabled:opacity-50"
-                  >
-                    <span>{preset.emoji}</span>
-                    <span>{preset.message}</span>
-                  </button>
-                ))}
-                {(() => {
-                  const cooldownMin = getStudyNudgeCooldownRemainingMin(
-                    entry.user_id
-                  );
-                  return (
-                    <button
-                      type="button"
-                      disabled={isSendingCheer || cooldownMin > 0}
-                      onClick={() => void handleSendStudyNudge(entry)}
-                      className="inline-flex items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 transition hover:border-emerald-300/60 hover:bg-emerald-500/25 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      <span>{STUDY_NUDGE_PRESET.emoji}</span>
-                      <span>
-                        {cooldownMin > 0
-                          ? `Invite (${cooldownMin}m)`
-                          : "Study With Me"}
-                      </span>
-                    </button>
-                  );
-                })()}
-              </div>
-            )}
 
           {/* Progress bar */}
           <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/[0.08]">
