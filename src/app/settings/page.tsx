@@ -119,8 +119,10 @@ import {
   requestNotificationPermissions,
   saveNotificationPrefs,
   sendInstantSystemNotification,
+  type NotificationPermissionState,
   type NotificationPrefs,
 } from "@/lib/notifications";
+import { openIosInstallPrompt } from "@/lib/ios-pwa";
 import {
   formatPhilosopherQuote,
   getPhilosopherQuoteForSlot,
@@ -166,9 +168,8 @@ export default function SettingsPage() {
   const [isLoading, setIsLoading] = useState(true);
 
   // Notification preferences
-  const [notifPermission, setNotifPermission] = useState<
-    "granted" | "denied" | "prompt" | "unsupported"
-  >("prompt");
+  const [notifPermission, setNotifPermission] =
+    useState<NotificationPermissionState>("prompt");
   const [notifPrefs, setNotifPrefs] = useState<NotificationPrefs>(
     DEFAULT_NOTIFICATION_PREFS
   );
@@ -649,19 +650,41 @@ export default function SettingsPage() {
         patch.examRemindersEnabled) &&
       notifPermission !== "granted"
     ) {
-      const granted = await requestNotificationPermissions();
-      setNotifPermission(await getNotificationPermissionState());
-      if (!granted) {
+      if (notifPermission === "requires_ios_install") {
         toast.info(
-          "Enable system notifications",
-          "Allow notifications on your device so background reminders can appear."
+          "Add to Home Screen for iPhone alerts",
+          "In Safari, tap Share → Add to Home Screen, then open StudyTracker from your Home Screen."
         );
+        return;
+      }
+      if (notifPermission !== "unsupported") {
+        const granted = await requestNotificationPermissions({
+          userInitiated: true,
+        });
+        setNotifPermission(await getNotificationPermissionState());
+        if (!granted) {
+          toast.info(
+            "Enable system notifications",
+            "Allow notifications on your device so background reminders can appear."
+          );
+        }
       }
     }
   };
 
   const handleEnableNotifications = async () => {
-    const granted = await requestNotificationPermissions();
+    const currentState = await getNotificationPermissionState();
+    if (currentState === "requires_ios_install") {
+      setNotifPermission("requires_ios_install");
+      toast.info(
+        "Add to Home Screen required on iPhone",
+        "In Safari, tap Share → Add to Home Screen first, then open StudyTracker from your Home Screen to enable alerts."
+      );
+      openIosInstallPrompt();
+      return;
+    }
+
+    const granted = await requestNotificationPermissions({ userInitiated: true });
     const updatedState = await getNotificationPermissionState();
     setNotifPermission(updatedState);
 
@@ -2123,16 +2146,19 @@ export default function SettingsPage() {
                   ? "Enabled ✓"
                   : notifPermission === "denied"
                     ? "Blocked in settings"
-                    : notifPermission === "unsupported"
-                      ? "In-app alerts only"
-                      : "Not enabled yet"}
+                    : notifPermission === "requires_ios_install"
+                      ? "Add to Home Screen first"
+                      : notifPermission === "unsupported"
+                        ? "In-app alerts only"
+                        : "Not enabled yet"}
               </span>
             </p>
           </div>
 
           <div className="flex items-center gap-2">
             {notifPermission !== "granted" &&
-              notifPermission !== "unsupported" && (
+              notifPermission !== "unsupported" &&
+              notifPermission !== "requires_ios_install" && (
                 <button
                   type="button"
                   onClick={handleEnableNotifications}
@@ -2151,6 +2177,24 @@ export default function SettingsPage() {
             </button>
           </div>
         </div>
+
+        {notifPermission === "requires_ios_install" && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-400/30 bg-sky-500/10 px-3.5 py-2.5 text-xs">
+            <p className="min-w-0 flex-1 text-sky-100/90">
+              On iPhone &amp; iPad (iOS 16.4+), push notifications only work when
+              you open StudyTracker from your Home Screen. Tap{" "}
+              <strong className="text-white">Share → Add to Home Screen</strong>{" "}
+              in Safari first.
+            </p>
+            <button
+              type="button"
+              onClick={openIosInstallPrompt}
+              className="h-8 shrink-0 rounded-lg bg-sky-300 px-3 text-xs font-semibold text-black transition hover:bg-sky-200"
+            >
+              Show iPhone Install Steps
+            </button>
+          </div>
+        )}
 
         {(exactAlarmPerm === "prompt" || exactAlarmPerm === "denied") && (
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3.5 py-2.5 text-xs">

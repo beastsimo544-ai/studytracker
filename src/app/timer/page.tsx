@@ -2378,7 +2378,7 @@ export default function TimerPage() {
     }
 
     if (!allNotificationsMuted) {
-      requestNotificationPermissions().then(() => {
+      requestNotificationPermissions({ userInitiated: false }).then(() => {
         const isStudyingFocus =
           timerMode !== "pomodoro" || pomodoroPhase === "focus";
         if (isStudyingFocus && selectedSubject) {

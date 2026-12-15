@@ -70,8 +70,9 @@ html {
   }
 }
 
-@media (pointer: coarse) {
-  html {
+@media (pointer: coarse), (display-mode: standalone) {
+  html,
+  body {
     overscroll-behavior-y: none;
   }
 }
@@ -86,6 +87,8 @@ body {
   background-repeat: no-repeat;
   color: var(--foreground);
   font-family: var(--font-geist-sans), system-ui, -apple-system, sans-serif;
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
   -webkit-tap-highlight-color: transparent;
   text-rendering: optimizeLegibility;
   overflow-x: clip;
@@ -113,10 +116,10 @@ textarea {
 
 /* Prevent iOS Safari auto-zoom on input focus while preserving crisp Android/desktop sizing */
 @supports (-webkit-touch-callout: none) {
-  input,
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
   select,
   textarea {
-    font-size: 16px;
+    font-size: 16px !important;
   }
 }
 

@@ -1,4 +1,5 @@
 import FreeTrialPopupModal from "@/components/free-trial-popup-modal";
+import IosInstallBanner from "@/components/ios-install-banner";
 import Navbar from "@/components/navbar";
 import NotificationProvider from "@/components/notification-provider";
 import PwaUpdateBanner from "@/components/pwa-update-banner";
@@ -57,6 +58,16 @@ export const metadata: Metadata = {
     capable: true,
     statusBarStyle: "black-translucent",
     title: "StudyTracker",
+  },
+  icons: {
+    icon: [
+      { url: "/icons/icon-192x192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icons/icon-512x512.png", sizes: "512x512", type: "image/png" },
+      { url: "/icon.svg", type: "image/svg+xml" },
+    ],
+    apple: [
+      { url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" },
+    ],
   },
   authors: [{ name: "StudyTracker", url: SITE_URL }],
   creator: "StudyTracker",
@@ -126,6 +137,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={`${geistSans.variable} ${geistMono.variable} antialiased`}
     >
       <head>
+        <meta name="apple-mobile-web-app-capable" content="yes" />
+        <meta name="mobile-web-app-capable" content="yes" />
         <script
           dangerouslySetInnerHTML={{
             __html: `(function(){try{var d=document.documentElement;if(localStorage.getItem("studytracker_oled_mode_v1")==="1"){d.dataset.oled="1";}var t=localStorage.getItem("studytracker_pro_accent_theme_v1");var m={sky:["#38bdf8","rgba(56,189,248,0.16)","rgba(56,189,248,0.38)"],violet:["#a855f7","rgba(168,85,247,0.17)","rgba(168,85,247,0.38)"],amber:["#f59e0b","rgba(245,158,11,0.16)","rgba(245,158,11,0.38)"],rose:["#f43f5e","rgba(244,63,94,0.16)","rgba(244,63,94,0.38)"]};if(t&&m[t]){d.dataset.accentTheme=t;d.style.setProperty("--st-accent",m[t][0]);d.style.setProperty("--st-accent-glow",m[t][1]);d.style.setProperty("--st-accent-border",m[t][2]);}}catch(e){}})();`,
@@ -136,6 +149,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <NotificationProvider>
           <Navbar />
           {children}
+          <IosInstallBanner />
           <PwaUpdateBanner />
           <FreeTrialPopupModal />
         </NotificationProvider>

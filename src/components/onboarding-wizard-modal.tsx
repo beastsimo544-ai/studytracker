@@ -10,7 +10,10 @@ import {
 import { saveDailyGoalMode, type DailyGoalMode } from "@/lib/exam-planner";
 import { trackFunnelEvent } from "@/lib/funnel-analytics";
 import { playSubtleCue, triggerHaptic } from "@/lib/haptics-audio";
-import { requestNotificationPermissions } from "@/lib/notifications";
+import {
+  getNotificationPermissionState,
+  requestNotificationPermissions,
+} from "@/lib/notifications";
 import {
   clearOnboardingCompleted,
   isOnboardingCompleted,
@@ -1318,11 +1321,21 @@ function OnboardingWizardContent({
                 <button
                   type="button"
                   onClick={async () => {
-                    const granted = await requestNotificationPermissions();
+                    const granted = await requestNotificationPermissions({
+                      userInitiated: true,
+                    });
                     setRemindersEnabled(granted);
                     if (granted) {
                       triggerHaptic("success");
                       toast.success("Notifications enabled!");
+                    } else if (
+                      (await getNotificationPermissionState()) ===
+                      "requires_ios_install"
+                    ) {
+                      toast.info(
+                        "iPhone Alerts Need Home Screen Install",
+                        "In Safari, tap Share → Add to Home Screen, then enable alerts in Settings."
+                      );
                     }
                   }}
                   className={`h-9 shrink-0 rounded-xl border px-3.5 text-xs font-semibold transition ${

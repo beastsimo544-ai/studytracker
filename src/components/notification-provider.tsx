@@ -3112,11 +3112,33 @@ export default function NotificationProvider({
       window.location.hostname === "127.0.0.1";
     if (!isSecureOrigin) return;
 
+    let active = true;
+    let swReg: ServiceWorkerRegistration | null = null;
+    let lastSwUpdateCheck = Date.now();
+
     void navigator.serviceWorker
-      .register("/sw.js", { scope: "/" })
+      .register("/sw.js", { scope: "/", updateViaCache: "none" })
+      .then((reg) => {
+        if (!active) return;
+        swReg = reg;
+      })
       .catch(() => {
         // Ignore registration errors in restricted browsers
       });
+
+    const handleSwVisibility = () => {
+      if (document.visibilityState !== "visible" || !swReg) return;
+      const now = Date.now();
+      if (now - lastSwUpdateCheck < 15 * 60 * 1000) return;
+      lastSwUpdateCheck = now;
+      void swReg.update().catch(() => {});
+    };
+
+    document.addEventListener("visibilitychange", handleSwVisibility);
+    return () => {
+      active = false;
+      document.removeEventListener("visibilitychange", handleSwVisibility);
+    };
   }, []);
 
   // Offline session queue auto-sync on reconnect / resume

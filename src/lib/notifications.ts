@@ -7,7 +7,19 @@ import {
   formatPhilosopherQuote,
   getPhilosopherQuoteForSlot,
 } from "@/lib/philosopher-quotes";
+import {
+  getIosWebPushState,
+  isIosDevice,
+  isStandalonePwaMode,
+} from "@/lib/ios-pwa";
 import { notifyLocalPrefChanged } from "@/lib/pref-sync-signal";
+
+export type NotificationPermissionState =
+  | "granted"
+  | "denied"
+  | "prompt"
+  | "requires_ios_install"
+  | "unsupported";
 
 export type NotificationPrefs = {
   allNotificationsMuted: boolean;
@@ -175,9 +187,7 @@ export async function cancelAllSystemNotifications(): Promise<void> {
   }
 }
 
-export async function getNotificationPermissionState(): Promise<
-  "granted" | "denied" | "prompt" | "unsupported"
-> {
+export async function getNotificationPermissionState(): Promise<NotificationPermissionState> {
   if (typeof window === "undefined") return "unsupported";
 
   if (Capacitor.isNativePlatform()) {
@@ -191,13 +201,23 @@ export async function getNotificationPermissionState(): Promise<
     }
   }
 
-  if (!("Notification" in window)) return "unsupported";
+  const nav = window.navigator;
+  const iosState = getIosWebPushState({
+    isIos: isIosDevice(nav.userAgent || "", nav.platform, nav.maxTouchPoints),
+    isStandalone: isStandalonePwaMode(),
+    hasNotificationApi: "Notification" in window,
+  });
+  if (iosState === "requires_standalone") return "requires_ios_install";
+  if (iosState === "unsupported") return "unsupported";
+
   if (Notification.permission === "granted") return "granted";
   if (Notification.permission === "denied") return "denied";
   return "prompt";
 }
 
-export async function requestNotificationPermissions(): Promise<boolean> {
+export async function requestNotificationPermissions(options?: {
+  userInitiated?: boolean;
+}): Promise<boolean> {
   if (typeof window === "undefined") return false;
 
   if (Capacitor.isNativePlatform()) {
@@ -211,8 +231,21 @@ export async function requestNotificationPermissions(): Promise<boolean> {
     }
   }
 
+  const nav = window.navigator;
+  const isIos = isIosDevice(
+    nav.userAgent || "",
+    nav.platform,
+    nav.maxTouchPoints
+  );
+  if (isIos && !isStandalonePwaMode()) {
+    return false;
+  }
+
   if (!("Notification" in window)) return false;
   if (Notification.permission === "granted") return true;
+  if (isIos && !options?.userInitiated) {
+    return false;
+  }
   const res = await Notification.requestPermission();
   return res === "granted";
 }
@@ -484,7 +517,7 @@ export async function scheduleBreakAlarmNotification(options: {
 
   if (!Capacitor.isNativePlatform()) {
     try {
-      return await requestNotificationPermissions();
+      return await requestNotificationPermissions({ userInitiated: false });
     } catch {
       return false;
     }

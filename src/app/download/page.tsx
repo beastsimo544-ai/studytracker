@@ -7,16 +7,25 @@ import { useNotifications } from "@/components/notification-provider";
 import { ProBadge } from "@/components/pro-gate-badge";
 import SiteFooter from "@/components/site-footer";
 import { CURRENT_APP_VERSION } from "@/lib/app-version";
+import {
+  detectIosInAppBrowser,
+  openIosInstallPrompt,
+} from "@/lib/ios-pwa";
 
 export default function DownloadPage() {
   const { toast, availableUpdate, checkForAppUpdate } = useNotifications();
   const [isNativeApp, setIsNativeApp] = useState(false);
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
+  const [inAppBrowserName, setInAppBrowserName] = useState<string | null>(null);
 
   useEffect(() => {
     const detectPlatform = async () => {
       await Promise.resolve();
       setIsNativeApp(Capacitor.isNativePlatform());
+      if (typeof window !== "undefined") {
+        const inApp = detectIosInAppBrowser(window.navigator.userAgent || "");
+        setInAppBrowserName(inApp.isInApp ? inApp.appName : null);
+      }
     };
     detectPlatform();
   }, []);
@@ -264,6 +273,80 @@ export default function DownloadPage() {
             <span>
               Sign in with your StudyTracker account and enable notifications
               under <strong>Settings</strong>!
+            </span>
+          </li>
+        </ol>
+      </section>
+
+      {/* IPHONE & IPAD IOS PWA INSTALL */}
+      <section
+        id="ios-app"
+        className="mt-4 rounded-2xl border border-sky-500/25 bg-gradient-to-br from-sky-500/[0.06] via-[#111113] to-[#111113] p-5 sm:p-6"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-full border border-sky-400/35 bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-sky-200">
+                iPhone &amp; iPad · Free Web App
+              </span>
+              <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[11px] text-white/60">
+                No App Store Needed
+              </span>
+            </div>
+
+            <h2 className="mt-2.5 text-lg font-bold tracking-tight sm:text-xl">
+              Install StudyTracker on iPhone &amp; iPad
+            </h2>
+            <p className="mt-1 text-xs leading-relaxed text-white/60 sm:text-sm">
+              Run StudyTracker full-screen from your iOS Home Screen with offline
+              caching, synced timers, and notifications (iOS 16.4+).
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={openIosInstallPrompt}
+            className="inline-flex h-10 shrink-0 items-center justify-center rounded-xl bg-white px-4 text-xs font-semibold text-black transition hover:bg-white/90 sm:text-sm"
+          >
+            Show iPhone Install Banner
+          </button>
+        </div>
+
+        {inAppBrowserName && (
+          <p className="mt-3 rounded-xl border border-amber-400/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+            Opened inside <strong>{inAppBrowserName}</strong>: tap the{" "}
+            <strong>•••</strong> menu or Share icon and choose{" "}
+            <strong>Open in Safari</strong> first — iOS only installs Home
+            Screen apps from Safari.
+          </p>
+        )}
+
+        <ol className="mt-4 space-y-2 border-t border-white/[0.08] pt-4 text-xs leading-relaxed text-white/75 sm:text-sm">
+          <li className="flex gap-3">
+            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/12 text-[11px] font-bold text-white">
+              1
+            </span>
+            <span>
+              Open <strong>studyingtracker.com</strong> in{" "}
+              <strong>Safari</strong> on your iPhone or iPad.
+            </span>
+          </li>
+          <li className="flex gap-3">
+            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/12 text-[11px] font-bold text-white">
+              2
+            </span>
+            <span>
+              Tap the <strong>Share</strong> icon (square with upward arrow) at
+              the bottom of Safari.
+            </span>
+          </li>
+          <li className="flex gap-3">
+            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/12 text-[11px] font-bold text-white">
+              3
+            </span>
+            <span>
+              Scroll down and tap <strong>Add to Home Screen</strong>, then open
+              StudyTracker from your Home Screen.
             </span>
           </li>
         </ol>

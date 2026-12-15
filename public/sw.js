@@ -1,12 +1,17 @@
-const CACHE_NAME = "studytracker-shell-v4";
+const CACHE_NAME = "studytracker-shell-v5";
 
 const SHELL_ASSETS = [
   "/",
   "/dashboard",
   "/timer",
+  "/history",
+  "/friends",
   "/manifest.webmanifest",
   "/icon.svg",
-  "/apple-icon.png",
+  "/apple-touch-icon.png",
+  "/icons/icon-192x192.png",
+  "/icons/icon-512x512.png",
+  "/icons/icon-512x512-maskable.png",
 ];
 
 self.addEventListener("install", (event) => {
@@ -45,7 +50,7 @@ self.addEventListener("activate", (event) => {
   );
 });
 
-function shouldBypass(url) {
+function shouldBypass(url, req) {
   const path = url.pathname;
   if (
     path.startsWith("/api/") ||
@@ -53,7 +58,9 @@ function shouldBypass(url) {
     path === "/StudyTracker.apk" ||
     path === "/StudyTracker-Extension.zip" ||
     path === "/StudyTracker-PC-Guard.zip" ||
-    path === "/sw.js"
+    path === "/sw.js" ||
+    url.searchParams.has("_rsc") ||
+    req.headers.get("RSC") === "1"
   ) {
     return true;
   }
@@ -64,9 +71,14 @@ function isStaticAsset(url) {
   const path = url.pathname;
   return (
     path.startsWith("/_next/static/") ||
+    path.startsWith("/icons/") ||
     path === "/icon.svg" ||
+    path === "/apple-touch-icon.png" ||
     path === "/apple-icon.png" ||
-    path === "/manifest.webmanifest"
+    path === "/playstore-icon-512.png" ||
+    path === "/og-image.png" ||
+    path === "/manifest.webmanifest" ||
+    /\.(?:woff2?|png|svg|webp|ico)$/i.test(path)
   );
 }
 
@@ -82,7 +94,7 @@ self.addEventListener("fetch", (event) => {
   }
 
   if (url.origin !== self.location.origin) return;
-  if (shouldBypass(url)) return;
+  if (shouldBypass(url, req)) return;
 
   // Stale-While-Revalidate for immutable static bundles & icons
   if (isStaticAsset(url)) {
@@ -138,4 +150,63 @@ self.addEventListener("fetch", (event) => {
       })
     );
   }
+});
+
+// Web Push Notifications (including iOS 16.4+ standalone Home Screen PWAs)
+self.addEventListener("push", (event) => {
+  let payload = {};
+  if (event.data) {
+    try {
+      payload = event.data.json();
+    } catch {
+      payload = { body: event.data.text() };
+    }
+  }
+
+  const title =
+    typeof payload.title === "string" && payload.title.trim()
+      ? payload.title.trim()
+      : "StudyTracker";
+  const body =
+    typeof payload.body === "string" ? payload.body : "";
+  const url =
+    typeof payload.url === "string" && payload.url.startsWith("/")
+      ? payload.url
+      : "/dashboard";
+
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      icon: "/icons/icon-192x192.png",
+      badge: "/icons/icon-192x192.png",
+      data: { url },
+    })
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const targetUrl =
+    event.notification.data && typeof event.notification.data.url === "string"
+      ? event.notification.data.url
+      : "/dashboard";
+
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: "window", includeUncontrolled: true })
+      .then((windowClients) => {
+        for (const client of windowClients) {
+          if (client.url.startsWith(self.location.origin) && "focus" in client) {
+            if ("navigate" in client) {
+              void client.navigate(targetUrl);
+            }
+            return client.focus();
+          }
+        }
+        if (self.clients.openWindow) {
+          return self.clients.openWindow(targetUrl);
+        }
+        return undefined;
+      })
+  );
 });

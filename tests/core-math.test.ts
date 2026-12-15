@@ -64,6 +64,12 @@ import {
   isMoroccoRegionalPricingCountry,
   resolveRegionalProPricing,
 } from "../src/lib/regional-pricing.ts";
+import {
+  detectIosInAppBrowser,
+  evaluateIosInstallPrompt,
+  getIosWebPushState,
+  isIosDevice,
+} from "../src/lib/ios-pwa.ts";
 
 test("country helpers normalize ISO codes, build flags, and reject placeholders", () => {
   assert.equal(normalizeCountryCode(" ma "), "MA");
@@ -743,4 +749,109 @@ test("isMoroccoRegionalPricingCountry and resolveRegionalProPricing apply $1/$12
     yearlyPriceLabel: "$30",
     yearlyMonthlyEquivalent: "2.50",
   });
+});
+
+test("iOS PWA helpers detect devices, in-app browsers, install prompts, and Web Push standalone gating", () => {
+  const iphoneSafariUa =
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1";
+  const instagramIosUa =
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/21E219 Instagram 324.0.0.22.104";
+  const tiktokIosUa =
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 BytedanceWebview/d8a21c6";
+  const ipadDesktopUa =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15";
+  const androidChromeUa =
+    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36";
+
+  assert.equal(isIosDevice(iphoneSafariUa, "iPhone", 5), true);
+  assert.equal(isIosDevice(ipadDesktopUa, "MacIntel", 5), true);
+  assert.equal(isIosDevice(ipadDesktopUa, "MacIntel", 0), false);
+  assert.equal(isIosDevice(androidChromeUa, "Linux armv8l", 5), false);
+
+  assert.deepEqual(detectIosInAppBrowser(instagramIosUa), {
+    isInApp: true,
+    appName: "Instagram",
+  });
+  assert.deepEqual(detectIosInAppBrowser(tiktokIosUa), {
+    isInApp: true,
+    appName: "TikTok",
+  });
+  assert.deepEqual(detectIosInAppBrowser(iphoneSafariUa), {
+    isInApp: false,
+    appName: null,
+  });
+
+  assert.deepEqual(
+    evaluateIosInstallPrompt({
+      userAgent: instagramIosUa,
+      platform: "iPhone",
+      maxTouchPoints: 5,
+      isNativeCapacitor: false,
+      isStandalone: false,
+    }),
+    { mode: "in_app_browser", appName: "Instagram" }
+  );
+  assert.deepEqual(
+    evaluateIosInstallPrompt({
+      userAgent: iphoneSafariUa,
+      platform: "iPhone",
+      maxTouchPoints: 5,
+      isNativeCapacitor: false,
+      isStandalone: false,
+    }),
+    { mode: "safari_install", appName: null }
+  );
+  assert.deepEqual(
+    evaluateIosInstallPrompt({
+      userAgent: iphoneSafariUa,
+      platform: "iPhone",
+      maxTouchPoints: 5,
+      isNativeCapacitor: false,
+      isStandalone: true,
+    }),
+    { mode: "hidden", appName: null }
+  );
+  assert.deepEqual(
+    evaluateIosInstallPrompt({
+      userAgent: androidChromeUa,
+      platform: "Linux armv8l",
+      maxTouchPoints: 5,
+      isNativeCapacitor: false,
+      isStandalone: false,
+    }),
+    { mode: "hidden", appName: null }
+  );
+
+  assert.equal(
+    getIosWebPushState({
+      isIos: true,
+      isStandalone: false,
+      hasNotificationApi: false,
+    }),
+    "requires_standalone"
+  );
+  assert.equal(
+    getIosWebPushState({
+      isIos: true,
+      isStandalone: true,
+      hasNotificationApi: true,
+    }),
+    "supported"
+  );
+  assert.equal(
+    getIosWebPushState({
+      isIos: false,
+      isStandalone: false,
+      hasNotificationApi: true,
+    }),
+    "supported"
+  );
+  assert.equal(
+    getIosWebPushState({
+      isIos: false,
+      isStandalone: false,
+      hasNotificationApi: false,
+    }),
+    "unsupported"
+  );
 });
