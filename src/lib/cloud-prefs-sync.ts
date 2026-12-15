@@ -36,6 +36,7 @@ const PER_USER_PREFIXES = [
   "studytracker_timer_checklist_v1_",
   "studyDailyGoalMode_",
   "studyExamPlannerPrefs_",
+  "studytracker_today_focus_v1_",
 ] as const;
 
 const GLOBAL_SYNC_KEYS = [

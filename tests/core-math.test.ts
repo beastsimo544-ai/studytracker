@@ -257,6 +257,80 @@ test("computeExamDailyPlan computes pacing and locks extra exams on Free tier", 
   );
 });
 
+test("computeExamDailyPlan supports 1/2/3 subjects per day rotation, scaling, urgent pins & manual overrides", () => {
+  const exams = [
+    { id: 1, title: "Math Final", subject: "Math", exam_date: "2026-12-25", target_hours: 20 },
+    { id: 2, title: "Physics Final", subject: "Physics", exam_date: "2026-12-25", target_hours: 20 },
+    { id: 3, title: "Chemistry Final", subject: "Chemistry", exam_date: "2026-12-25", target_hours: 20 },
+    { id: 4, title: "Biology Final", subject: "Biology", exam_date: "2026-12-25", target_hours: 20 },
+  ];
+  const getDays = () => 10;
+
+  const allMode = computeExamDailyPlan({
+    exams,
+    subjectTotals: {},
+    todaySubjectTotals: {},
+    isPro: true,
+    prefs: { bufferDays: 0, studyDaysPerWeek: 7, maxSubjectsPerDay: "all" },
+    getDaysRemaining: getDays,
+    todayKey: "2026-12-15",
+  });
+  assert.equal(allMode.todayItems.length, 4);
+  assert.equal(allMode.offDayItems.length, 0);
+  assert.equal(allMode.byExamId[1].todayTargetMinutes, 120);
+
+  // Limit to 2/day -> 2 active scaled up to ~240m each, 2 resting with 0m
+  const twoPerDayA = computeExamDailyPlan({
+    exams,
+    subjectTotals: {},
+    todaySubjectTotals: {},
+    isPro: true,
+    prefs: { bufferDays: 0, studyDaysPerWeek: 7, maxSubjectsPerDay: 2 },
+    getDaysRemaining: getDays,
+    todayKey: "2026-12-15",
+  });
+  assert.equal(twoPerDayA.todayItems.length, 2);
+  assert.equal(twoPerDayA.offDayItems.length, 2);
+  assert.ok(twoPerDayA.todayItems[0].todayTargetMinutes >= 200);
+  for (const offItem of twoPerDayA.offDayItems) {
+    assert.equal(offItem.todayTargetMinutes, 0);
+    assert.equal(offItem.isOffDay, true);
+  }
+
+  // Next day rotates to the other 2 exams
+  const twoPerDayB = computeExamDailyPlan({
+    exams,
+    subjectTotals: {},
+    todaySubjectTotals: {},
+    isPro: true,
+    prefs: { bufferDays: 0, studyDaysPerWeek: 7, maxSubjectsPerDay: 2 },
+    getDaysRemaining: getDays,
+    todayKey: "2026-12-16",
+  });
+  const idsA = new Set(twoPerDayA.todayItems.map((i) => i.exam.id));
+  const idsB = new Set(twoPerDayB.todayItems.map((i) => i.exam.id));
+  assert.notDeepEqual(Array.from(idsA).sort(), Array.from(idsB).sort());
+
+  // Already studied today or forced/skipped overrides take precedence
+  const firstOffId = twoPerDayA.offDayItems[0].exam.id;
+  const firstOnId = twoPerDayA.todayItems[0].exam.id;
+  const overridden = computeExamDailyPlan({
+    exams,
+    subjectTotals: { [twoPerDayA.offDayItems[1].exam.subject!]: 1800 },
+    todaySubjectTotals: { [twoPerDayA.offDayItems[1].exam.subject!]: 1800 },
+    isPro: true,
+    prefs: { bufferDays: 0, studyDaysPerWeek: 7, maxSubjectsPerDay: 2 },
+    getDaysRemaining: getDays,
+    todayKey: "2026-12-15",
+    forcedExamIds: [firstOffId],
+    skippedExamIds: [firstOnId],
+  });
+  const overriddenIds = new Set(overridden.todayItems.map((i) => i.exam.id));
+  assert.ok(overriddenIds.has(firstOffId));
+  assert.ok(overriddenIds.has(twoPerDayA.offDayItems[1].exam.id));
+  assert.ok(!overriddenIds.has(firstOnId));
+});
+
 test("computeStudyPriorityAdvice prioritizes imminent exams and low mock scores", () => {
   const advice = computeStudyPriorityAdvice({
     exams: [

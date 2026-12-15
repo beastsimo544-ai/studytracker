@@ -30,10 +30,14 @@ import {
 } from "@/lib/billing";
 import {
   computeExamDailyPlan,
+  createEmptyTodayFocusOverrides,
   DEFAULT_EXAM_PLANNER_PREFS,
   loadExamPlannerPrefs,
+  loadTodayFocusOverrides,
+  toggleTodayPinnedSubject,
   type ExamPlanInput,
   type ExamPlannerPrefs,
+  type TodayFocusOverrides,
 } from "@/lib/exam-planner";
 import {
   isAndroidNative,
@@ -522,6 +526,9 @@ export default function TimerPage() {
   const [examPlannerPrefs, setExamPlannerPrefs] = useState<ExamPlannerPrefs>(
     DEFAULT_EXAM_PLANNER_PREFS
   );
+  const [todayFocusOverrides, setTodayFocusOverrides] =
+    useState<TodayFocusOverrides>(() => createEmptyTodayFocusOverrides());
+  const [isEditingTodayFocus, setIsEditingTodayFocus] = useState(false);
   const [subjectTotals, setSubjectTotals] = useState<Record<string, number>>({});
   const [todaySubjectTotals, setTodaySubjectTotals] = useState<
     Record<string, number>
@@ -812,14 +819,51 @@ export default function TimerPage() {
         isPro,
         prefs: examPlannerPrefs,
         getDaysRemaining: getExamDaysRemaining,
+        forcedExamIds: todayFocusOverrides.forcedExamIds,
+        skippedExamIds: todayFocusOverrides.skippedExamIds,
       }),
-    [exams, subjectTotals, todaySubjectTotals, isPro, examPlannerPrefs]
+    [
+      exams,
+      subjectTotals,
+      todaySubjectTotals,
+      isPro,
+      examPlannerPrefs,
+      todayFocusOverrides,
+    ]
+  );
+
+  const isExamRotationActive = Boolean(
+    examPlannerPrefs.maxSubjectsPerDay &&
+      examPlannerPrefs.maxSubjectsPerDay !== "all" &&
+      examDailyPlan.todayItems.length > 0
+  );
+
+  const todayFocusSubjects = useMemo(() => {
+    if (isExamRotationActive) {
+      return Array.from(
+        new Set(
+          examDailyPlan.todayItems
+            .map((item) => item.exam.subject)
+            .filter(
+              (s): s is string => typeof s === "string" && subjects.includes(s)
+            )
+        )
+      );
+    }
+    return todayFocusOverrides.pinnedSubjects.filter((s) =>
+      subjects.includes(s)
+    );
+  }, [isExamRotationActive, examDailyPlan.todayItems, subjects, todayFocusOverrides.pinnedSubjects]);
+
+  const todayFocusSet = useMemo(
+    () => new Set(todayFocusSubjects),
+    [todayFocusSubjects]
   );
 
   const matchingSubjectPlanItems = useMemo(
     () =>
       selectedSubject
-        ? examDailyPlan.includedItems.filter(
+        ? examDailyPlan.todayItems.filter(
             (item) =>
               item.exam.subject === selectedSubject &&
               item.todayTargetMinutes > 0
@@ -1548,6 +1592,7 @@ export default function TimerPage() {
       }
 
       setExamPlannerPrefs(loadExamPlannerPrefs(user.id));
+      setTodayFocusOverrides(loadTodayFocusOverrides(user.id));
 
       const startOfToday = getStudyDayStartDate(new Date());
       const startOfTodayMs = startOfToday.getTime();
@@ -2593,8 +2638,13 @@ export default function TimerPage() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     const syncBreaks = () => {
-      setBreakMap(loadDailyBreakMap(currentUserIdRef.current));
-      const latestActiveBreak = loadActiveBreak(currentUserIdRef.current);
+      const uid = currentUserIdRef.current;
+      setBreakMap(loadDailyBreakMap(uid));
+      if (uid) {
+        setExamPlannerPrefs(loadExamPlannerPrefs(uid));
+        setTodayFocusOverrides(loadTodayFocusOverrides(uid));
+      }
+      const latestActiveBreak = loadActiveBreak(uid);
       if (!latestActiveBreak) {
         setActiveBreakStartedAtMs(null);
         setActiveBreakElapsedSeconds(0);
@@ -4102,7 +4152,7 @@ export default function TimerPage() {
                       value={subject}
                       className="bg-[#111113] text-white"
                     >
-                      {subject}
+                      {todayFocusSet.has(subject) ? `${subject} · Today` : subject}
                     </option>
                   ))
                 )}
@@ -4953,7 +5003,9 @@ export default function TimerPage() {
                             value={subject}
                             className="bg-[#111113] text-white"
                           >
-                            {subject}
+                            {todayFocusSet.has(subject)
+                              ? `${subject} · Today`
+                              : subject}
                           </option>
                         ))
                       )}
@@ -5237,6 +5289,113 @@ export default function TimerPage() {
             )}
           </div>
         )}
+
+        {/* Today's Focus (1–3 subjects for today) */}
+        {!isBreakPhase &&
+          !hasSessionProgress &&
+          subjects.length > 1 &&
+          (todayFocusSubjects.length > 0 || currentUserId) && (
+            <div className="mx-auto mt-2.5 max-w-lg px-0.5">
+              <div className="flex flex-wrap items-center justify-center gap-1.5">
+                {todayFocusSubjects.length > 0 ? (
+                  <>
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-white/40">
+                      Today:
+                    </span>
+                    {todayFocusSubjects.map((subj) => {
+                      const active = selectedSubject === subj;
+                      const dot = resolveSubjectColor(subj, colorBySubject);
+                      return (
+                        <button
+                          key={subj}
+                          type="button"
+                          onClick={() => selectSubjectAndRemember(subj)}
+                          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                            active
+                              ? "border-emerald-400/55 bg-emerald-500/15 text-emerald-100"
+                              : "border-white/10 bg-[#111113] text-white/70 hover:border-white/25 hover:text-white"
+                          }`}
+                        >
+                          <span
+                            className="h-1.5 w-1.5 shrink-0 rounded-full"
+                            style={{ backgroundColor: dot }}
+                          />
+                          <span className="max-w-[120px] truncate">{subj}</span>
+                        </button>
+                      );
+                    })}
+                    {!isExamRotationActive && currentUserId && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setIsEditingTodayFocus((prev) => !prev)
+                        }
+                        className="rounded-full border border-white/10 px-2 py-0.5 text-[10px] font-medium text-white/45 transition hover:border-white/25 hover:text-white/80"
+                      >
+                        {isEditingTodayFocus ? "Done" : "Edit"}
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  !isExamRotationActive &&
+                  currentUserId && (
+                    <button
+                      type="button"
+                      onClick={() => setIsEditingTodayFocus((prev) => !prev)}
+                      className="rounded-full border border-white/[0.08] bg-[#111113]/80 px-2.5 py-1 text-[11px] text-white/50 transition hover:border-white/20 hover:text-white/80"
+                    >
+                      {isEditingTodayFocus
+                        ? "Done picking today's focus"
+                        : "🎯 Pick 1–3 subjects for today"}
+                    </button>
+                  )
+                )}
+              </div>
+
+              {isEditingTodayFocus && !isExamRotationActive && currentUserId && (
+                <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5 rounded-xl border border-white/[0.08] bg-[#0c0c0e] p-2.5">
+                  <span className="w-full text-center text-[10px] text-white/45">
+                    Pin up to 3 subjects for today (resets at 4:00 AM):
+                  </span>
+                  {subjects.map((subj) => {
+                    const pinned =
+                      todayFocusOverrides.pinnedSubjects.includes(subj);
+                    const dot = resolveSubjectColor(subj, colorBySubject);
+                    return (
+                      <button
+                        key={subj}
+                        type="button"
+                        onClick={() => {
+                          const next = toggleTodayPinnedSubject(
+                            currentUserId,
+                            subj
+                          );
+                          setTodayFocusOverrides(next);
+                          if (!pinned) {
+                            selectSubjectAndRemember(subj);
+                          }
+                        }}
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                          pinned
+                            ? "border-emerald-400/55 bg-emerald-500/20 text-emerald-100"
+                            : "border-white/10 bg-[#141417] text-white/60 hover:border-white/25 hover:text-white"
+                        }`}
+                      >
+                        <span
+                          className="h-1.5 w-1.5 shrink-0 rounded-full"
+                          style={{ backgroundColor: dot }}
+                        />
+                        <span>{subj}</span>
+                        <span className="text-[10px] opacity-70">
+                          {pinned ? "✓" : "+"}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
 
         {/* Active Exam Next Chapter Chip */}
         {!isBreakPhase && nextExamChapterMatch && (

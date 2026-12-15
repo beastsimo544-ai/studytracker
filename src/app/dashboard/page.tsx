@@ -149,14 +149,19 @@ import {
 } from "@/lib/exam-focus-check";
 import {
   computeExamDailyPlan,
+  createEmptyTodayFocusOverrides,
   DEFAULT_EXAM_PLANNER_PREFS,
   FREE_MAX_PLANNED_EXAMS,
   loadDailyGoalMode,
   loadExamPlannerPrefs,
+  loadTodayFocusOverrides,
   saveDailyGoalMode,
   saveExamPlannerPrefs,
+  toggleTodayExamFocus,
   type DailyGoalMode,
   type ExamPlannerPrefs,
+  type MaxSubjectsPerDay,
+  type TodayFocusOverrides,
 } from "@/lib/exam-planner";
 import {
   getStudyDayDate,
@@ -316,6 +321,9 @@ export default function Dashboard() {
   const [examPlannerPrefs, setExamPlannerPrefs] = useState<ExamPlannerPrefs>(
     DEFAULT_EXAM_PLANNER_PREFS
   );
+  const [todayFocusOverrides, setTodayFocusOverrides] =
+    useState<TodayFocusOverrides>(() => createEmptyTodayFocusOverrides());
+  const [showOffDayExams, setShowOffDayExams] = useState(false);
   const [dismissedFocusCheck, setDismissedFocusCheck] = useState(false);
   const [examSyllabi, setExamSyllabi] = useState<
     Record<string, ExamChapterItem[]>
@@ -676,6 +684,7 @@ export default function Dashboard() {
 
       setDailyGoalMode(loadDailyGoalMode(user.id));
       setExamPlannerPrefs(loadExamPlannerPrefs(user.id));
+      setTodayFocusOverrides(loadTodayFocusOverrides(user.id));
       setExamSyllabi(loadAllExamSyllabi(user.id));
       setDueReviews(getDueReviewItems(user.id));
       setArchivedExams(loadArchivedExams(user.id));
@@ -746,6 +755,8 @@ export default function Dashboard() {
   useEffect(() => {
     if (!currentUserId || typeof window === "undefined") return;
     const syncLocalDashQueues = () => {
+      setExamPlannerPrefs(loadExamPlannerPrefs(currentUserId));
+      setTodayFocusOverrides(loadTodayFocusOverrides(currentUserId));
       setExamSyllabi(loadAllExamSyllabi(currentUserId));
       setDueReviews(getDueReviewItems(currentUserId));
       setWeekdaySchedule(loadWeekdayGoalSchedule(currentUserId));
@@ -1441,8 +1452,17 @@ export default function Dashboard() {
         isPro,
         prefs: examPlannerPrefs,
         getDaysRemaining: getExamDaysRemaining,
+        forcedExamIds: todayFocusOverrides.forcedExamIds,
+        skippedExamIds: todayFocusOverrides.skippedExamIds,
       }),
-    [exams, subjectTotals, todaySubjectTotals, isPro, examPlannerPrefs]
+    [
+      exams,
+      subjectTotals,
+      todaySubjectTotals,
+      isPro,
+      examPlannerPrefs,
+      todayFocusOverrides,
+    ]
   );
 
   const examFocusCheck = useMemo(
@@ -1515,13 +1535,15 @@ export default function Dashboard() {
       void saveDailyGoal(examDailyPlan.totalTodayTargetMinutes);
       toast.success(
         "Daily goal synced to Exam Plan!",
-        `Today's target set to ${formatDuration(examDailyPlan.totalTodayTargetMinutes * 60)} across ${examDailyPlan.includedItems.length} ${examDailyPlan.includedItems.length === 1 ? "exam" : "exams"}.`
+        `Today's target set to ${formatDuration(examDailyPlan.totalTodayTargetMinutes * 60)} across ${examDailyPlan.todayItems.length} ${examDailyPlan.todayItems.length === 1 ? "exam" : "exams"}.`
       );
     }
   };
 
   const handleUpdatePlannerPrefs = (patch: Partial<ExamPlannerPrefs>) => {
-    if (!isPro) {
+    const needsPro =
+      patch.bufferDays !== undefined || patch.studyDaysPerWeek !== undefined;
+    if (needsPro && !isPro) {
       toast.info(
         "Buffer & rest-day pacing is a Pro feature",
         "Upgrade to StudyTracker Pro or start your 1-month free trial to reserve pre-exam review buffer days and weekly rest days.",
@@ -2684,29 +2706,63 @@ export default function Dashboard() {
               )}
           </div>
 
-          {examDailyPlan.includedItems.length > 0 && (
+          {(examDailyPlan.todayItems.length > 0 ||
+            examDailyPlan.offDayItems.length > 0) && (
             <div className="mt-3.5 border-t border-white/[0.08] pt-3">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-white/50">
                   Today&apos;s Exam Breakdown
                 </span>
-                <span className="text-[11px] text-white/50 tabular-nums">
-                  {
-                    examDailyPlan.includedItems.filter((item) => item.isDoneToday)
-                      .length
-                  }
-                  /{examDailyPlan.includedItems.length} done
-                </span>
+                <div className="flex items-center gap-2.5">
+                  {examDailyPlan.includedItems.length > 1 && (
+                    <div
+                      className="flex items-center gap-1 text-[10px]"
+                      title="Max subjects/exams to focus on today"
+                    >
+                      <span className="text-white/40">Focus/day:</span>
+                      {([1, 2, 3, "all"] as MaxSubjectsPerDay[]).map((opt) => (
+                        <button
+                          key={String(opt)}
+                          type="button"
+                          onClick={() =>
+                            handleUpdatePlannerPrefs({
+                              maxSubjectsPerDay: opt,
+                            })
+                          }
+                          className={`rounded border px-1.5 py-0.5 font-semibold transition ${
+                            (examPlannerPrefs.maxSubjectsPerDay ?? "all") ===
+                            opt
+                              ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-200"
+                              : "border-white/10 bg-[#09090b] text-white/55 hover:text-white"
+                          }`}
+                        >
+                          {opt === "all" ? "All" : opt}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <span className="text-[11px] text-white/50 tabular-nums">
+                    {
+                      examDailyPlan.todayItems.filter((item) => item.isDoneToday)
+                        .length
+                    }
+                    /{examDailyPlan.todayItems.length} done
+                  </span>
+                </div>
               </div>
 
               <div className="mt-2 max-h-64 space-y-2 overflow-y-auto pr-0.5">
-                {examDailyPlan.includedItems.map((item) => {
+                {examDailyPlan.todayItems.map((item) => {
                   const dotColor = item.exam.subject
                     ? resolveSubjectColor(item.exam.subject, colorBySubject)
                     : "#34d399";
                   const timerHref = item.exam.subject
                     ? `/timer?subject=${encodeURIComponent(item.exam.subject)}`
                     : "/timer";
+                  const canSwap =
+                    (examPlannerPrefs.maxSubjectsPerDay ?? "all") !== "all" &&
+                    examDailyPlan.includedItems.length > 1 &&
+                    Boolean(currentUserId);
 
                   return (
                     <div
@@ -2730,7 +2786,7 @@ export default function Dashboard() {
                           </span>
                         </div>
 
-                        <div className="flex shrink-0 items-center gap-2">
+                        <div className="flex shrink-0 items-center gap-1.5">
                           {item.isDoneToday ? (
                             <span className="text-[11px] font-semibold text-emerald-300">
                               ✓ Done today
@@ -2740,6 +2796,26 @@ export default function Dashboard() {
                               {formatDuration(item.loggedTodaySeconds)} /{" "}
                               {formatDuration(item.todayTargetMinutes * 60)}
                             </span>
+                          )}
+
+                          {canSwap && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!currentUserId) return;
+                                setTodayFocusOverrides(
+                                  toggleTodayExamFocus(
+                                    currentUserId,
+                                    item.exam.id,
+                                    true
+                                  )
+                                );
+                              }}
+                              title="Skip for today and rotate in another exam"
+                              className="inline-flex h-6 items-center rounded-lg border border-white/10 bg-white/[0.02] px-2 text-[10px] font-medium text-white/55 transition hover:border-white/25 hover:text-white"
+                            >
+                              Skip
+                            </button>
                           )}
 
                           <Link
@@ -2767,6 +2843,61 @@ export default function Dashboard() {
                   );
                 })}
               </div>
+
+              {examDailyPlan.offDayItems.length > 0 && (
+                <div className="mt-2 rounded-xl border border-white/[0.06] bg-[#09090b]/70 px-3 py-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-white/50">
+                      Resting today ({examDailyPlan.offDayItems.length}) · Deep blocks keep you on pace
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowOffDayExams((prev) => !prev)}
+                      className="text-[11px] font-semibold text-emerald-300 hover:text-emerald-200"
+                    >
+                      {showOffDayExams ? "Hide" : "Show"}
+                    </button>
+                  </div>
+                  {showOffDayExams && (
+                    <div className="mt-2 space-y-1.5 border-t border-white/[0.06] pt-2">
+                      {examDailyPlan.offDayItems.map((item) => (
+                        <div
+                          key={item.exam.id}
+                          className="flex items-center justify-between gap-2 text-[11px]"
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span className="truncate font-medium text-white/75">
+                              {item.exam.title}
+                            </span>
+                            <span className="shrink-0 text-[10px] text-white/40 tabular-nums">
+                              {item.daysLeft === 0
+                                ? "Today!"
+                                : `${item.daysLeft}d left`}
+                            </span>
+                          </div>
+                          {currentUserId && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setTodayFocusOverrides(
+                                  toggleTodayExamFocus(
+                                    currentUserId,
+                                    item.exam.id,
+                                    false
+                                  )
+                                )
+                              }
+                              className="shrink-0 rounded-md border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 transition hover:bg-emerald-500/25"
+                            >
+                              + Study today
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {!isPro &&
                 (examDailyPlan.lockedItems.length > 0 ||
@@ -3150,6 +3281,26 @@ export default function Dashboard() {
 
             <div className="flex flex-wrap items-center gap-3">
               <div className="flex items-center gap-1.5">
+                <span className="text-white/45">Subjects/day:</span>
+                {([1, 2, 3, "all"] as MaxSubjectsPerDay[]).map((count) => (
+                  <button
+                    key={String(count)}
+                    type="button"
+                    onClick={() =>
+                      handleUpdatePlannerPrefs({ maxSubjectsPerDay: count })
+                    }
+                    className={`rounded-md border px-2 py-0.5 font-medium transition ${
+                      (examPlannerPrefs.maxSubjectsPerDay ?? "all") === count
+                        ? "border-emerald-400/45 bg-emerald-500/15 text-emerald-200"
+                        : "border-white/10 bg-[#111113] text-white/60 hover:text-white"
+                    }`}
+                  >
+                    {count === "all" ? "All" : count}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-1.5">
                 <span className="text-white/45">Buffer:</span>
                 {[0, 1, 2, 3].map((days) => (
                   <button
@@ -3269,15 +3420,20 @@ export default function Dashboard() {
                         label: "Goal Met 🎉",
                         cls: "text-emerald-300",
                       }
-                    : planItem && planItem.todayTargetMinutes > 0
+                    : planItem && planItem.isOffDay
                       ? {
-                          label: `Today: ${formatDuration(planItem.todayTargetMinutes * 60)}`,
-                          cls:
-                            dailyPaceNeeded <= dailyGoalHours
-                              ? "text-emerald-300"
-                              : "text-amber-300",
+                          label: "Resting today",
+                          cls: "text-white/45",
                         }
-                      : dailyPaceNeeded <= dailyGoalHours
+                      : planItem && planItem.todayTargetMinutes > 0
+                        ? {
+                            label: `Today: ${formatDuration(planItem.todayTargetMinutes * 60)}`,
+                            cls:
+                              dailyPaceNeeded <= dailyGoalHours
+                                ? "text-emerald-300"
+                                : "text-amber-300",
+                          }
+                        : dailyPaceNeeded <= dailyGoalHours
                         ? {
                             label: `On Track · ${dailyPaceNeeded.toFixed(1)}h/day`,
                             cls: "text-emerald-300",
@@ -3847,7 +4003,7 @@ export default function Dashboard() {
           userId={currentUserId}
           subjects={availableSubjects}
           colorBySubject={colorBySubject}
-          examPlanItems={examDailyPlan.includedItems.map((i) => ({
+          examPlanItems={examDailyPlan.todayItems.map((i) => ({
             subject: i.exam.subject,
             todayTargetMinutes: i.todayTargetMinutes,
           }))}
