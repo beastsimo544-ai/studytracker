@@ -4,7 +4,7 @@ import { Capacitor } from "@capacitor/core";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { supabase } from "@/lib/supabase";
+import { getFastSessionUser } from "@/lib/supabase";
 
 export default function MobileAppEntry({
   webFallback,
@@ -41,9 +41,7 @@ export default function MobileAppEntry({
 
       setMode("checking");
 
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+      const user = await getFastSessionUser();
 
       if (user) {
         router.replace("/dashboard");

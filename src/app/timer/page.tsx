@@ -414,56 +414,82 @@ async function persistSplitSessionSlices(params: {
 }> {
   let primarySessionId: number | null = null;
   let savedOffline = false;
+  const isOfflineNow =
+    typeof navigator !== "undefined" && navigator.onLine === false;
 
-  for (let i = 0; i < params.slices.length; i += 1) {
-    const slice = params.slices[i];
-    const { id, error } = await insertSessionWithOptionalNote({
-      user_id: params.userId,
-      subject: params.subject,
-      duration: slice.durationSeconds,
-      note: params.note,
-      created_at: slice.createdAtIso,
-    });
-
-    if (error && isLikelyNetworkError(error)) {
-      savedOffline = true;
-      for (let j = i; j < params.slices.length; j += 1) {
-        const offlineSlice = params.slices[j];
-        enqueueOfflineSession({
+  if (isOfflineNow) {
+    savedOffline = true;
+    for (const offlineSlice of params.slices) {
+      enqueueOfflineSession({
+        user_id: params.userId,
+        subject: params.subject,
+        duration: offlineSlice.durationSeconds,
+        note: params.note,
+        created_at: offlineSlice.createdAtIso,
+      });
+    }
+  } else {
+    for (let i = 0; i < params.slices.length; i += 1) {
+      const slice = params.slices[i];
+      let id: number | null = null;
+      let error: { message: string } | null = null;
+      try {
+        const res = await insertSessionWithOptionalNote({
           user_id: params.userId,
           subject: params.subject,
-          duration: offlineSlice.durationSeconds,
+          duration: slice.durationSeconds,
           note: params.note,
-          created_at: offlineSlice.createdAtIso,
+          created_at: slice.createdAtIso,
+        });
+        id = res.id;
+        error = res.error;
+      } catch (err) {
+        error = {
+          message:
+            err instanceof Error ? err.message : "Network request failed",
+        };
+      }
+
+      if (error && isLikelyNetworkError(error)) {
+        savedOffline = true;
+        for (let j = i; j < params.slices.length; j += 1) {
+          const offlineSlice = params.slices[j];
+          enqueueOfflineSession({
+            user_id: params.userId,
+            subject: params.subject,
+            duration: offlineSlice.durationSeconds,
+            note: params.note,
+            created_at: offlineSlice.createdAtIso,
+          });
+        }
+        break;
+      }
+
+      if (error) {
+        return {
+          primarySessionId,
+          savedOffline,
+          error,
+          todaySliceSeconds: 0,
+          reportCreatedAtIso:
+            params.slices[params.slices.length - 1]?.createdAtIso ??
+            new Date().toISOString(),
+        };
+      }
+
+      if (slice.isFinishDay || primarySessionId === null) {
+        primarySessionId = id;
+      }
+
+      if (id !== null) {
+        upsertCachedSession(params.userId, {
+          id,
+          subject: params.subject,
+          duration: slice.durationSeconds,
+          note: params.note,
+          created_at: slice.createdAtIso,
         });
       }
-      break;
-    }
-
-    if (error) {
-      return {
-        primarySessionId,
-        savedOffline,
-        error,
-        todaySliceSeconds: 0,
-        reportCreatedAtIso:
-          params.slices[params.slices.length - 1]?.createdAtIso ??
-          new Date().toISOString(),
-      };
-    }
-
-    if (slice.isFinishDay || primarySessionId === null) {
-      primarySessionId = id;
-    }
-
-    if (id !== null) {
-      upsertCachedSession(params.userId, {
-        id,
-        subject: params.subject,
-        duration: slice.durationSeconds,
-        note: params.note,
-        created_at: slice.createdAtIso,
-      });
     }
   }
 
@@ -1007,6 +1033,10 @@ export default function TimerPage() {
 
         if (activeSubject && !isLiveBreakStatus(activeSubject)) {
           markStudyStartedToday(user.id);
+        }
+
+        if (typeof navigator !== "undefined" && navigator.onLine === false) {
+          return;
         }
 
         await supabase
@@ -1866,18 +1896,20 @@ export default function TimerPage() {
       if (now - lastPullAtRef.current < 3000) return;
       lastPullAtRef.current = now;
 
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+      const fastUser = await getFastSessionUser();
+      const isOfflineNow =
+        typeof navigator !== "undefined" && navigator.onLine === false;
+      const resolvedId =
+        fastUser?.id ?? (isOfflineNow ? currentUserIdRef.current : null);
 
-      currentUserIdRef.current = user?.id ?? null;
-      setCurrentUserId(user?.id ?? null);
-      setIsLoggedIn(Boolean(user));
+      currentUserIdRef.current = resolvedId;
+      setCurrentUserId(resolvedId);
+      setIsLoggedIn(Boolean(resolvedId));
 
-      if (user) {
-        reconcileTasksWithUser(user);
+      if (fastUser && !isOfflineNow) {
+        reconcileTasksWithUser(fastUser);
         if (isProRef.current && wasFocusRunningRef.current && isAndroidNative()) {
-          void syncAndroidUsageToSupabase(user.id);
+          void syncAndroidUsageToSupabase(fastUser.id);
         }
       }
     };
@@ -2081,11 +2113,10 @@ export default function TimerPage() {
         setCompletedPomodoros((prev) => prev + 1);
         setPomodoroPhase("break");
 
-        const {
-          data: { user },
-        } = await supabase.auth.getUser();
+        const fastUser = await getFastSessionUser();
+        const resolvedUserId = fastUser?.id ?? currentUserIdRef.current;
 
-        if (user && finishedSubject && completedDurationSeconds > 0) {
+        if (resolvedUserId && finishedSubject && completedDurationSeconds > 0) {
           const priorLongest = longestPriorSessionSecondsRef.current;
           const priorSubSecs = subjectTotalsRef.current[finishedSubject] || 0;
           const {
@@ -2095,7 +2126,7 @@ export default function TimerPage() {
             todaySliceSeconds,
             reportCreatedAtIso,
           } = await persistSplitSessionSlices({
-            userId: user.id,
+            userId: resolvedUserId,
             subject: finishedSubject,
             note: finishedNote,
             slices: daySlices,
@@ -2119,7 +2150,7 @@ export default function TimerPage() {
             if (!savedOffline) {
               try {
                 report = await buildSessionReport({
-                  userId: user.id,
+                  userId: resolvedUserId,
                   subject: finishedSubject,
                   subjectColor: finishedColor,
                   durationSeconds: completedDurationSeconds,
@@ -2199,7 +2230,7 @@ export default function TimerPage() {
               setTodayPriorSeconds(report.todayStudySeconds);
               setDailyGoalMinutes(resolvedGoalMinutes);
               writeStoredString(
-                `${DAILY_GOAL_CACHE_PREFIX}${user.id}`,
+                `${DAILY_GOAL_CACHE_PREFIX}${resolvedUserId}`,
                 String(resolvedGoalMinutes)
               );
               setSessionReport({
@@ -2828,12 +2859,10 @@ export default function TimerPage() {
     await broadcastLiveStatus(null);
 
     try {
-      const {
-        data: { user },
-        error: userError,
-      } = await supabase.auth.getUser();
+      const fastUser = await getFastSessionUser();
+      const resolvedUserId = fastUser?.id ?? currentUserIdRef.current;
 
-      if (userError || !user) {
+      if (!resolvedUserId) {
         toast.info(
           "Session paused!",
           "Sign in or create an account to save your study progress."
@@ -2876,7 +2905,7 @@ export default function TimerPage() {
         todaySliceSeconds,
         reportCreatedAtIso,
       } = await persistSplitSessionSlices({
-        userId: user.id,
+        userId: resolvedUserId,
         subject: cleanedSubject,
         note: cleanedNote,
         slices: daySlices,
@@ -2958,7 +2987,7 @@ export default function TimerPage() {
       if (!savedOffline) {
         try {
           report = await buildSessionReport({
-            userId: user.id,
+            userId: resolvedUserId,
             subject: finishedSubject,
             subjectColor: finishedColor,
             durationSeconds: finalSeconds,
@@ -2978,7 +3007,7 @@ export default function TimerPage() {
 
       sessionBaselineRef.current = null;
       clearSessionBaseline();
-      trackFunnelEvent(user.id, "session_saved", {
+      trackFunnelEvent(resolvedUserId, "session_saved", {
         mode: finishedMode,
         duration: finalSeconds,
       });
@@ -3013,7 +3042,7 @@ export default function TimerPage() {
         setTodayPriorSeconds(report.todayStudySeconds);
         setDailyGoalMinutes(resolvedGoalMinutes);
         writeStoredString(
-          `${DAILY_GOAL_CACHE_PREFIX}${user.id}`,
+          `${DAILY_GOAL_CACHE_PREFIX}${resolvedUserId}`,
           String(resolvedGoalMinutes)
         );
         setSessionReport({
