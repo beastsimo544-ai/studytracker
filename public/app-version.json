@@ -1,8 +1,8 @@
 {
-  "version": "2.2.16",
-  "buildCode": 52,
+  "version": "2.2.17",
+  "buildCode": 53,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Added persistent local offline cache, delta session sync, iOS Safari PWA Home Screen support, and offline manual History logging.",
-  "releasedAt": "2026-12-15T08:46:00Z"
+  "notes": "Fixed offline session saves & resume auth, added 1/2/3 Subjects/Day planner & timer chips, 9:16 Story Share Card, direct Study With Me nudge, and Settings sync controls.",
+  "releasedAt": "2026-12-15T22:40:00Z"
 }
