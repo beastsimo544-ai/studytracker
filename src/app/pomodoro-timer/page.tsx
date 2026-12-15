@@ -6,7 +6,7 @@ import { SITE_URL } from "@/lib/site-config";
 export const metadata: Metadata = {
   title: "Free Pomodoro Study Timer Online — 25/5, 50/10 & Calm Break Alarms",
   description:
-    "Stay locked in with StudyTracker's free Pomodoro study timer. Switch between 25/5, 50/10, custom focus blocks, full-screen Focus Mode, Session Rapport analytics, and calm break alarms on Web & Android.",
+    "Stay locked in with StudyTracker's free Pomodoro study timer. Switch between 25/5, 50/10, custom focus blocks, full-screen Focus Mode, Session Rapport analytics, and calm break alarms on Web, iPhone & Android.",
   keywords: [
     "pomodoro timer for studying",
     "pomodoro study timer online",
@@ -21,7 +21,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: "Free Pomodoro Study Timer Online — 25/5, 50/10 & Calm Break Alarms",
     description:
-      "Customizable Pomodoro focus blocks, full-screen Focus Mode, post-session distraction rapport, and calm break alarms across Web and Android.",
+      "Customizable Pomodoro focus blocks, full-screen Focus Mode, post-session distraction rapport, and calm break alarms across Web, iPhone & Android.",
     url: `${SITE_URL}/pomodoro-timer`,
     images: [{ url: "/og-image.png", width: 1200, height: 630 }],
   },
@@ -36,7 +36,7 @@ const FAQS = [
   {
     question: "How do StudyTracker's calm break alarms work?",
     answer:
-      "After each study session finishes, your Session Rapport asks if you're taking a break and lets you set hours & minutes. A gentle ambient melody and Android phone notification remind you when it's time to return.",
+      "After each study session finishes, your Session Rapport asks if you're taking a break and lets you set hours & minutes. A gentle ambient melody and phone notification remind you when it's time to return across Web, iPhone, and Android.",
   },
   {
     question: "Does the Pomodoro timer save my hours automatically?",
@@ -98,7 +98,7 @@ export default function PomodoroTimerGuidePage() {
             Most Pomodoro clocks stop at a harsh beep. StudyTracker pairs a
             distraction-free Pomodoro and Stopwatch timer with a detailed
             post-session focus breakdown, optional Screen Time Guard tracking,
-            and soothing break alarms on both your browser and Android phone.
+            and soothing break alarms across Web, iPhone, and Android.
           </p>
 
           <div className="mt-6 flex flex-wrap gap-3">

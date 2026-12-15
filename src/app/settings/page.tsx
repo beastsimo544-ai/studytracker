@@ -130,6 +130,14 @@ import {
 import { CURRENT_APP_VERSION } from "@/lib/app-version";
 import { startAppGuideTour } from "@/lib/app-guide";
 import { openWhatsNewModal } from "@/lib/changelog";
+import {
+  readCachedSessions,
+  syncUserSessionsDelta,
+} from "@/lib/local-study-cache";
+import {
+  flushOfflineSessionQueue,
+  getOfflineQueueCount,
+} from "@/lib/offline-session-queue";
 import { SITE_URL } from "@/lib/site-config";
 import { supabase } from "@/lib/supabase";
 
@@ -208,6 +216,25 @@ export default function SettingsPage() {
   const [isAdmin, setIsAdmin] = useState(false);
   const [accentTheme, setAccentTheme] = useState<ProAccentThemeId>("emerald");
   const [oledMode, setOledMode] = useState(false);
+  const [syncMeta, setSyncMeta] = useState<{
+    cachedCount: number;
+    pendingQueueCount: number;
+    lastDeltaSyncAt: number | null;
+  }>({
+    cachedCount: 0,
+    pendingQueueCount: 0,
+    lastDeltaSyncAt: null,
+  });
+  const [isForcingSync, setIsForcingSync] = useState(false);
+
+  const refreshSyncMeta = useCallback((uid: string) => {
+    const payload = readCachedSessions(uid);
+    setSyncMeta({
+      cachedCount: payload?.sessions.length ?? 0,
+      pendingQueueCount: getOfflineQueueCount(uid),
+      lastDeltaSyncAt: payload?.lastDeltaSyncAt ?? null,
+    });
+  }, []);
   const [isPublicProfile, setIsPublicProfile] = useState(false);
   const [isSavingPublicProfile, setIsSavingPublicProfile] = useState(false);
   const [weekdaySchedule, setWeekdaySchedule] = useState<WeekdayGoalSchedule>(
@@ -396,16 +423,13 @@ export default function SettingsPage() {
         setIsAdmin(billing.isAdmin);
       });
 
-      const [initialProfileRes, sessionsRes] = await Promise.all([
+      const [initialProfileRes, sessionsSyncRes] = await Promise.all([
         supabase
           .from("profiles")
           .select("username, avatar_url, profile_effect, profile_quote, is_public_profile")
           .eq("user_id", user.id)
           .maybeSingle(),
-        supabase
-          .from("study_sessions")
-          .select("duration, created_at")
-          .eq("user_id", user.id),
+        syncUserSessionsDelta(user.id, { includeNote: false }),
       ]);
 
       let fullRes: {
@@ -451,9 +475,10 @@ export default function SettingsPage() {
       }
 
       const evaluated = evaluateAchievements(
-        (sessionsRes.data || []) as SessionForAchievements[]
+        (sessionsSyncRes.sessions || []) as SessionForAchievements[]
       );
       setAchievements(evaluated);
+      refreshSyncMeta(user.id);
 
       let profileUsername: string | null = null;
       let profileAvatar: string | null = null;
@@ -623,7 +648,7 @@ export default function SettingsPage() {
       window.removeEventListener(CLOUD_PREFS_HYDRATED_EVENT, handlePrivacySync);
       window.removeEventListener(BILLING_UPDATED_EVENT, handleBillingUpdated);
     };
-  }, [router, toast, userId]);
+  }, [router, toast, userId, refreshSyncMeta]);
 
   useEffect(() => {
     const syncNotifPrefs = () => {
@@ -2694,6 +2719,67 @@ export default function SettingsPage() {
               Privacy Policy
             </Link>
           </div>
+        </div>
+
+        {/* Offline Cache & Cloud Sync Status */}
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#09090b] px-3.5 py-2.5">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-xs font-semibold text-white">
+                Offline Cache &amp; Sync
+              </p>
+              <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-300 tabular-nums">
+                {syncMeta.cachedCount} cached
+              </span>
+              {syncMeta.pendingQueueCount > 0 && (
+                <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-200 tabular-nums">
+                  {syncMeta.pendingQueueCount} pending upload
+                </span>
+              )}
+            </div>
+            <p className="mt-0.5 text-[11px] text-white/45">
+              {syncMeta.lastDeltaSyncAt
+                ? `Last synced: ${new Date(syncMeta.lastDeltaSyncAt).toLocaleString()}`
+                : "Delta sync keeps your sessions & subjects available offline with minimal data."}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            disabled={isForcingSync || !userId}
+            onClick={async () => {
+              if (!userId || isForcingSync) return;
+              setIsForcingSync(true);
+              try {
+                const flushRes = await flushOfflineSessionQueue(userId);
+                const syncRes = await syncUserSessionsDelta(userId, {
+                  includeNote: false,
+                  forceFull: true,
+                });
+                refreshSyncMeta(userId);
+                if (syncRes.error) {
+                  toast.info(
+                    "Offline mode",
+                    "Showing cached study data. Sync will retry once back online."
+                  );
+                } else {
+                  const flushedNote =
+                    flushRes.syncedCount > 0
+                      ? ` Uploaded ${flushRes.syncedCount} queued session${flushRes.syncedCount === 1 ? "" : "s"}.`
+                      : "";
+                  toast.success(
+                    "Study cache synced",
+                    `${syncRes.sessions.length} sessions verified with cloud.${flushedNote}`
+                  );
+                }
+              } finally {
+                setIsForcingSync(false);
+              }
+            }}
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-white/15 bg-[#111113] px-3 text-xs font-medium text-white/85 transition hover:border-white/30 hover:text-white disabled:opacity-50"
+          >
+            {isForcingSync ? "Syncing..." : "Force Sync Now"}
+          </button>
         </div>
 
         <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">

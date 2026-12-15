@@ -14,6 +14,11 @@ import {
   SUBJECT_COLOR_OPTIONS,
   resolveSubjectColor,
 } from "@/lib/subject-colors";
+import {
+  markSessionsCacheDirty,
+  readCachedSubjects,
+  writeCachedSubjects,
+} from "@/lib/local-study-cache";
 import { sanitizeText } from "@/lib/sanitize";
 import { getFastSessionUser, supabase } from "@/lib/supabase";
 
@@ -79,6 +84,12 @@ export default function SubjectPage() {
       currentUid = user.id;
       void refreshBilling(user.id);
 
+      const cachedSubjects = readCachedSubjects(user.id);
+      if (cachedSubjects && cachedSubjects.length > 0 && active) {
+        setSubjects(cachedSubjects as Subject[]);
+        setIsLoading(false);
+      }
+
       const fullRes = await supabase
         .from("subjects")
         .select("id, name, color")
@@ -98,7 +109,9 @@ export default function SubjectPage() {
           return;
         }
 
-        setSubjects((fallbackRes.data || []) as Subject[]);
+        const fallbackSubjects = (fallbackRes.data || []) as Subject[];
+        writeCachedSubjects(user.id, fallbackSubjects);
+        setSubjects(fallbackSubjects);
         setIsLoading(false);
         return;
       }
@@ -109,7 +122,9 @@ export default function SubjectPage() {
         return;
       }
 
-      setSubjects((fullRes.data || []) as Subject[]);
+      const freshSubjects = (fullRes.data || []) as Subject[];
+      writeCachedSubjects(user.id, freshSubjects);
+      setSubjects(freshSubjects);
       setIsLoading(false);
     };
 
@@ -180,10 +195,14 @@ export default function SubjectPage() {
         return;
       }
 
-      setSubjects((previous) => [
-        ...previous,
-        { ...(fallbackInsert.data as Subject), color: newColor },
-      ]);
+      setSubjects((previous) => {
+        const nextList = [
+          ...previous,
+          { ...(fallbackInsert.data as Subject), color: newColor },
+        ];
+        writeCachedSubjects(user.id, nextList);
+        return nextList;
+      });
       invalidateUserViewCaches(user.id);
       setNewSubject("");
       return;
@@ -195,7 +214,11 @@ export default function SubjectPage() {
       return;
     }
 
-    setSubjects((previous) => [...previous, fullInsert.data as Subject]);
+    setSubjects((previous) => {
+      const nextList = [...previous, fullInsert.data as Subject];
+      writeCachedSubjects(user.id, nextList);
+      return nextList;
+    });
     invalidateUserViewCaches(user.id);
     setNewSubject("");
     toast.success("Subject added!", trimmedSubject);
@@ -247,9 +270,11 @@ export default function SubjectPage() {
       return;
     }
 
-    setSubjects((previous) =>
-      previous.filter((subject) => subject.id !== subjectId)
-    );
+    setSubjects((previous) => {
+      const nextList = previous.filter((subject) => subject.id !== subjectId);
+      writeCachedSubjects(user.id, nextList);
+      return nextList;
+    });
     invalidateUserViewCaches(user.id);
     try {
       for (const k of [
@@ -360,6 +385,8 @@ export default function SubjectPage() {
           "Could not update past study sessions for renamed subject:",
           sessionsUpdateError
         );
+      } else {
+        markSessionsCacheDirty(user.id);
       }
 
       const savedTimer = localStorage.getItem("studyTimer");
@@ -390,11 +417,13 @@ export default function SubjectPage() {
       }
     }
 
-    setSubjects((previous) =>
-      previous.map((subject) =>
+    setSubjects((previous) => {
+      const nextList = previous.map((subject) =>
         subject.id === subjectId && updatedSubject ? updatedSubject : subject
-      )
-    );
+      );
+      writeCachedSubjects(user.id, nextList);
+      return nextList;
+    });
     invalidateUserViewCaches(user.id);
 
     setEditingSubjectId(null);

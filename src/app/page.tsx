@@ -14,12 +14,12 @@ export const metadata: Metadata = {
 const FAQS = [
   {
     question: "Is StudyTracker free to use?",
-    answer: `Yes! StudyTracker's Free plan lets you track study time, run Pomodoro and Focus Mode timers, set calm break alarms, build daily streaks, and join friend leaderboards at no cost. You can optionally upgrade to StudyTracker Pro (${PRICING.pro.monthlyPriceLabel}/month or ${PRICING.pro.yearlyPriceLabel}/year) for unlimited subjects, advanced analytics, Screen Time Guard, and custom profile effects.`,
+    answer: `Yes! StudyTracker's Free plan lets you track study time, run Pomodoro and Focus Mode timers, set calm break alarms, build daily streaks, and join friend leaderboards at no cost — plus every new account includes a 1-month free StudyTracker Pro trial with no credit card required. You can later upgrade to StudyTracker Pro (${PRICING.pro.monthlyPriceLabel}/month or ${PRICING.pro.yearlyPriceLabel}/year) for unlimited subjects, advanced analytics, Screen Time Guard, and custom profile effects.`,
   },
   {
     question: "Does StudyTracker include a Pomodoro timer and break alarms?",
     answer:
-      "Yes. Switch between an open-ended Stopwatch, customizable Pomodoro focus/break blocks (25/5, 50/10, or custom), and a pure black full-screen Focus Mode. After finishing a session, you get an instant Session Rapport and can start a calm break alarm that reminds you on both Web and Android.",
+      "Yes. Switch between an open-ended Stopwatch, customizable Pomodoro focus/break blocks (25/5, 50/10, or custom), and a pure black full-screen Focus Mode. After finishing a session, you get an instant Session Rapport and can start a calm break alarm that reminds you on Web, iPhone/iPad (Home Screen app), and Android.",
   },
   {
     question: "Can I track study hours and compete with friends?",
@@ -39,7 +39,7 @@ const FAQS = [
   {
     question: "Can I export my study history to Excel or Google Sheets?",
     answer:
-      "Yes. Export your study sessions, subjects, durations, and notes to a clean UTF-8 CSV file anytime from History or Settings on both Web and Android.",
+      "Yes. Export your study sessions, subjects, durations, and notes to a clean UTF-8 CSV file anytime from History or Settings across Web, iPhone, and Android.",
   },
 ];
 
@@ -65,7 +65,7 @@ export default function Home() {
     "@type": "SoftwareApplication",
     name: "StudyTracker",
     applicationCategory: "EducationalApplication",
-    operatingSystem: "Web, Android",
+    operatingSystem: "Web, iOS, Android",
     url: SITE_URL,
     downloadUrl: `${SITE_URL}/StudyTracker.apk`,
     screenshot: `${SITE_URL}/og-image.png`,
@@ -74,7 +74,7 @@ export default function Home() {
     featureList: [
       "Stopwatch, Pomodoro (25/5, 50/10, custom) & full-screen Focus Mode",
       "Post-session Session Rapport with focus purity & distraction breakdown",
-      "Calm ambient break alarm reminders across Web & Android",
+      "Calm ambient break alarm reminders across Web, iPhone & Android",
       "Color-coded subjects, daily study streaks & exam countdowns",
       "Live friend studying alerts, groups & challenges",
       "Screen Time Guard (Chrome extension + Android app sync) & CSV export",
@@ -128,7 +128,7 @@ export default function Home() {
             {/* HERO SECTION */}
             <section className="flex flex-col items-center justify-center py-12 text-center sm:py-20">
               <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-[11px] font-semibold tracking-wide text-emerald-300">
-                Free Studying Tracker &middot; Web &amp; Android App
+                Free Studying Tracker &middot; Web, iPhone &amp; Android
               </span>
 
               <h1 className="mt-4 max-w-2xl text-3xl font-bold tracking-tight sm:text-5xl sm:leading-[1.12]">
@@ -138,7 +138,8 @@ export default function Home() {
               <p className="mt-4 max-w-xl text-sm leading-relaxed text-white/60 sm:text-base">
                 Track study hours by subject, stay focused with Pomodoro &amp;
                 Zen timers, review your post-session focus rapport with calm
-                break alarms, and compete on live leaderboards with friends.
+                break alarms, and compete on live leaderboards with friends —
+                synced offline &amp; online across your phone and laptop.
               </p>
 
               <div className="mt-7 flex w-full max-w-xs flex-col items-center justify-center gap-2.5 sm:w-auto sm:max-w-none sm:flex-row sm:gap-3">
@@ -153,16 +154,25 @@ export default function Home() {
                   href="/download"
                   className="flex h-11 w-full items-center justify-center rounded-xl border border-white/15 bg-white/[0.04] px-6 text-sm font-semibold text-white transition hover:bg-white/[0.08] sm:w-auto"
                 >
-                  Download Android App
+                  iPhone &amp; Android App
                 </Link>
               </div>
 
-              <Link
-                href="/pricing"
-                className="mt-4 text-xs font-medium text-emerald-300 hover:text-emerald-200 hover:underline sm:text-sm"
-              >
-                See Free vs. Pro pricing &rarr;
-              </Link>
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs sm:text-sm">
+                <Link
+                  href="/register"
+                  className="font-medium text-amber-300 hover:text-amber-200 hover:underline"
+                >
+                  ✨ Includes 1-Month Free Pro Trial (No Card)
+                </Link>
+                <span className="text-white/25">&middot;</span>
+                <Link
+                  href="/pricing"
+                  className="font-medium text-emerald-300 hover:text-emerald-200 hover:underline"
+                >
+                  See Free vs. Pro pricing &rarr;
+                </Link>
+              </div>
             </section>
 
             {/* CORE FEATURES GRID */}
@@ -185,7 +195,7 @@ export default function Home() {
                   {
                     icon: "⏱️",
                     title: "Stopwatch, Pomodoro & Focus Mode",
-                    desc: "Open-ended timing, 25/5 or 50/10 Pomodoro blocks, full-screen Focus Mode, and calm ambient break alarms across Web and Android.",
+                    desc: "Open-ended timing, 25/5 or 50/10 Pomodoro blocks, full-screen Focus Mode, and calm ambient break alarms across Web, iPhone, and Android.",
                     href: "/pomodoro-timer",
                     linkLabel: "Explore Pomodoro timer",
                   },
@@ -222,7 +232,7 @@ export default function Home() {
                     title: "Screen Time Guard & CSV Export",
                     desc: "Monitor distracting apps or websites only during active timers and export your full study log to Excel-ready CSV.",
                     href: "/download",
-                    linkLabel: "Get Android & Chrome tools",
+                    linkLabel: "Get iPhone, Android & Chrome tools",
                   },
                 ].map((f) => (
                   <article

@@ -20,7 +20,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: "Study With Friends App — Live Alerts, Leaderboards & Challenges",
     description:
-      "See what friends are studying live, compare daily & weekly study hours, and compete in Friend & Group Challenges on Web and Android.",
+      "See what friends are studying live, compare daily & weekly study hours, and compete in Friend & Group Challenges on Web, iPhone, and Android.",
     url: `${SITE_URL}/study-with-friends`,
     images: [{ url: "/og-image.png", width: 1200, height: 630 }],
   },
@@ -111,7 +111,7 @@ export default function StudyWithFriendsPage() {
               href="/download"
               className="flex h-11 items-center justify-center rounded-xl border border-white/15 bg-white/[0.04] px-6 text-sm font-semibold text-white transition hover:bg-white/[0.08]"
             >
-              Get Android App
+              Get iPhone &amp; Android App
             </Link>
           </div>
         </section>

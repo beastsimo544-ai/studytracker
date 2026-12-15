@@ -22,7 +22,10 @@ import {
 } from "@/lib/break-tracker";
 import {
   FRIEND_CHEER_PRESETS,
+  STUDY_NUDGE_PRESET,
+  getStudyNudgeCooldownRemainingMin,
   sendFriendCheer,
+  sendStudyNudge,
   type FriendCheerPreset,
 } from "@/lib/friend-cheers";
 import { playSubtleCue, triggerHaptic } from "@/lib/haptics-audio";
@@ -1024,6 +1027,28 @@ export default function FriendsPage() {
         Date.now() - 90 * 86400 * 1000
       ).toISOString();
 
+      const fetchFriendSessionsSummary = async () => {
+        const rpcRes = await supabase.rpc("get_friends_activity_summary", {
+          p_since: ninetyDaysAgoIso,
+        });
+
+        if (!rpcRes.error && Array.isArray(rpcRes.data)) {
+          const visibleSet = new Set(allVisibleIds);
+          const filtered = (rpcRes.data as SessionRow[]).filter((row) =>
+            visibleSet.has(row.user_id)
+          );
+          return { data: filtered, error: null };
+        }
+
+        return supabase
+          .from("study_sessions")
+          .select("user_id, subject, duration, created_at")
+          .in("user_id", allVisibleIds)
+          .gte("created_at", ninetyDaysAgoIso)
+          .order("created_at", { ascending: false })
+          .limit(2500);
+      };
+
       const [
         relatedProfiles,
         unlockedEffectsByUser,
@@ -1033,12 +1058,7 @@ export default function FriendsPage() {
         fetchRelatedProfiles(),
         fetchUnlockedChallengeEffectsForUsers(allVisibleIds),
         fetchUserChallenges(userId, loadedGroupIds),
-        supabase
-          .from("study_sessions")
-          .select("user_id, subject, duration, created_at")
-          .in("user_id", allVisibleIds)
-          .gte("created_at", ninetyDaysAgoIso)
-          .order("created_at", { ascending: false }),
+        fetchFriendSessionsSummary(),
       ]);
 
       relatedProfiles.forEach((p) => {
@@ -2393,6 +2413,39 @@ export default function FriendsPage() {
     );
   };
 
+  const handleSendStudyNudge = async (entry: LeaderboardEntry) => {
+    if (!currentUserId || isSendingCheer || entry.is_self) return;
+    setIsSendingCheer(true);
+    const activeSelfEntry = leaderboard.find((item) => item.is_self);
+    const activeSelfSubject =
+      activeSelfEntry &&
+      activeSelfEntry.studying_subject &&
+      !isLiveBreakStatus(activeSelfEntry.studying_subject)
+        ? activeSelfEntry.studying_subject
+        : null;
+    const res = await sendStudyNudge({
+      senderId: currentUserId,
+      recipientId: entry.user_id,
+      subject: activeSelfSubject,
+    });
+    setIsSendingCheer(false);
+    setCheerPopoverUserId(null);
+
+    if (!res.ok) {
+      toast.info("Could not invite friend", res.error);
+      return;
+    }
+
+    triggerHaptic("success");
+    playSubtleCue("cheer");
+    toast.success(
+      `${STUDY_NUDGE_PRESET.emoji} Study invite sent to @${entry.username}!`,
+      activeSelfSubject
+        ? `Invited to study ${activeSelfSubject} together.`
+        : "They'll get a live nudge to join you."
+    );
+  };
+
   const handleDuoCheerNudge = useCallback(
     async (friendId: string, friendUsername: string) => {
       if (!currentUserId) return;
@@ -2771,6 +2824,26 @@ export default function FriendsPage() {
                     <span>{preset.message}</span>
                   </button>
                 ))}
+                {(() => {
+                  const cooldownMin = getStudyNudgeCooldownRemainingMin(
+                    entry.user_id
+                  );
+                  return (
+                    <button
+                      type="button"
+                      disabled={isSendingCheer || cooldownMin > 0}
+                      onClick={() => void handleSendStudyNudge(entry)}
+                      className="inline-flex items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 transition hover:border-emerald-300/60 hover:bg-emerald-500/25 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <span>{STUDY_NUDGE_PRESET.emoji}</span>
+                      <span>
+                        {cooldownMin > 0
+                          ? `Invite (${cooldownMin}m)`
+                          : "Study With Me"}
+                      </span>
+                    </button>
+                  );
+                })()}
               </div>
             )}
 

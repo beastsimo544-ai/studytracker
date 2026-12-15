@@ -36,9 +36,9 @@ const BILLING_FAQS = [
       "We offer a straightforward 14-day money-back guarantee on StudyTracker Pro purchases and renewals. See our full Refund Policy for details.",
   },
   {
-    question: "Does StudyTracker Pro work on both Web and Android?",
+    question: "Does StudyTracker Pro work on Web, iPhone, and Android?",
     answer:
-      "Yes. Your account and Pro features sync automatically across the web app, Chrome Screen Time Guard extension, and the Android APK.",
+      "Yes. Your account and Pro features sync automatically across the web app, iPhone/iPad (Home Screen PWA), Chrome Screen Time Guard extension, and Android APK — plus every new account starts with 1 month of Pro free (no card required).",
   },
   {
     question: "Who do I contact for billing or account support?",
@@ -78,9 +78,9 @@ export default function PricingPage() {
             StudyTracker Free vs. StudyTracker Pro
           </h1>
           <p className="mt-3 text-xs leading-relaxed text-white/60 sm:text-base">
-            Start tracking your study hours for free across web and Android, or
-            upgrade to StudyTracker Pro for unlimited subjects, screen-time
-            guarding, and advanced analytics.
+            Start tracking your study hours for free across Web, iPhone &amp;
+            Android (with 1 month of Pro free — no card required), or unlock
+            unlimited subjects, screen-time guarding, and advanced analytics.
           </p>
         </section>
 

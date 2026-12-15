@@ -15,6 +15,11 @@ import {
 import { triggerHaptic } from "@/lib/haptics-audio";
 import { scheduleReviewItem } from "@/lib/review-queue";
 import {
+  markSessionsCacheDirty,
+  upsertCachedSession,
+} from "@/lib/local-study-cache";
+import { shareOrDownloadStoryCard } from "@/lib/story-card-generator";
+import {
   encodeSessionNoteWithTags,
   parseSessionNoteAndTags,
   SESSION_REFLECTION_TAGS,
@@ -59,7 +64,7 @@ function SessionReportModalContent({
   userId?: string | null;
   onClose: () => void;
 }) {
-  const { startBreakAlarm } = useNotifications();
+  const { startBreakAlarm, toast } = useNotifications();
   const initialBreakMinutes = Math.max(
     1,
     Math.min(
@@ -82,6 +87,7 @@ function SessionReportModalContent({
     () => parsedNote.tags
   );
   const [isSavingTag, setIsSavingTag] = useState(false);
+  const [isSharingStory, setIsSharingStory] = useState(false);
   const [scheduledReviewDays, setScheduledReviewDays] = useState<number | null>(
     null
   );
@@ -96,10 +102,20 @@ function SessionReportModalContent({
 
     const encoded = encodeSessionNoteWithTags(parsedNote.cleanNote, nextTags);
     setIsSavingTag(true);
-    await supabase
+    const { error: tagUpdateError } = await supabase
       .from("study_sessions")
       .update({ note: encoded })
       .eq("id", report.sessionId);
+    if (!tagUpdateError && userId) {
+      upsertCachedSession(userId, {
+        id: report.sessionId,
+        subject: report.subject,
+        duration: report.durationSeconds,
+        created_at: report.completedAtIso,
+        note: encoded,
+      });
+      markSessionsCacheDirty(userId);
+    }
     setIsSavingTag(false);
   };
 
@@ -786,8 +802,55 @@ function SessionReportModalContent({
             )}
           </div>
 
+          {/* Vertical 9:16 Story Share Card */}
+          <button
+            type="button"
+            disabled={isSharingStory}
+            onClick={async () => {
+              if (isSharingStory) return;
+              triggerHaptic("light");
+              setIsSharingStory(true);
+              try {
+                const outcome = await shareOrDownloadStoryCard({
+                  subject: report.subject,
+                  subjectColor: report.subjectColor,
+                  durationSeconds: report.durationSeconds,
+                  modeLabel,
+                  gradeCode: report.grade.code,
+                  gradeLabel: report.grade.label,
+                  gradeAccentColor: report.grade.accentColor,
+                  focusPurityPercent: report.focusPurityPercent,
+                  focusScore: report.focusScore,
+                  todayStudySeconds: report.todayStudySeconds,
+                  goalPercentAfter: report.goalPercentAfter,
+                  sessionsTodayCount: report.sessionsTodayCount,
+                  completedAtIso: report.completedAtIso,
+                  reflectionTags: selectedTags,
+                });
+                toast.success(
+                  outcome === "shared"
+                    ? "Story card ready!"
+                    : "Story card downloaded",
+                  "9:16 card saved — share it on Instagram Stories, WhatsApp, or TikTok."
+                );
+              } catch (err) {
+                if (!(err instanceof Error && err.name === "AbortError")) {
+                  toast.info(
+                    "Could not create story card",
+                    "Try again once the session finishes saving."
+                  );
+                }
+              } finally {
+                setIsSharingStory(false);
+              }
+            }}
+            className="mt-3 flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 text-xs font-semibold text-emerald-200 transition hover:border-emerald-400/50 hover:bg-emerald-500/15 disabled:opacity-50"
+          >
+            <span>{isSharingStory ? "Rendering 9:16 Card..." : "📸 Share Story Card (9:16)"}</span>
+          </button>
+
           {/* Action Buttons */}
-          <div className="mt-4 grid grid-cols-2 gap-2.5">
+          <div className="mt-2.5 grid grid-cols-2 gap-2.5">
             <Link
               href="/dashboard"
               onClick={onClose}
