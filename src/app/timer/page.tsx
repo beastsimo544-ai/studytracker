@@ -85,6 +85,15 @@ import {
   showOngoingTimerNotification,
 } from "@/lib/notifications";
 import {
+  markSessionsCacheDirty,
+  readCachedDashboardMeta,
+  readCachedSessions,
+  readCachedSubjects,
+  syncUserSessionsDelta,
+  upsertCachedSession,
+  writeCachedSubjects,
+} from "@/lib/local-study-cache";
+import {
   enqueueOfflineSession,
   isLikelyNetworkError,
 } from "@/lib/offline-session-queue";
@@ -442,6 +451,20 @@ async function persistSplitSessionSlices(params: {
     if (slice.isFinishDay || primarySessionId === null) {
       primarySessionId = id;
     }
+
+    if (id !== null) {
+      upsertCachedSession(params.userId, {
+        id,
+        subject: params.subject,
+        duration: slice.durationSeconds,
+        note: params.note,
+        created_at: slice.createdAtIso,
+      });
+    }
+  }
+
+  if (savedOffline) {
+    markSessionsCacheDirty(params.userId);
   }
 
   const todaySliceSeconds = params.slices
@@ -1513,17 +1536,139 @@ export default function TimerPage() {
       const rawCachedGoal = readStoredString(
         `${DAILY_GOAL_CACHE_PREFIX}${user.id}`
       );
-      const cachedGoalMinutes = rawCachedGoal ? Number(rawCachedGoal) : NaN;
+      const cachedMeta = readCachedDashboardMeta(user.id);
+      const cachedGoalMinutes = rawCachedGoal
+        ? Number(rawCachedGoal)
+        : cachedMeta?.dailyGoalMinutes ?? NaN;
       const hasValidCachedGoal =
         Number.isFinite(cachedGoalMinutes) && cachedGoalMinutes > 0;
       if (hasValidCachedGoal) {
         setDailyGoalMinutes(cachedGoalMinutes);
+        setHasLoadedGoalData(true);
       }
 
       setExamPlannerPrefs(loadExamPlannerPrefs(user.id));
 
       const startOfToday = getStudyDayStartDate(new Date());
       const startOfTodayMs = startOfToday.getTime();
+
+      const applySessionSummaryRows = (
+        rows: ReadonlyArray<{
+          subject?: unknown;
+          duration?: unknown;
+          created_at?: unknown;
+        }>
+      ) => {
+        let summedToday = 0;
+        let maxPriorDuration = 0;
+        const totals: Record<string, number> = {};
+        const todayTotals: Record<string, number> = {};
+
+        for (const row of rows) {
+          const dur = Math.max(0, Number(row.duration) || 0);
+          if (dur > maxPriorDuration) maxPriorDuration = dur;
+          const subj = typeof row.subject === "string" ? row.subject : "";
+          if (subj) {
+            totals[subj] = (totals[subj] || 0) + dur;
+          }
+          const createdMs =
+            typeof row.created_at === "string" && row.created_at
+              ? new Date(row.created_at).getTime()
+              : 0;
+          if (createdMs >= startOfTodayMs) {
+            summedToday += dur;
+            if (subj) {
+              todayTotals[subj] = (todayTotals[subj] || 0) + dur;
+            }
+          }
+        }
+
+        longestPriorSessionSecondsRef.current = maxPriorDuration;
+        setTodayPriorSeconds(summedToday);
+        setSubjectTotals(totals);
+        setTodaySubjectTotals(todayTotals);
+      };
+
+      const applySubjectRows = (
+        rows: Array<{ name: string; color?: string | null }>
+      ) => {
+        const colors: Record<string, string | null> = {};
+        rows.forEach((row) => {
+          colors[row.name] = row.color ?? null;
+        });
+        setColorBySubject(colors);
+
+        const subjectNames = rows.map((subject) => subject.name);
+        if (
+          hasSavedProgress &&
+          savedSubject &&
+          !subjectNames.includes(savedSubject)
+        ) {
+          setSubjects([savedSubject, ...subjectNames]);
+          setSelectedSubject(savedSubject);
+          return;
+        }
+
+        setSubjects(subjectNames);
+        const rememberedSubject = readLastSelectedSubject(user.id);
+
+        if (userPickedSubjectRef.current) {
+          setSelectedSubject((prev) => {
+            if (prev && subjectNames.includes(prev)) return prev;
+            if (rememberedSubject && subjectNames.includes(rememberedSubject)) {
+              return rememberedSubject;
+            }
+            return subjectNames[0] ?? "";
+          });
+        } else if (
+          !hasSavedProgress &&
+          querySubject &&
+          subjectNames.includes(querySubject)
+        ) {
+          setSelectedSubject(querySubject);
+          writeLastSelectedSubject(user.id, querySubject);
+        } else if (savedSubject && subjectNames.includes(savedSubject)) {
+          setSelectedSubject(savedSubject);
+        } else if (
+          rememberedSubject &&
+          subjectNames.includes(rememberedSubject)
+        ) {
+          setSelectedSubject(rememberedSubject);
+        } else if (subjectNames.length > 0) {
+          setSelectedSubject(subjectNames[0]);
+        } else {
+          setSelectedSubject("");
+        }
+      };
+
+      // Hydrate immediately from persistent offline cache before hitting network
+      const cachedSessionsStore = readCachedSessions(user.id);
+      if (cachedSessionsStore && cachedSessionsStore.sessions.length > 0) {
+        applySessionSummaryRows(cachedSessionsStore.sessions);
+      }
+      const cachedSubjects = readCachedSubjects(user.id);
+      if (cachedSubjects && cachedSubjects.length > 0) {
+        applySubjectRows(cachedSubjects);
+      }
+      if (Array.isArray(cachedMeta?.exams)) {
+        const cachedTargets = readLocalExamTargets(user.id);
+        setExams(
+          cachedMeta.exams.map((row) => ({
+            id: Number(row.id),
+            title: String(row.title || ""),
+            subject: String(row.subject || ""),
+            exam_date: String(row.exam_date || ""),
+            target_hours:
+              typeof row.target_hours === "number"
+                ? row.target_hours
+                : cachedTargets[String(row.id)] ?? null,
+          }))
+        );
+      }
+
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        return;
+      }
 
       const [fullRes, profileGoalRes, allSessRes, examsRes] = await Promise.all([
         supabase
@@ -1536,10 +1681,10 @@ export default function TimerPage() {
           .select("daily_goal_minutes")
           .eq("user_id", user.id)
           .maybeSingle(),
-        supabase
-          .from("study_sessions")
-          .select("subject, duration, created_at")
-          .eq("user_id", user.id),
+        syncUserSessionsDelta(user.id, {
+          includeNote: false,
+          maxRows: 5000,
+        }),
         supabase
           .from("exams")
           .select("id, title, subject, exam_date, target_hours")
@@ -1559,34 +1704,8 @@ export default function TimerPage() {
         );
       }
 
-      if (!allSessRes.error && Array.isArray(allSessRes.data)) {
-        let summedToday = 0;
-        let maxPriorDuration = 0;
-        const totals: Record<string, number> = {};
-        const todayTotals: Record<string, number> = {};
-
-        for (const row of allSessRes.data) {
-          const dur = Math.max(0, Number(row.duration) || 0);
-          if (dur > maxPriorDuration) maxPriorDuration = dur;
-          const subj = typeof row.subject === "string" ? row.subject : "";
-          if (subj) {
-            totals[subj] = (totals[subj] || 0) + dur;
-          }
-          const createdMs = row.created_at
-            ? new Date(row.created_at).getTime()
-            : 0;
-          if (createdMs >= startOfTodayMs) {
-            summedToday += dur;
-            if (subj) {
-              todayTotals[subj] = (todayTotals[subj] || 0) + dur;
-            }
-          }
-        }
-
-        longestPriorSessionSecondsRef.current = maxPriorDuration;
-        setTodayPriorSeconds(summedToday);
-        setSubjectTotals(totals);
-        setTodaySubjectTotals(todayTotals);
+      if (!allSessRes.error || allSessRes.sessions.length > 0) {
+        applySessionSummaryRows(allSessRes.sessions);
       }
 
       const localTargets = readLocalExamTargets(user.id);
@@ -1674,52 +1793,8 @@ export default function TimerPage() {
         subjectRows = fullRes.data || [];
       }
 
-      const colors: Record<string, string | null> = {};
-      subjectRows.forEach((row) => {
-        colors[row.name] = row.color ?? null;
-      });
-      setColorBySubject(colors);
-
-      const subjectNames = subjectRows.map((subject) => subject.name);
-
-      if (
-        hasSavedProgress &&
-        savedSubject &&
-        !subjectNames.includes(savedSubject)
-      ) {
-        const mergedSubjects = [savedSubject, ...subjectNames];
-        setSubjects(mergedSubjects);
-        setSelectedSubject(savedSubject);
-        return;
-      }
-
-      setSubjects(subjectNames);
-      const rememberedSubject = readLastSelectedSubject(user.id);
-
-      if (userPickedSubjectRef.current) {
-        setSelectedSubject((prev) => {
-          if (prev && subjectNames.includes(prev)) return prev;
-          if (rememberedSubject && subjectNames.includes(rememberedSubject)) {
-            return rememberedSubject;
-          }
-          return subjectNames[0] ?? "";
-        });
-      } else if (
-        !hasSavedProgress &&
-        querySubject &&
-        subjectNames.includes(querySubject)
-      ) {
-        setSelectedSubject(querySubject);
-        writeLastSelectedSubject(user.id, querySubject);
-      } else if (savedSubject && subjectNames.includes(savedSubject)) {
-        setSelectedSubject(savedSubject);
-      } else if (rememberedSubject && subjectNames.includes(rememberedSubject)) {
-        setSelectedSubject(rememberedSubject);
-      } else if (subjectNames.length > 0) {
-        setSelectedSubject(subjectNames[0]);
-      } else {
-        setSelectedSubject("");
-      }
+      writeCachedSubjects(user.id, subjectRows);
+      applySubjectRows(subjectRows);
     };
 
     initTimerAndSubjects();

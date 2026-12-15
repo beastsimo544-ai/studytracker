@@ -70,6 +70,15 @@ import {
   getIosWebPushState,
   isIosDevice,
 } from "../src/lib/ios-pwa.ts";
+import {
+  applyLocalSessionDelete,
+  applyLocalSessionUpsert,
+  DEFAULT_DELTA_OVERLAP_MS,
+  DEFAULT_FULL_RESYNC_INTERVAL_MS,
+  getDeltaCursorIso,
+  mergeDeltaSessions,
+  shouldRunFullResync,
+} from "../src/lib/session-cache-math.ts";
 
 test("country helpers normalize ISO codes, build flags, and reject placeholders", () => {
   assert.equal(normalizeCountryCode(" ma "), "MA");
@@ -853,5 +862,72 @@ test("iOS PWA helpers detect devices, in-app browsers, install prompts, and Web 
       hasNotificationApi: false,
     }),
     "unsupported"
+  );
+});
+
+test("session-cache-math merges deltas, updates/deletes locally, and computes delta cursors", () => {
+  const s1 = {
+    id: 1,
+    subject: "Math",
+    duration: 1800,
+    created_at: "2026-12-15T06:00:00.000Z",
+    note: "old",
+  };
+  const s2 = {
+    id: 2,
+    subject: "Physics",
+    duration: 3600,
+    created_at: "2026-12-15T07:00:00.000Z",
+    note: null,
+  };
+  const s1Updated = {
+    id: 1,
+    subject: "Math",
+    duration: 2400,
+    created_at: "2026-12-15T06:00:00.000Z",
+    note: "edited",
+  };
+  const s3 = {
+    id: 3,
+    subject: "Biology",
+    duration: 900,
+    created_at: "2026-12-15T08:00:00.000Z",
+    note: null,
+  };
+
+  const merged = mergeDeltaSessions([s1, s2], [s1Updated, s3]);
+  assert.deepEqual(
+    merged.map((s) => s.id),
+    [3, 2, 1]
+  );
+  assert.equal(merged[2].duration, 2400);
+  assert.equal(merged[2].note, "edited");
+
+  const cursor = getDeltaCursorIso(merged);
+  assert.equal(
+    cursor,
+    new Date(
+      Date.parse("2026-12-15T08:00:00.000Z") - DEFAULT_DELTA_OVERLAP_MS
+    ).toISOString()
+  );
+  assert.equal(getDeltaCursorIso([]), null);
+
+  assert.equal(shouldRunFullResync(null, 10_000), true);
+  assert.equal(shouldRunFullResync(0, 10_000), true);
+  assert.equal(shouldRunFullResync(10_000, 20_000), false);
+  assert.equal(
+    shouldRunFullResync(10_000, 10_000 + DEFAULT_FULL_RESYNC_INTERVAL_MS),
+    true
+  );
+
+  const upserted = applyLocalSessionUpsert([s2], s3);
+  assert.deepEqual(
+    upserted.map((s) => s.id),
+    [3, 2]
+  );
+  const deleted = applyLocalSessionDelete(upserted, 2);
+  assert.deepEqual(
+    deleted.map((s) => s.id),
+    [3]
   );
 });

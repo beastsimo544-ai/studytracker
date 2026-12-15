@@ -19,6 +19,7 @@ import {
   type PublicStudyRoomSummary,
   type StudyRoomState,
 } from "@/lib/study-rooms";
+import { markSessionsCacheDirty } from "@/lib/local-study-cache";
 import {
   enqueueOfflineSession,
   isLikelyNetworkError,
@@ -383,6 +384,7 @@ export default function StudyRoomsPanel({
     }
 
     try {
+      markSessionsCacheDirty(currentUserId);
       sessionStorage.removeItem(`studytracker_dash_cache_v1_${currentUserId}`);
       sessionStorage.removeItem(`studytracker_history_v1_${currentUserId}`);
       sessionStorage.removeItem(

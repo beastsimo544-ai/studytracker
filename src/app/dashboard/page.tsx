@@ -11,7 +11,14 @@ import {
 } from "@/lib/goal-color";
 import { useNotifications } from "@/components/notification-provider";
 import { isOnboardingCompleted } from "@/lib/onboarding-state";
-import { fetchAllUserStudySessions } from "@/lib/sessions-loader";
+import {
+  readCachedDashboardMeta,
+  readCachedSessions,
+  readCachedSubjects,
+  syncUserSessionsDelta,
+  writeCachedDashboardMeta,
+  writeCachedSubjects,
+} from "@/lib/local-study-cache";
 import { DashboardSkeleton } from "@/components/page-skeletons";
 
 const MonthlyStudyTrendChart = dynamic(
@@ -379,6 +386,37 @@ export default function Dashboard() {
 
       setCurrentUserId(user.id);
 
+      let hydratedFromLocal = false;
+      const persistedSessions = readCachedSessions(user.id);
+      if (persistedSessions && persistedSessions.sessions.length > 0) {
+        setSessions(persistedSessions.sessions as StudySession[]);
+        hydratedFromLocal = true;
+        setIsLoading(false);
+      }
+
+      const persistedSubjects = readCachedSubjects(user.id);
+      if (persistedSubjects && persistedSubjects.length > 0) {
+        const persistedColors: Record<string, string | null> = {};
+        for (const sub of persistedSubjects) {
+          persistedColors[sub.name] = sub.color ?? null;
+        }
+        setColorBySubject(persistedColors);
+        setAvailableSubjects(persistedSubjects.map((s) => s.name));
+      }
+
+      const persistedMeta = readCachedDashboardMeta(user.id);
+      if (persistedMeta) {
+        if (typeof persistedMeta.dailyGoalMinutes === "number") {
+          setDailyGoalMinutes(persistedMeta.dailyGoalMinutes);
+        }
+        if ("username" in persistedMeta) {
+          setUsername(persistedMeta.username ?? null);
+        }
+        if (Array.isArray(persistedMeta.exams)) {
+          setExams(persistedMeta.exams as ExamItem[]);
+        }
+      }
+
       const dashCacheKey = `studytracker_dash_cache_v1_${user.id}`;
       try {
         const cachedRaw = sessionStorage.getItem(dashCacheKey);
@@ -391,23 +429,23 @@ export default function Dashboard() {
             sessions?: StudySession[];
             exams?: ExamItem[];
           };
-          if (typeof cached.dailyGoalMinutes === "number") {
+          if (!persistedMeta && typeof cached.dailyGoalMinutes === "number") {
             setDailyGoalMinutes(cached.dailyGoalMinutes);
           }
-          if ("username" in cached) {
+          if (!persistedMeta && "username" in cached) {
             setUsername(cached.username ?? null);
           }
-          if (cached.colorBySubject) {
+          if (!persistedSubjects && cached.colorBySubject) {
             setColorBySubject(cached.colorBySubject);
           }
-          if (Array.isArray(cached.availableSubjects)) {
+          if (!persistedSubjects && Array.isArray(cached.availableSubjects)) {
             setAvailableSubjects(cached.availableSubjects);
           }
-          if (Array.isArray(cached.sessions)) {
+          if (!hydratedFromLocal && Array.isArray(cached.sessions)) {
             setSessions(cached.sessions);
             setIsLoading(false);
           }
-          if (Array.isArray(cached.exams)) {
+          if (!persistedMeta && Array.isArray(cached.exams)) {
             setExams(cached.exams);
           }
         }
@@ -488,7 +526,7 @@ export default function Dashboard() {
       };
 
       const fetchSessions = async () => {
-        const res = await fetchAllUserStudySessions(user.id, {
+        const res = await syncUserSessionsDelta(user.id, {
           includeNote: true,
           maxRows: 5000,
         });
@@ -566,7 +604,10 @@ export default function Dashboard() {
         saveUnlockedChallengeEffects(user.id, mergedChallengeEffects);
       }
 
-      let resolvedDailyGoal = 120;
+      const isOfflineNow =
+        typeof navigator !== "undefined" && navigator.onLine === false;
+
+      let resolvedDailyGoal = persistedMeta?.dailyGoalMinutes ?? 120;
       if (resolvedProfile) {
         if (typeof resolvedProfile.daily_goal_minutes === "number") {
           resolvedDailyGoal = resolvedProfile.daily_goal_minutes;
@@ -574,7 +615,7 @@ export default function Dashboard() {
         }
         setUsername(resolvedProfile.username ?? null);
         setAvatarUrl(resolvedProfile.avatar_url ?? null);
-      } else {
+      } else if (!isOfflineNow) {
         await supabase.from("profiles").upsert(
           {
             user_id: user.id,
@@ -590,8 +631,13 @@ export default function Dashboard() {
         colors[s.name] = s.color ?? null;
       });
       const subjectNames = subjectRows.map((s) => s.name);
-      setColorBySubject(colors);
-      setAvailableSubjects(subjectNames);
+      if (subjectRows.length > 0 || !isOfflineNow || !persistedSubjects) {
+        setColorBySubject(colors);
+        setAvailableSubjects(subjectNames);
+        if (subjectRows.length > 0 || !isOfflineNow) {
+          writeCachedSubjects(user.id, subjectRows);
+        }
+      }
 
       setSessions(loadedSessions);
 
@@ -604,8 +650,10 @@ export default function Dashboard() {
             loadedExams = JSON.parse(savedLocal) as ExamItem[];
             setExams(loadedExams);
           } catch {
-            setExams([]);
+            if (!persistedMeta?.exams) setExams([]);
           }
+        } else if (Array.isArray(persistedMeta?.exams)) {
+          loadedExams = persistedMeta.exams as ExamItem[];
         }
       } else {
         setExamsUseLocalFallback(false);
@@ -615,6 +663,15 @@ export default function Dashboard() {
           target_hours: ex.target_hours ?? localTargets[String(ex.id)] ?? null,
         }));
         setExams(loadedExams);
+      }
+
+      if (!isOfflineNow && (resolvedProfile || !examsRes.error)) {
+        writeCachedDashboardMeta(user.id, {
+          dailyGoalMinutes: resolvedDailyGoal,
+          username:
+            resolvedProfile?.username ?? persistedMeta?.username ?? null,
+          exams: loadedExams.slice(0, 40),
+        });
       }
 
       setDailyGoalMode(loadDailyGoalMode(user.id));

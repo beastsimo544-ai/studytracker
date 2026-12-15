@@ -1,8 +1,8 @@
 {
-  "version": "2.2.15",
-  "buildCode": 51,
+  "version": "2.2.16",
+  "buildCode": 52,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Added automatic Morocco ($1/mo & $12/yr) regional pricing and exclusive STUDY1 coupon banner on Pricing.",
-  "releasedAt": "2026-12-14T17:51:00Z"
+  "notes": "Added persistent local offline cache, delta session sync, iOS Safari PWA Home Screen support, and offline manual History logging.",
+  "releasedAt": "2026-12-15T08:46:00Z"
 }

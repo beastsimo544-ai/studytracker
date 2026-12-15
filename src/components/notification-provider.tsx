@@ -56,6 +56,7 @@ import {
   playSubtleCue,
   triggerHaptic,
 } from "@/lib/haptics-audio";
+import { markSessionsCacheDirty } from "@/lib/local-study-cache";
 import { flushOfflineSessionQueue } from "@/lib/offline-session-queue";
 import {
   analyzeExamFocusCheck,
@@ -2987,6 +2988,7 @@ export default function NotificationProvider({
 
       void flushOfflineSessionQueue(uid).then((res) => {
         if (res.syncedCount > 0 && !isUnmounted && gen === setupGeneration) {
+          markSessionsCacheDirty(uid);
           pushToast(
             "success",
             `Synced ${res.syncedCount} offline ${res.syncedCount === 1 ? "session" : "sessions"}!`,
@@ -3148,6 +3150,7 @@ export default function NotificationProvider({
       if (!uid) return;
       const res = await flushOfflineSessionQueue(uid);
       if (res.syncedCount > 0) {
+        markSessionsCacheDirty(uid);
         pushToast(
           "success",
           `Synced ${res.syncedCount} offline ${res.syncedCount === 1 ? "session" : "sessions"}!`,

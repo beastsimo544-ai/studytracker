@@ -15,6 +15,19 @@ import {
   exportStudyCalendarIcs,
 } from "@/lib/calendar-export";
 import { exportSessionsToCsv } from "@/lib/csv-export";
+import {
+  markSessionsCacheDirty,
+  readCachedSessions,
+  readCachedSubjects,
+  removeCachedSession,
+  syncUserSessionsDelta,
+  upsertCachedSession,
+  writeCachedSubjects,
+} from "@/lib/local-study-cache";
+import {
+  enqueueOfflineSession,
+  isLikelyNetworkError,
+} from "@/lib/offline-session-queue";
 import { sanitizeMultilineText, sanitizeText } from "@/lib/sanitize";
 import { computeSessionFocusScore } from "@/lib/session-report";
 import { fetchUserStudySessionsPage } from "@/lib/sessions-loader";
@@ -132,6 +145,28 @@ export default function HistoryPage() {
       setCurrentUserId(user.id);
       void refreshBilling(user.id);
 
+      let hydratedLocal = false;
+      const persistedSessions = readCachedSessions(user.id);
+      if (persistedSessions && persistedSessions.sessions.length > 0) {
+        setSessions(persistedSessions.sessions as StudySession[]);
+        hydratedLocal = true;
+        setIsLoading(false);
+      }
+
+      const persistedSubjects = readCachedSubjects(user.id);
+      if (persistedSubjects && persistedSubjects.length > 0) {
+        const subNames = persistedSubjects.map((s) => s.name);
+        const subColors: Record<string, string | null> = {};
+        persistedSubjects.forEach((s) => {
+          subColors[s.name] = s.color ?? null;
+        });
+        setAvailableSubjects(subNames);
+        setColorBySubject(subColors);
+        if (subNames.length > 0) {
+          setManualSubject((prev) => prev || subNames[0]);
+        }
+      }
+
       const historyCacheKey = `studytracker_history_v1_${user.id}`;
       try {
         const cachedRaw = sessionStorage.getItem(historyCacheKey);
@@ -141,12 +176,14 @@ export default function HistoryPage() {
             colorBySubject?: Record<string, string | null>;
             sessions?: StudySession[];
           };
-          if (Array.isArray(cached.sessions)) {
+          if (!persistedSubjects) {
             setAvailableSubjects(cached.subjectNames ?? []);
             setColorBySubject(cached.colorBySubject ?? {});
             if (cached.subjectNames && cached.subjectNames.length > 0) {
               setManualSubject(cached.subjectNames[0]);
             }
+          }
+          if (!hydratedLocal && Array.isArray(cached.sessions)) {
             setSessions(cached.sessions);
             setIsLoading(false);
           }
@@ -156,6 +193,9 @@ export default function HistoryPage() {
       }
 
       const fetchSubjectsForHistory = async () => {
+        if (typeof navigator !== "undefined" && navigator.onLine === false) {
+          return persistedSubjects ?? [];
+        }
         const fullSubjectRes = await supabase
           .from("subjects")
           .select("name, color")
@@ -173,25 +213,15 @@ export default function HistoryPage() {
         if (!fullSubjectRes.error) {
           return (fullSubjectRes.data || []) as { name: string; color?: string | null }[];
         }
-        return [];
+        return persistedSubjects ?? [];
       };
 
-      const fetchSessionsForHistory = async () => {
-        const res = await fetchUserStudySessionsPage(user.id, {
-          offset: 0,
-          limit: 300,
-          includeNote: true,
-        });
-        if (res.error) {
-          console.error(res.error);
-          return null;
-        }
-        return res;
-      };
-
-      const [subjectRows, sessionsPage] = await Promise.all([
+      const [subjectRows, deltaResult] = await Promise.all([
         fetchSubjectsForHistory(),
-        fetchSessionsForHistory(),
+        syncUserSessionsDelta(user.id, {
+          includeNote: true,
+          maxRows: 5000,
+        }),
       ]);
 
       const subjectNames = subjectRows.map((s) => s.name);
@@ -200,22 +230,27 @@ export default function HistoryPage() {
         colors[s.name] = s.color ?? null;
       });
 
-      setAvailableSubjects(subjectNames);
-      setColorBySubject(colors);
-      if (subjectNames.length > 0) {
-        setManualSubject((prev) => prev || subjectNames[0]);
+      const isOfflineNow =
+        typeof navigator !== "undefined" && navigator.onLine === false;
+      if (subjectRows.length > 0 || !isOfflineNow) {
+        setAvailableSubjects(subjectNames);
+        setColorBySubject(colors);
+        if (subjectNames.length > 0) {
+          setManualSubject((prev) => prev || subjectNames[0]);
+        }
+        writeCachedSubjects(user.id, subjectRows);
       }
 
-      if (sessionsPage) {
-        setSessions(sessionsPage.sessions);
-        setHasMoreSessions(sessionsPage.hasMore);
+      if (!deltaResult.error || deltaResult.sessions.length > 0) {
+        setSessions(deltaResult.sessions as StudySession[]);
+        setHasMoreSessions(deltaResult.sessions.length >= 1500);
         try {
           sessionStorage.setItem(
             historyCacheKey,
             JSON.stringify({
               subjectNames,
               colorBySubject: colors,
-              sessions: sessionsPage.sessions.slice(0, 300),
+              sessions: deltaResult.sessions.slice(0, 300),
             })
           );
         } catch {
@@ -295,9 +330,7 @@ export default function HistoryPage() {
 
     setIsSavingManual(true);
 
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    const user = await getFastSessionUser();
 
     if (!user) {
       setIsSavingManual(false);
@@ -307,6 +340,43 @@ export default function HistoryPage() {
 
     const cleanedNoteText = sanitizeMultilineText(manualNote, 420) || null;
     const cleanedNote = encodeSessionNoteWithTags(cleanedNoteText, manualTags);
+    const createdAtIso = parsedDate.toISOString();
+
+    const saveOfflineFallback = () => {
+      enqueueOfflineSession({
+        user_id: user.id,
+        subject: cleanedSubject,
+        duration: totalSeconds,
+        note: cleanedNote,
+        created_at: createdAtIso,
+      });
+      const localPlaceholder: StudySession = {
+        id: -Date.now(),
+        subject: cleanedSubject,
+        duration: totalSeconds,
+        created_at: createdAtIso,
+        note: cleanedNote,
+      };
+      setSessions((prev) =>
+        [localPlaceholder, ...prev].sort(
+          (a, b) =>
+            new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+        )
+      );
+      setIsSavingManual(false);
+      setManualNote("");
+      setManualTags([]);
+      setShowManualForm(false);
+      toast.info(
+        "Saved offline",
+        `${cleanedSubject} queued and will sync automatically when you're online.`
+      );
+    };
+
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      saveOfflineFallback();
+      return;
+    }
 
     const fullInsert = await supabase
       .from("study_sessions")
@@ -314,7 +384,7 @@ export default function HistoryPage() {
         user_id: user.id,
         subject: cleanedSubject,
         duration: totalSeconds,
-        created_at: parsedDate.toISOString(),
+        created_at: createdAtIso,
         note: cleanedNote,
       })
       .select("id, subject, duration, created_at, note")
@@ -329,12 +399,16 @@ export default function HistoryPage() {
           user_id: user.id,
           subject: cleanedSubject,
           duration: totalSeconds,
-          created_at: parsedDate.toISOString(),
+          created_at: createdAtIso,
         })
         .select("id, subject, duration, created_at")
         .single();
 
       if (fallbackInsert.error) {
+        if (isLikelyNetworkError(fallbackInsert.error)) {
+          saveOfflineFallback();
+          return;
+        }
         setIsSavingManual(false);
         toast.error("Could not log session", fallbackInsert.error.message);
         return;
@@ -345,6 +419,10 @@ export default function HistoryPage() {
         note: cleanedNote,
       };
     } else if (fullInsert.error) {
+      if (isLikelyNetworkError(fullInsert.error)) {
+        saveOfflineFallback();
+        return;
+      }
       setIsSavingManual(false);
       toast.error("Could not log session", fullInsert.error.message);
       return;
@@ -361,6 +439,7 @@ export default function HistoryPage() {
             new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
         )
       );
+      upsertCachedSession(user.id, createdSession);
       invalidateUserViewCaches(user.id);
     }
 
@@ -377,6 +456,13 @@ export default function HistoryPage() {
     );
 
     if (!confirmed) return;
+
+    if (id < 0) {
+      setSessions((currentSessions) =>
+        currentSessions.filter((session) => session.id !== id)
+      );
+      return;
+    }
 
     const { data: deletedRows, error } = await supabase
       .from("study_sessions")
@@ -402,6 +488,7 @@ export default function HistoryPage() {
     );
     const user = await getFastSessionUser();
     if (user) {
+      removeCachedSession(user.id, id);
       invalidateUserViewCaches(user.id);
     }
   };
@@ -465,6 +552,9 @@ export default function HistoryPage() {
       return;
     }
 
+    const existingCreatedAt =
+      sessions.find((session) => session.id === id)?.created_at ??
+      new Date().toISOString();
     setSessions((currentSessions) =>
       currentSessions.map((session) =>
         session.id === id
@@ -479,6 +569,14 @@ export default function HistoryPage() {
     );
     const user = await getFastSessionUser();
     if (user) {
+      upsertCachedSession(user.id, {
+        id,
+        subject: cleanedSubject,
+        duration: nextDuration,
+        note: cleanedNote,
+        created_at: existingCreatedAt,
+      });
+      markSessionsCacheDirty(user.id);
       invalidateUserViewCaches(user.id);
     }
 
