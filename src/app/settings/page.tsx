@@ -1817,10 +1817,10 @@ export default function SettingsPage() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-semibold text-white">
-                Soothing Page Background
+                Soothing Nature Background
               </h3>
               <p className="mt-0.5 text-xs text-white/50">
-                Calm animated ambient backdrop behind every page — free for everyone.
+                Calm animated snow, rain, storm, wind &amp; fireflies behind every page — free for everyone.
               </p>
             </div>
             <button

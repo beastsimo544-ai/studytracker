@@ -1,9 +1,10 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import {
   AMBIENT_BACKGROUND_STORAGE_KEY,
   AMBIENT_BACKGROUND_UPDATED_EVENT,
+  type ActiveAmbientBackgroundId,
   type AmbientBackgroundId,
   loadAmbientBackground,
 } from "@/lib/ambient-background";
@@ -85,85 +86,163 @@ export function useAmbientBackground(): AmbientBackgroundId {
   );
 }
 
-const NEBULA_STARS = [
-  { left: "7%", top: "14%", size: 2, dur: "4.6s", delay: "0s" },
-  { left: "16%", top: "38%", size: 1.5, dur: "5.8s", delay: "1.1s" },
-  { left: "24%", top: "20%", size: 2.5, dur: "6.4s", delay: "0.4s" },
-  { left: "31%", top: "68%", size: 1.5, dur: "4.9s", delay: "2.2s" },
-  { left: "38%", top: "12%", size: 2, dur: "7.1s", delay: "1.6s" },
-  { left: "44%", top: "48%", size: 1.5, dur: "5.3s", delay: "0.8s" },
-  { left: "52%", top: "26%", size: 2.5, dur: "6.8s", delay: "2.7s" },
-  { left: "58%", top: "76%", size: 2, dur: "5.1s", delay: "1.4s" },
-  { left: "64%", top: "15%", size: 1.5, dur: "6.0s", delay: "0.2s" },
-  { left: "70%", top: "54%", size: 2, dur: "4.8s", delay: "2.0s" },
-  { left: "76%", top: "31%", size: 2.5, dur: "7.4s", delay: "1.9s" },
-  { left: "82%", top: "72%", size: 1.5, dur: "5.5s", delay: "0.6s" },
-  { left: "89%", top: "18%", size: 2, dur: "6.2s", delay: "2.4s" },
-  { left: "93%", top: "46%", size: 1.5, dur: "4.7s", delay: "1.2s" },
-  { left: "12%", top: "82%", size: 2, dur: "6.9s", delay: "0.9s" },
-  { left: "47%", top: "88%", size: 1.5, dur: "5.4s", delay: "2.9s" },
-  { left: "67%", top: "86%", size: 2, dur: "6.6s", delay: "0.5s" },
-  { left: "21%", top: "56%", size: 1.5, dur: "5.9s", delay: "1.7s" },
-] as const;
+const BACKDROP_GRADIENTS: Record<ActiveAmbientBackgroundId, string> = {
+  snow: "radial-gradient(circle at 82% 14%, rgba(148, 197, 255, 0.16) 0%, rgba(56, 189, 248, 0.04) 26%, transparent 54%), linear-gradient(175deg, #060b16 0%, #091224 46%, #070a12 100%)",
+  rain: "radial-gradient(ellipse 90% 45% at 50% 0%, rgba(59, 130, 246, 0.13) 0%, transparent 65%), linear-gradient(180deg, #060b13 0%, #0a1423 50%, #070a10 100%)",
+  storm:
+    "radial-gradient(ellipse 85% 42% at 38% 8%, rgba(99, 102, 241, 0.16) 0%, transparent 62%), radial-gradient(ellipse 70% 36% at 74% 12%, rgba(139, 92, 246, 0.12) 0%, transparent 60%), linear-gradient(180deg, #070712 0%, #0d0f22 45%, #07080f 100%)",
+  wind: "radial-gradient(ellipse 85% 50% at 22% 18%, rgba(45, 212, 191, 0.12) 0%, transparent 64%), radial-gradient(ellipse 80% 48% at 78% 72%, rgba(16, 185, 129, 0.09) 0%, transparent 62%), linear-gradient(172deg, #050f12 0%, #07191b 50%, #060b0e 100%)",
+  fireflies:
+    "radial-gradient(ellipse 95% 48% at 50% 96%, rgba(34, 84, 48, 0.24) 0%, transparent 72%), radial-gradient(ellipse 75% 40% at 72% 16%, rgba(16, 185, 129, 0.08) 0%, transparent 65%), linear-gradient(180deg, #050c09 0%, #08150f 52%, #060908 100%)",
+};
 
-const OCEAN_BUBBLES = [
-  { left: "8%", top: "78%", size: 3, dur: "11s", delay: "0s", drift: "10px" },
-  { left: "18%", top: "88%", size: 2, dur: "14s", delay: "2s", drift: "-8px" },
-  { left: "27%", top: "74%", size: 2.5, dur: "12.5s", delay: "4s", drift: "12px" },
-  { left: "37%", top: "90%", size: 2, dur: "15s", delay: "1s", drift: "-10px" },
-  { left: "48%", top: "82%", size: 3, dur: "13s", delay: "3.5s", drift: "8px" },
-  { left: "58%", top: "92%", size: 2, dur: "11.5s", delay: "5s", drift: "-12px" },
-  { left: "66%", top: "76%", size: 2.5, dur: "14.5s", delay: "2.5s", drift: "9px" },
-  { left: "75%", top: "86%", size: 2, dur: "12s", delay: "6s", drift: "-7px" },
-  { left: "84%", top: "79%", size: 3, dur: "13.5s", delay: "1.5s", drift: "11px" },
-  { left: "92%", top: "89%", size: 2, dur: "15.5s", delay: "4.5s", drift: "-9px" },
-  { left: "14%", top: "62%", size: 2, dur: "13s", delay: "3s", drift: "7px" },
-  { left: "61%", top: "64%", size: 2, dur: "12.2s", delay: "0.8s", drift: "-6px" },
-] as const;
+function randBetween(min: number, max: number): number {
+  return min + Math.random() * (max - min);
+}
 
-const EMBER_MOTES = [
-  { left: "9%", top: "84%", size: 3, dur: "10.5s", delay: "0s", drift: "14px" },
-  { left: "17%", top: "90%", size: 2, dur: "12s", delay: "1.8s", drift: "-10px" },
-  { left: "25%", top: "78%", size: 2.5, dur: "9.8s", delay: "3.2s", drift: "12px" },
-  { left: "34%", top: "88%", size: 2, dur: "13.5s", delay: "0.7s", drift: "-14px" },
-  { left: "42%", top: "76%", size: 3, dur: "11s", delay: "2.6s", drift: "9px" },
-  { left: "51%", top: "92%", size: 2, dur: "12.8s", delay: "4.1s", drift: "-8px" },
-  { left: "59%", top: "81%", size: 2.5, dur: "10.2s", delay: "1.4s", drift: "11px" },
-  { left: "68%", top: "87%", size: 2, dur: "14s", delay: "5.2s", drift: "-12px" },
-  { left: "76%", top: "79%", size: 3, dur: "11.5s", delay: "2.1s", drift: "10px" },
-  { left: "85%", top: "91%", size: 2, dur: "13s", delay: "3.8s", drift: "-11px" },
-  { left: "91%", top: "82%", size: 2.5, dur: "10.8s", delay: "0.9s", drift: "8px" },
-  { left: "29%", top: "64%", size: 2, dur: "12.2s", delay: "4.6s", drift: "-9px" },
-  { left: "54%", top: "66%", size: 2, dur: "11.6s", delay: "1.9s", drift: "13px" },
-  { left: "79%", top: "63%", size: 2, dur: "12.4s", delay: "2.9s", drift: "-7px" },
-] as const;
+interface SnowFlake {
+  x: number;
+  y: number;
+  r: number;
+  vy: number;
+  vx: number;
+  swayAmp: number;
+  swayFreq: number;
+  phase: number;
+  alpha: number;
+  depth: number;
+}
 
-const RAIN_DROPS = [
-  { left: "4%", height: 52, dur: "2.5s", delay: "0.1s", opacity: 0.24 },
-  { left: "9%", height: 42, dur: "3.0s", delay: "1.2s", opacity: 0.18 },
-  { left: "14%", height: 60, dur: "2.3s", delay: "0.7s", opacity: 0.26 },
-  { left: "19%", height: 46, dur: "2.8s", delay: "2.1s", opacity: 0.19 },
-  { left: "24%", height: 58, dur: "2.4s", delay: "0.4s", opacity: 0.23 },
-  { left: "29%", height: 40, dur: "3.2s", delay: "1.6s", opacity: 0.16 },
-  { left: "34%", height: 54, dur: "2.6s", delay: "0.9s", opacity: 0.24 },
-  { left: "39%", height: 44, dur: "2.9s", delay: "2.4s", opacity: 0.18 },
-  { left: "44%", height: 64, dur: "2.2s", delay: "0.3s", opacity: 0.26 },
-  { left: "49%", height: 48, dur: "3.1s", delay: "1.8s", opacity: 0.19 },
-  { left: "54%", height: 56, dur: "2.5s", delay: "1.0s", opacity: 0.22 },
-  { left: "59%", height: 42, dur: "2.8s", delay: "0.2s", opacity: 0.17 },
-  { left: "64%", height: 62, dur: "2.4s", delay: "1.5s", opacity: 0.25 },
-  { left: "69%", height: 45, dur: "3.0s", delay: "0.6s", opacity: 0.18 },
-  { left: "74%", height: 55, dur: "2.6s", delay: "2.0s", opacity: 0.23 },
-  { left: "79%", height: 41, dur: "2.9s", delay: "1.1s", opacity: 0.16 },
-  { left: "84%", height: 60, dur: "2.3s", delay: "0.5s", opacity: 0.24 },
-  { left: "89%", height: 47, dur: "3.1s", delay: "1.7s", opacity: 0.19 },
-  { left: "94%", height: 52, dur: "2.7s", delay: "0.8s", opacity: 0.21 },
-  { left: "16%", height: 38, dur: "3.3s", delay: "2.6s", opacity: 0.15 },
-  { left: "41%", height: 40, dur: "3.1s", delay: "1.4s", opacity: 0.16 },
-  { left: "66%", height: 42, dur: "3.2s", delay: "2.3s", opacity: 0.16 },
-  { left: "82%", height: 38, dur: "3.4s", delay: "1.9s", opacity: 0.15 },
-  { left: "97%", height: 48, dur: "2.8s", delay: "0.4s", opacity: 0.18 },
-] as const;
+interface RainDrop {
+  x: number;
+  y: number;
+  len: number;
+  speed: number;
+  width: number;
+  alpha: number;
+  depth: number;
+}
+
+interface RainRipple {
+  x: number;
+  y: number;
+  radius: number;
+  maxRadius: number;
+  alpha: number;
+  speed: number;
+}
+
+interface LightningSegment {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  width: number;
+  isBranch: boolean;
+}
+
+interface StormCloud {
+  x: number;
+  y: number;
+  rx: number;
+  ry: number;
+  vx: number;
+  alpha: number;
+}
+
+interface WindStream {
+  yBase: number;
+  speed: number;
+  amp: number;
+  freq: number;
+  phase: number;
+  length: number;
+  xHead: number;
+  alpha: number;
+  lineWidth: number;
+}
+
+interface BreezeLeaf {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  angle: number;
+  spin: number;
+  flip: number;
+  flipSpeed: number;
+  alpha: number;
+  hue: string;
+}
+
+interface FireflyParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  phase: number;
+  pulseSpeed: number;
+  driftPhase: number;
+  warm: boolean;
+}
+
+function createLightningSegments(width: number, height: number): {
+  originX: number;
+  originY: number;
+  segments: LightningSegment[];
+} {
+  const originX = randBetween(width * 0.16, width * 0.84);
+  const originY = randBetween(0, height * 0.06);
+  const targetY = randBetween(height * 0.34, height * 0.62);
+  const segments: LightningSegment[] = [];
+
+  let cx = originX;
+  let cy = originY;
+  const steps = 11 + Math.floor(Math.random() * 6);
+  const stepY = (targetY - originY) / steps;
+  const driftBias = randBetween(-14, 14);
+
+  for (let i = 0; i < steps; i += 1) {
+    const nx = cx + driftBias + randBetween(-26, 26);
+    const ny = cy + stepY * randBetween(0.8, 1.2);
+    segments.push({
+      x1: cx,
+      y1: cy,
+      x2: nx,
+      y2: ny,
+      width: 2.1 - (i / steps) * 0.8,
+      isBranch: false,
+    });
+
+    if (i > 1 && i < steps - 2 && Math.random() < 0.42) {
+      let bx = nx;
+      let by = ny;
+      const bSteps = 3 + Math.floor(Math.random() * 3);
+      const bDir = Math.random() < 0.5 ? -1 : 1;
+      for (let b = 0; b < bSteps; b += 1) {
+        const bnx = bx + bDir * randBetween(10, 24) + randBetween(-6, 6);
+        const bny = by + stepY * randBetween(0.55, 0.95);
+        segments.push({
+          x1: bx,
+          y1: by,
+          x2: bnx,
+          y2: bny,
+          width: Math.max(0.7, 1.15 - b * 0.2),
+          isBranch: true,
+        });
+        bx = bnx;
+        by = bny;
+      }
+    }
+
+    cx = nx;
+    cy = ny;
+  }
+
+  return { originX, originY, segments };
+}
 
 export default function AmbientBackground({
   embedded = false,
@@ -171,6 +250,542 @@ export default function AmbientBackground({
   embedded?: boolean;
 }) {
   const activeBg = useAmbientBackground();
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    if (activeBg === "off") return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const reducedMotionQuery = window.matchMedia(
+      "(prefers-reduced-motion: reduce)"
+    );
+
+    let width = 0;
+    let height = 0;
+    let dpr = 1;
+    let rafId = 0;
+    let lastTime = 0;
+    let elapsed = 0;
+
+    let snowFlakes: SnowFlake[] = [];
+    let rainDrops: RainDrop[] = [];
+    let rainRipples: RainRipple[] = [];
+    let stormClouds: StormCloud[] = [];
+    let windStreams: WindStream[] = [];
+    let breezeLeaves: BreezeLeaf[] = [];
+    let fireflies: FireflyParticle[] = [];
+
+    let lightningCooldown = randBetween(2.8, 5.2);
+    let lightningTimer = 0;
+    let lightningDuration = 0.65;
+    let activeBolt: ReturnType<typeof createLightningSegments> | null = null;
+
+    const initScene = (w: number, h: number) => {
+      const areaFactor = Math.min(1.35, Math.max(0.55, (w * h) / (1280 * 720)));
+      const isCompact = w < 640;
+
+      if (activeBg === "snow") {
+        const count = Math.round((isCompact ? 72 : 115) * areaFactor);
+        snowFlakes = Array.from({ length: count }, () => {
+          const depth = Math.random();
+          return {
+            x: Math.random() * w,
+            y: Math.random() * h,
+            r: 0.9 + depth * 2.5,
+            vy: 16 + depth * 36,
+            vx: randBetween(4, 14) * (0.4 + depth * 0.6),
+            swayAmp: randBetween(8, 24) * (0.4 + depth * 0.6),
+            swayFreq: randBetween(0.55, 1.35),
+            phase: Math.random() * Math.PI * 2,
+            alpha: 0.22 + depth * 0.62,
+            depth,
+          };
+        });
+      }
+
+      if (activeBg === "rain" || activeBg === "storm") {
+        const baseCount = activeBg === "storm" ? (isCompact ? 95 : 155) : isCompact ? 80 : 130;
+        const count = Math.round(baseCount * areaFactor);
+        rainDrops = Array.from({ length: count }, () => {
+          const depth = Math.random();
+          return {
+            x: Math.random() * (w + 180) - 90,
+            y: Math.random() * h,
+            len: (activeBg === "storm" ? 18 : 14) + depth * 22,
+            speed: (activeBg === "storm" ? 560 : 420) + depth * 360,
+            width: 0.65 + depth * 0.85,
+            alpha: (activeBg === "storm" ? 0.14 : 0.12) + depth * 0.26,
+            depth,
+          };
+        });
+
+        const rippleCount = Math.round((isCompact ? 7 : 12) * areaFactor);
+        rainRipples = Array.from({ length: rippleCount }, () => ({
+          x: Math.random() * w,
+          y: randBetween(h * 0.8, h * 0.97),
+          radius: Math.random() * 14,
+          maxRadius: randBetween(12, 26),
+          alpha: randBetween(0.08, 0.2),
+          speed: randBetween(18, 30),
+        }));
+
+        if (activeBg === "storm") {
+          stormClouds = Array.from({ length: 6 }, (_, idx) => ({
+            x: (w / 5) * idx + randBetween(-60, 60),
+            y: randBetween(h * 0.03, h * 0.22),
+            rx: randBetween(w * 0.16, w * 0.28),
+            ry: randBetween(42, 85),
+            vx: randBetween(6, 15),
+            alpha: randBetween(0.18, 0.34),
+          }));
+        }
+      }
+
+      if (activeBg === "wind") {
+        const streamCount = isCompact ? 5 : 8;
+        windStreams = Array.from({ length: streamCount }, (_, idx) => ({
+          yBase: h * (0.14 + (idx / streamCount) * 0.72),
+          speed: randBetween(110, 210),
+          amp: randBetween(16, 36),
+          freq: randBetween(0.0045, 0.0085),
+          phase: Math.random() * Math.PI * 2,
+          length: randBetween(w * 0.28, w * 0.48),
+          xHead: Math.random() * (w + w * 0.5) - w * 0.25,
+          alpha: randBetween(0.07, 0.16),
+          lineWidth: randBetween(1, 1.9),
+        }));
+
+        const leafCount = Math.round((isCompact ? 18 : 30) * areaFactor);
+        const hues = [
+          "rgba(94, 234, 212, VAR)",
+          "rgba(110, 231, 183, VAR)",
+          "rgba(167, 243, 208, VAR)",
+          "rgba(148, 163, 184, VAR)",
+        ];
+        breezeLeaves = Array.from({ length: leafCount }, () => ({
+          x: Math.random() * w,
+          y: Math.random() * h,
+          vx: randBetween(48, 105),
+          vy: randBetween(-8, 18),
+          size: randBetween(3.2, 6.2),
+          angle: Math.random() * Math.PI * 2,
+          spin: randBetween(-1.8, 1.8),
+          flip: Math.random() * Math.PI * 2,
+          flipSpeed: randBetween(1.4, 3.2),
+          alpha: randBetween(0.24, 0.56),
+          hue: hues[Math.floor(Math.random() * hues.length)],
+        }));
+      }
+
+      if (activeBg === "fireflies") {
+        const count = Math.round((isCompact ? 34 : 56) * areaFactor);
+        fireflies = Array.from({ length: count }, (_, idx) => ({
+          x: Math.random() * w,
+          y: randBetween(h * 0.12, h * 0.96),
+          vx: randBetween(-14, 14),
+          vy: randBetween(-12, 10),
+          radius: randBetween(1.6, 3.1),
+          phase: Math.random() * Math.PI * 2,
+          pulseSpeed: randBetween(0.9, 2.2),
+          driftPhase: Math.random() * Math.PI * 2,
+          warm: idx % 4 !== 0,
+        }));
+      }
+    };
+
+    const resize = () => {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const rect = canvas.getBoundingClientRect();
+      width = Math.max(1, Math.floor(rect.width || window.innerWidth));
+      height = Math.max(1, Math.floor(rect.height || window.innerHeight));
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      initScene(width, height);
+    };
+
+    const drawSnow = (dt: number) => {
+      // Soft moonlight bloom
+      const moonGrad = ctx.createRadialGradient(
+        width * 0.82,
+        height * 0.14,
+        2,
+        width * 0.82,
+        height * 0.14,
+        Math.min(width, height) * 0.36
+      );
+      moonGrad.addColorStop(0, "rgba(224, 242, 254, 0.10)");
+      moonGrad.addColorStop(0.35, "rgba(186, 230, 253, 0.04)");
+      moonGrad.addColorStop(1, "rgba(186, 230, 253, 0)");
+      ctx.fillStyle = moonGrad;
+      ctx.fillRect(0, 0, width, height);
+
+      for (const flake of snowFlakes) {
+        if (dt > 0) {
+          flake.y += flake.vy * dt;
+          flake.x +=
+            (flake.vx +
+              Math.sin(elapsed * flake.swayFreq + flake.phase) *
+                flake.swayAmp) *
+            dt;
+
+          if (flake.y > height + 10) {
+            flake.y = -10;
+            flake.x = Math.random() * width;
+          }
+          if (flake.x > width + 14) flake.x = -14;
+          if (flake.x < -14) flake.x = width + 14;
+        }
+
+        if (flake.depth > 0.65) {
+          const halo = ctx.createRadialGradient(
+            flake.x,
+            flake.y,
+            0,
+            flake.x,
+            flake.y,
+            flake.r * 2.5
+          );
+          halo.addColorStop(0, `rgba(241, 245, 249, ${flake.alpha})`);
+          halo.addColorStop(0.45, `rgba(186, 230, 253, ${flake.alpha * 0.45})`);
+          halo.addColorStop(1, "rgba(186, 230, 253, 0)");
+          ctx.fillStyle = halo;
+          ctx.beginPath();
+          ctx.arc(flake.x, flake.y, flake.r * 2.5, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.fillStyle = `rgba(226, 232, 240, ${flake.alpha})`;
+          ctx.beginPath();
+          ctx.arc(flake.x, flake.y, flake.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    };
+
+    const drawRainAndStorm = (dt: number, withStorm: boolean) => {
+      const slantX = withStorm ? -0.22 : -0.14;
+
+      if (withStorm) {
+        // Drifting storm cloud layers
+        for (const cloud of stormClouds) {
+          if (dt > 0) {
+            cloud.x += cloud.vx * dt;
+            if (cloud.x - cloud.rx > width) {
+              cloud.x = -cloud.rx;
+            }
+          }
+          ctx.save();
+          ctx.translate(cloud.x, cloud.y);
+          ctx.scale(1, cloud.ry / cloud.rx);
+          const cg = ctx.createRadialGradient(0, 0, 0, 0, 0, cloud.rx);
+          cg.addColorStop(0, `rgba(15, 23, 42, ${cloud.alpha})`);
+          cg.addColorStop(0.65, `rgba(15, 23, 42, ${cloud.alpha * 0.5})`);
+          cg.addColorStop(1, "rgba(15, 23, 42, 0)");
+          ctx.fillStyle = cg;
+          ctx.beginPath();
+          ctx.arc(0, 0, cloud.rx, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Lightning timing & gentle double-flicker envelope
+        if (dt > 0) {
+          if (lightningTimer > 0) {
+            lightningTimer = Math.max(0, lightningTimer - dt);
+            if (lightningTimer === 0) activeBolt = null;
+          } else {
+            lightningCooldown -= dt;
+            if (lightningCooldown <= 0) {
+              activeBolt = createLightningSegments(width, height);
+              lightningDuration = randBetween(0.55, 0.8);
+              lightningTimer = lightningDuration;
+              lightningCooldown = randBetween(5.5, 11.5);
+            }
+          }
+        }
+
+        if (activeBolt && lightningTimer > 0) {
+          const p = 1 - lightningTimer / lightningDuration;
+          // Primary peak at p~0.08, secondary dim flicker around p~0.34, gentle fadeout
+          const pulse =
+            p < 0.16
+              ? Math.sin((p / 0.16) * Math.PI)
+              : p > 0.28 && p < 0.5
+                ? Math.sin(((p - 0.28) / 0.22) * Math.PI) * 0.58
+                : Math.max(0, (1 - p) * 0.22);
+
+          // Soft ambient cloud-sheet glow (kept subtle so it stays comfortable)
+          const sheetGrad = ctx.createRadialGradient(
+            activeBolt.originX,
+            height * 0.12,
+            10,
+            activeBolt.originX,
+            height * 0.18,
+            Math.max(width, height) * 0.65
+          );
+          sheetGrad.addColorStop(0, `rgba(196, 181, 253, ${pulse * 0.18})`);
+          sheetGrad.addColorStop(0.45, `rgba(129, 140, 248, ${pulse * 0.08})`);
+          sheetGrad.addColorStop(1, "rgba(99, 102, 241, 0)");
+          ctx.fillStyle = sheetGrad;
+          ctx.fillRect(0, 0, width, height);
+
+          // Crisp lightning bolt + outer aura
+          ctx.save();
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+
+          for (const seg of activeBolt.segments) {
+            ctx.strokeStyle = `rgba(167, 139, 250, ${pulse * (seg.isBranch ? 0.28 : 0.48)})`;
+            ctx.lineWidth = seg.width * 3.4;
+            ctx.beginPath();
+            ctx.moveTo(seg.x1, seg.y1);
+            ctx.lineTo(seg.x2, seg.y2);
+            ctx.stroke();
+
+            ctx.strokeStyle = `rgba(248, 250, 252, ${pulse * (seg.isBranch ? 0.55 : 0.92)})`;
+            ctx.lineWidth = seg.width;
+            ctx.beginPath();
+            ctx.moveTo(seg.x1, seg.y1);
+            ctx.lineTo(seg.x2, seg.y2);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+      }
+
+      // Tapered raindrops
+      for (const drop of rainDrops) {
+        if (dt > 0) {
+          drop.y += drop.speed * dt;
+          drop.x += drop.speed * slantX * dt;
+          if (drop.y > height + 30 || drop.x < -60) {
+            drop.y = randBetween(-60, -10);
+            drop.x = Math.random() * (width + 180);
+          }
+        }
+
+        const xEnd = drop.x + drop.len * slantX;
+        const yEnd = drop.y + drop.len;
+        const grad = ctx.createLinearGradient(drop.x, drop.y, xEnd, yEnd);
+        const rgb = withStorm ? "199, 210, 254" : "186, 230, 253";
+        grad.addColorStop(0, `rgba(${rgb}, 0)`);
+        grad.addColorStop(1, `rgba(${rgb}, ${drop.alpha})`);
+
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = drop.width;
+        ctx.beginPath();
+        ctx.moveTo(drop.x, drop.y);
+        ctx.lineTo(xEnd, yEnd);
+        ctx.stroke();
+      }
+
+      // Subtle ground puddle ripples
+      for (const ripple of rainRipples) {
+        if (dt > 0) {
+          ripple.radius += ripple.speed * dt;
+          if (ripple.radius >= ripple.maxRadius) {
+            ripple.radius = 0;
+            ripple.x = Math.random() * width;
+            ripple.y = randBetween(height * 0.8, height * 0.97);
+            ripple.maxRadius = randBetween(12, 26);
+          }
+        }
+        const progress = ripple.radius / ripple.maxRadius;
+        const a = ripple.alpha * (1 - progress);
+        if (a <= 0.005) continue;
+        ctx.strokeStyle = withStorm
+          ? `rgba(199, 210, 254, ${a})`
+          : `rgba(147, 197, 253, ${a})`;
+        ctx.lineWidth = 0.9;
+        ctx.beginPath();
+        ctx.ellipse(
+          ripple.x,
+          ripple.y,
+          ripple.radius,
+          ripple.radius * 0.28,
+          0,
+          0,
+          Math.PI * 2
+        );
+        ctx.stroke();
+      }
+    };
+
+    const drawWind = (dt: number) => {
+      // Silky flowing wind currents
+      for (const stream of windStreams) {
+        if (dt > 0) {
+          stream.xHead += stream.speed * dt;
+          if (stream.xHead - stream.length > width + 80) {
+            stream.xHead = -randBetween(40, width * 0.3);
+            stream.yBase = randBetween(height * 0.12, height * 0.86);
+          }
+        }
+
+        const xStart = stream.xHead - stream.length;
+        const xEnd = stream.xHead;
+        const grad = ctx.createLinearGradient(
+          xStart,
+          stream.yBase,
+          xEnd,
+          stream.yBase
+        );
+        grad.addColorStop(0, "rgba(153, 246, 228, 0)");
+        grad.addColorStop(0.35, `rgba(153, 246, 228, ${stream.alpha * 0.7})`);
+        grad.addColorStop(0.75, `rgba(204, 251, 241, ${stream.alpha})`);
+        grad.addColorStop(1, "rgba(204, 251, 241, 0)");
+
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = stream.lineWidth;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        const segs = 22;
+        for (let i = 0; i <= segs; i += 1) {
+          const t = i / segs;
+          const px = xStart + t * stream.length;
+          const py =
+            stream.yBase +
+            Math.sin(px * stream.freq + stream.phase + elapsed * 0.9) *
+              stream.amp +
+            Math.cos(px * stream.freq * 0.55 - elapsed * 0.5) *
+              (stream.amp * 0.35);
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+      }
+
+      // Drifting leaves / petals riding the breeze
+      for (const leaf of breezeLeaves) {
+        if (dt > 0) {
+          leaf.x += leaf.vx * dt;
+          leaf.y +=
+            (leaf.vy + Math.sin(elapsed * 1.4 + leaf.x * 0.008) * 18) * dt;
+          leaf.angle += leaf.spin * dt;
+          leaf.flip += leaf.flipSpeed * dt;
+
+          if (leaf.x > width + 24 || leaf.y > height + 24 || leaf.y < -24) {
+            leaf.x = randBetween(-40, -10);
+            leaf.y = randBetween(height * 0.05, height * 0.95);
+          }
+        }
+
+        const scaleY = 0.32 + Math.abs(Math.cos(leaf.flip)) * 0.68;
+        ctx.save();
+        ctx.translate(leaf.x, leaf.y);
+        ctx.rotate(leaf.angle);
+        ctx.scale(1, scaleY);
+        ctx.fillStyle = leaf.hue.replace("VAR", String(leaf.alpha));
+        ctx.beginPath();
+        ctx.moveTo(-leaf.size, 0);
+        ctx.quadraticCurveTo(0, -leaf.size * 0.72, leaf.size, 0);
+        ctx.quadraticCurveTo(0, leaf.size * 0.72, -leaf.size, 0);
+        ctx.fill();
+        ctx.restore();
+      }
+    };
+
+    const drawFireflies = (dt: number) => {
+      for (const fly of fireflies) {
+        if (dt > 0) {
+          const wanderAngle =
+            elapsed * 0.45 + fly.driftPhase + Math.sin(elapsed * 0.3 + fly.phase);
+          fly.vx += Math.cos(wanderAngle) * 10 * dt;
+          fly.vy += Math.sin(wanderAngle * 1.1) * 9 * dt;
+
+          const speed = Math.hypot(fly.vx, fly.vy);
+          const maxSpeed = 24;
+          if (speed > maxSpeed) {
+            fly.vx = (fly.vx / speed) * maxSpeed;
+            fly.vy = (fly.vy / speed) * maxSpeed;
+          }
+
+          fly.x += fly.vx * dt;
+          fly.y += fly.vy * dt;
+
+          if (fly.x < -20) fly.x = width + 20;
+          if (fly.x > width + 20) fly.x = -20;
+          if (fly.y < height * 0.08) fly.vy += 12 * dt;
+          if (fly.y > height * 0.96) fly.vy -= 14 * dt;
+        }
+
+        const pulse =
+          0.18 +
+          0.82 * Math.pow((Math.sin(elapsed * fly.pulseSpeed + fly.phase) + 1) / 2, 1.8);
+
+        const glowRadius = fly.radius * (5.2 + pulse * 3.8);
+        const halo = ctx.createRadialGradient(
+          fly.x,
+          fly.y,
+          0,
+          fly.x,
+          fly.y,
+          glowRadius
+        );
+        if (fly.warm) {
+          halo.addColorStop(0, `rgba(254, 249, 195, ${0.9 * pulse})`);
+          halo.addColorStop(0.28, `rgba(250, 204, 21, ${0.42 * pulse})`);
+          halo.addColorStop(1, "rgba(234, 179, 8, 0)");
+        } else {
+          halo.addColorStop(0, `rgba(236, 253, 245, ${0.85 * pulse})`);
+          halo.addColorStop(0.28, `rgba(163, 230, 53, ${0.38 * pulse})`);
+          halo.addColorStop(1, "rgba(132, 204, 22, 0)");
+        }
+
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(fly.x, fly.y, glowRadius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    };
+
+    const renderFrame = (dt: number) => {
+      ctx.clearRect(0, 0, width, height);
+      if (activeBg === "snow") drawSnow(dt);
+      else if (activeBg === "rain") drawRainAndStorm(dt, false);
+      else if (activeBg === "storm") drawRainAndStorm(dt, true);
+      else if (activeBg === "wind") drawWind(dt);
+      else if (activeBg === "fireflies") drawFireflies(dt);
+    };
+
+    resize();
+    renderFrame(0);
+
+    const handleResize = () => {
+      resize();
+      renderFrame(0);
+    };
+    window.addEventListener("resize", handleResize);
+
+    if (reducedMotionQuery.matches) {
+      return () => {
+        window.removeEventListener("resize", handleResize);
+      };
+    }
+
+    const tick = (now: number) => {
+      if (document.visibilityState !== "hidden") {
+        const dt =
+          lastTime === 0 ? 0.016 : Math.min(0.05, (now - lastTime) / 1000);
+        lastTime = now;
+        elapsed += dt;
+        renderFrame(dt);
+      } else {
+        lastTime = now;
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener("resize", handleResize);
+    };
+  }, [activeBg]);
 
   if (activeBg === "off") return null;
 
@@ -181,243 +796,16 @@ export default function AmbientBackground({
         embedded ? "absolute inset-0 z-0" : "fixed inset-0 -z-10"
       }`}
     >
-      {activeBg === "aurora" && (
-        <>
-          <div
-            className="absolute inset-0"
-            style={{
-              background:
-                "linear-gradient(165deg, #06090e 0%, #070d12 45%, #09090b 100%)",
-            }}
-          />
-          <div
-            className="st-ambient-drift-a absolute -left-[18%] -top-[22%] h-[68vh] w-[78vw] max-w-[920px] rounded-full"
-            style={{
-              background:
-                "radial-gradient(circle at center, rgba(16, 185, 129, 0.20) 0%, rgba(20, 184, 166, 0.08) 42%, transparent 72%)",
-            }}
-          />
-          <div
-            className="st-ambient-drift-b absolute -right-[16%] top-[8%] h-[64vh] w-[72vw] max-w-[860px] rounded-full"
-            style={{
-              background:
-                "radial-gradient(circle at center, rgba(99, 102, 241, 0.17) 0%, rgba(56, 189, 248, 0.07) 44%, transparent 72%)",
-            }}
-          />
-          <div
-            className="st-ambient-drift-c absolute -bottom-[24%] left-[18%] h-[62vh] w-[76vw] max-w-[900px] rounded-full"
-            style={{
-              background:
-                "radial-gradient(circle at center, rgba(20, 184, 166, 0.14) 0%, rgba(16, 185, 129, 0.05) 45%, transparent 74%)",
-            }}
-          />
-        </>
-      )}
-
-      {activeBg === "nebula" && (
-        <>
-          <div
-            className="absolute inset-0"
-            style={{
-              background:
-                "linear-gradient(165deg, #080612 0%, #0b0816 50%, #09090b 100%)",
-            }}
-          />
-          <div
-            className="st-ambient-drift-a absolute -left-[14%] -top-[20%] h-[70vh] w-[80vw] max-w-[940px] rounded-full"
-            style={{
-              background:
-                "radial-gradient(circle at center, rgba(168, 85, 247, 0.20) 0%, rgba(139, 92, 246, 0.08) 44%, transparent 72%)",
-            }}
-          />
-          <div
-            className="st-ambient-drift-b absolute -right-[16%] top-[16%] h-[64vh] w-[72vw] max-w-[860px] rounded-full"
-            style={{
-              background:
-                "radial-gradient(circle at center, rgba(59, 130, 246, 0.16) 0%, rgba(99, 102, 241, 0.07) 45%, transparent 73%)",
-            }}
-          />
-          <div
-            className="st-ambient-drift-c absolute -bottom-[22%] left-[22%] h-[58vh] w-[72vw] max-w-[820px] rounded-full"
-            style={{
-              background:
-                "radial-gradient(circle at center, rgba(236, 72, 153, 0.11) 0%, rgba(168, 85, 247, 0.05) 44%, transparent 72%)",
-            }}
-          />
-          {NEBULA_STARS.map((star, idx) => (
-            <span
-              key={idx}
-              className="st-ambient-star absolute rounded-full bg-white"
-              style={
-                {
-                  left: star.left,
-                  top: star.top,
-                  width: `${star.size}px`,
-                  height: `${star.size}px`,
-                  boxShadow: "0 0 8px rgba(216, 180, 254, 0.7)",
-                  "--st-dur": star.dur,
-                  "--st-delay": star.delay,
-                } as React.CSSProperties
-              }
-            />
-          ))}
-        </>
-      )}
-
-      {activeBg === "ocean" && (
-        <>
-          <div
-            className="absolute inset-0"
-            style={{
-              background:
-                "linear-gradient(175deg, #040b14 0%, #061320 48%, #070a10 100%)",
-            }}
-          />
-          <div
-            className="st-ambient-wave absolute -left-[25%] -top-[28%] h-[74vh] w-[150vw] rounded-[46%]"
-            style={{
-              background:
-                "radial-gradient(ellipse at center, rgba(56, 189, 248, 0.17) 0%, rgba(14, 165, 233, 0.06) 46%, transparent 74%)",
-              animationDuration: "24s",
-            }}
-          />
-          <div
-            className="st-ambient-wave absolute -right-[25%] top-[18%] h-[70vh] w-[145vw] rounded-[44%]"
-            style={{
-              background:
-                "radial-gradient(ellipse at center, rgba(20, 184, 166, 0.15) 0%, rgba(6, 182, 212, 0.05) 45%, transparent 74%)",
-              animationDuration: "30s",
-              animationDirection: "reverse",
-            }}
-          />
-          <div
-            className="st-ambient-drift-c absolute -bottom-[26%] left-[12%] h-[60vh] w-[82vw] max-w-[940px] rounded-full"
-            style={{
-              background:
-                "radial-gradient(circle at center, rgba(37, 99, 235, 0.16) 0%, rgba(56, 189, 248, 0.06) 46%, transparent 74%)",
-            }}
-          />
-          {OCEAN_BUBBLES.map((bubble, idx) => (
-            <span
-              key={idx}
-              className="st-ambient-firefly absolute rounded-full bg-cyan-200/80"
-              style={
-                {
-                  left: bubble.left,
-                  top: bubble.top,
-                  width: `${bubble.size}px`,
-                  height: `${bubble.size}px`,
-                  boxShadow: "0 0 10px rgba(56, 189, 248, 0.55)",
-                  "--st-dur": bubble.dur,
-                  "--st-delay": bubble.delay,
-                  "--st-drift": bubble.drift,
-                } as React.CSSProperties
-              }
-            />
-          ))}
-        </>
-      )}
-
-      {activeBg === "ember" && (
-        <>
-          <div
-            className="absolute inset-0"
-            style={{
-              background:
-                "linear-gradient(170deg, #0d0805 0%, #100a07 46%, #09090b 100%)",
-            }}
-          />
-          <div
-            className="st-ambient-drift-a absolute -left-[14%] -top-[18%] h-[66vh] w-[76vw] max-w-[880px] rounded-full"
-            style={{
-              background:
-                "radial-gradient(circle at center, rgba(245, 158, 11, 0.19) 0%, rgba(217, 119, 6, 0.07) 44%, transparent 72%)",
-            }}
-          />
-          <div
-            className="st-ambient-drift-b absolute -right-[14%] top-[22%] h-[62vh] w-[70vw] max-w-[840px] rounded-full"
-            style={{
-              background:
-                "radial-gradient(circle at center, rgba(249, 115, 22, 0.15) 0%, rgba(234, 88, 12, 0.06) 44%, transparent 72%)",
-            }}
-          />
-          <div
-            className="st-ambient-drift-c absolute -bottom-[24%] left-[20%] h-[58vh] w-[76vw] max-w-[900px] rounded-full"
-            style={{
-              background:
-                "radial-gradient(circle at center, rgba(244, 63, 94, 0.10) 0%, rgba(245, 158, 11, 0.04) 45%, transparent 74%)",
-            }}
-          />
-          {EMBER_MOTES.map((mote, idx) => (
-            <span
-              key={idx}
-              className="st-ambient-firefly absolute rounded-full bg-amber-200/85"
-              style={
-                {
-                  left: mote.left,
-                  top: mote.top,
-                  width: `${mote.size}px`,
-                  height: `${mote.size}px`,
-                  boxShadow: "0 0 10px rgba(251, 191, 36, 0.6)",
-                  "--st-dur": mote.dur,
-                  "--st-delay": mote.delay,
-                  "--st-drift": mote.drift,
-                } as React.CSSProperties
-              }
-            />
-          ))}
-        </>
-      )}
-
-      {activeBg === "rain" && (
-        <>
-          <div
-            className="absolute inset-0"
-            style={{
-              background:
-                "linear-gradient(175deg, #070b12 0%, #0b111d 52%, #09090b 100%)",
-            }}
-          />
-          <div
-            className="st-ambient-drift-a absolute -left-[12%] -top-[24%] h-[62vh] w-[82vw] max-w-[940px] rounded-full"
-            style={{
-              background:
-                "radial-gradient(circle at center, rgba(100, 116, 139, 0.19) 0%, rgba(71, 85, 105, 0.07) 44%, transparent 72%)",
-            }}
-          />
-          <div
-            className="st-ambient-drift-b absolute -right-[14%] top-[12%] h-[60vh] w-[72vw] max-w-[840px] rounded-full"
-            style={{
-              background:
-                "radial-gradient(circle at center, rgba(56, 189, 248, 0.11) 0%, rgba(59, 130, 246, 0.05) 44%, transparent 72%)",
-            }}
-          />
-          {RAIN_DROPS.map((drop, idx) => (
-            <span
-              key={idx}
-              className="st-ambient-rain absolute -top-20 w-px rounded-full"
-              style={
-                {
-                  left: drop.left,
-                  height: `${drop.height}px`,
-                  background:
-                    "linear-gradient(to bottom, transparent, rgba(148, 163, 184, 0.72), transparent)",
-                  "--st-dur": drop.dur,
-                  "--st-delay": drop.delay,
-                  "--st-op": drop.opacity,
-                } as React.CSSProperties
-              }
-            />
-          ))}
-        </>
-      )}
-
-      {/* Subtle vignette so center cards & typography stay razor sharp */}
+      <div
+        className="absolute inset-0 transition-opacity duration-500"
+        style={{ background: BACKDROP_GRADIENTS[activeBg] }}
+      />
+      <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
       <div
         className="absolute inset-0"
         style={{
           background:
-            "radial-gradient(ellipse at 50% 42%, transparent 38%, rgba(4, 4, 8, 0.56) 100%)",
+            "radial-gradient(ellipse at 50% 42%, transparent 40%, rgba(4, 5, 10, 0.54) 100%)",
         }}
       />
     </div>

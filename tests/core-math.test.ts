@@ -1054,18 +1054,25 @@ test("session-cache-math merges deltas, updates/deletes locally, and computes de
   );
 });
 
-test("ambient background helpers validate presets, default to aurora, and respect OLED mode", () => {
-  assert.equal(isValidAmbientBackgroundId("aurora"), true);
-  assert.equal(isValidAmbientBackgroundId("off"), true);
+test("ambient background helpers validate nature presets, default to snow, migrate legacy ids, and respect OLED mode", () => {
+  assert.equal(isValidAmbientBackgroundId("snow"), true);
   assert.equal(isValidAmbientBackgroundId("rain"), true);
+  assert.equal(isValidAmbientBackgroundId("storm"), true);
+  assert.equal(isValidAmbientBackgroundId("wind"), true);
+  assert.equal(isValidAmbientBackgroundId("fireflies"), true);
+  assert.equal(isValidAmbientBackgroundId("off"), true);
   assert.equal(isValidAmbientBackgroundId("invalid"), false);
 
   assert.equal(
     resolveAmbientBackgroundId(null, false),
     DEFAULT_AMBIENT_BACKGROUND
   );
-  assert.equal(resolveAmbientBackgroundId("unknown", false), "aurora");
+  assert.equal(resolveAmbientBackgroundId("unknown", false), "snow");
   assert.equal(resolveAmbientBackgroundId("off", false), "off");
-  assert.equal(resolveAmbientBackgroundId("nebula", false), "nebula");
-  assert.equal(resolveAmbientBackgroundId("ocean", true), "off");
+  assert.equal(resolveAmbientBackgroundId("storm", false), "storm");
+  assert.equal(resolveAmbientBackgroundId("aurora", false), "snow");
+  assert.equal(resolveAmbientBackgroundId("ocean", false), "wind");
+  assert.equal(resolveAmbientBackgroundId("nebula", false), "storm");
+  assert.equal(resolveAmbientBackgroundId("ember", false), "fireflies");
+  assert.equal(resolveAmbientBackgroundId("rain", true), "off");
 });

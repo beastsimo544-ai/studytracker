@@ -995,10 +995,10 @@ export default function Navbar() {
               <div className="flex items-center justify-between border-b border-white/[0.08] px-4 py-3">
                 <div>
                   <span className="text-xs font-semibold tracking-wide uppercase text-white/80">
-                    Ambient Backdrop
+                    Nature Backdrop
                   </span>
                   <p className="text-[10px] text-white/45">
-                    Calm animated glow behind every page
+                    Soothing natural effects behind every page
                   </p>
                 </div>
                 <button
