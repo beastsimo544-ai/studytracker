@@ -4652,11 +4652,11 @@ export default function TimerPage() {
 
                 <div className="border-t border-white/10 pt-2">
                   <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
-                    <span className="text-white/55">
-                      Whole Day Goal ({formatReportDuration(dailyGoalSeconds)})
+                    <span className="min-w-0 truncate whitespace-nowrap text-white/55">
+                      Day Goal · {formatReportDuration(dailyGoalSeconds)}
                     </span>
                     <span
-                      className={`shrink-0 font-mono font-medium ${
+                      className={`shrink-0 whitespace-nowrap font-mono font-medium ${
                         isDailyGoalReached
                           ? "text-emerald-300"
                           : "text-white/80"
@@ -4688,31 +4688,26 @@ export default function TimerPage() {
           {checkInBannerMarkup}
 
           {isPomodoroFocusDone && (
-            <div className="mx-auto mb-3 max-w-sm rounded-2xl border border-emerald-400/30 bg-emerald-500/10 p-3 text-center">
-              <p className="text-[11px] font-medium text-emerald-200">
-                🍅 {focusMinutes}m target complete · Total:{" "}
-                <span className="font-mono font-semibold text-white">
-                  {formatTime(seconds)}
-                </span>
-              </p>
-              <div className="mt-2 grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => void launchPomodoroBreak()}
-                  disabled={isSaving}
-                  className="h-9 rounded-xl border border-blue-400/40 bg-blue-500/20 px-2.5 text-xs font-semibold text-blue-100 transition hover:bg-blue-500/30 disabled:opacity-40"
-                >
-                  ☕ Launch {breakMinutes}m Break
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void finishSession()}
-                  disabled={isSaving}
-                  className="h-9 rounded-xl bg-white px-2.5 text-xs font-semibold text-black transition hover:bg-white/90 disabled:opacity-40"
-                >
-                  ✓ Finish &amp; Stats
-                </button>
+            <div className="mx-auto mb-3 flex max-w-sm items-center justify-between gap-3 rounded-2xl border border-emerald-400/25 bg-emerald-500/[0.08] px-3.5 py-2.5 text-left">
+              <div className="min-w-0">
+                <p className="truncate text-xs font-semibold text-emerald-200">
+                  🍅 {focusMinutes}m target done
+                </p>
+                <p className="truncate text-[11px] text-emerald-200/70 tabular-nums">
+                  Extra time running · Total{" "}
+                  <span className="font-mono font-semibold text-white">
+                    {formatTime(seconds)}
+                  </span>
+                </p>
               </div>
+              <button
+                type="button"
+                onClick={() => void launchPomodoroBreak()}
+                disabled={isSaving}
+                className="inline-flex min-h-9 shrink-0 items-center justify-center whitespace-nowrap rounded-xl border border-blue-400/40 bg-blue-500/20 px-3.5 py-1.5 text-xs font-semibold text-blue-100 transition hover:bg-blue-500/30 disabled:opacity-40"
+              >
+                ☕ {breakMinutes}m Break
+              </button>
             </div>
           )}
 
@@ -4761,7 +4756,11 @@ export default function TimerPage() {
                 <button
                   onClick={() => void finishSession()}
                   disabled={seconds === 0 || !selectedSubject || isSaving}
-                  className="h-11 rounded-xl border border-white/15 text-xs font-semibold text-white/90 transition hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-30 sm:text-sm"
+                  className={`h-11 rounded-xl border text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-30 sm:text-sm ${
+                    isPomodoroFocusDone
+                      ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"
+                      : "border-white/15 text-white/90 hover:bg-white/5"
+                  }`}
                 >
                   {isSaving ? "..." : "Finish"}
                 </button>
@@ -5946,7 +5945,7 @@ export default function TimerPage() {
               </div>
               <p className="mt-2 text-[11px] text-white/45 tabular-nums">
                 {isPomodoroFocusDone
-                  ? `🍅 ${focusMinutes}m complete · +${formatTime(pomodoroOvertimeSeconds)} extra time · Total ${formatTime(seconds)}`
+                  ? `🍅 ${focusMinutes}m complete · Total ${formatTime(seconds)}`
                   : activeDirection === "count_up"
                     ? `Goal: ${formatTime(targetPomodoroSeconds)} · ${Math.round(pomodoroProgressPercent)}% complete`
                     : `Session Goal: ${formatTime(targetPomodoroSeconds)} · Elapsed: ${formatTime(seconds)}`}
@@ -6046,13 +6045,13 @@ export default function TimerPage() {
 
           {activeDirection === "count_down" &&
             (timerMode === "pomodoro" || isSubjectCountdownPriority) && (
-              <div className="mx-auto mt-3 max-w-xs rounded-xl border border-white/10 bg-[#09090b]/80 px-3 py-2 text-left">
+              <div className="mx-auto mt-3 max-w-sm rounded-xl border border-white/10 bg-[#09090b]/80 px-3 py-2 text-left">
                 <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
-                  <span className="text-white/60">
-                    Whole Day Goal · {formatReportDuration(dailyGoalSeconds)}
+                  <span className="min-w-0 truncate whitespace-nowrap text-white/60">
+                    Day Goal · {formatReportDuration(dailyGoalSeconds)}
                   </span>
                   <span
-                    className={`font-mono font-medium ${
+                    className={`shrink-0 whitespace-nowrap font-mono font-medium ${
                       isDailyGoalReached ? "text-emerald-300" : "text-white/85"
                     }`}
                   >
@@ -6099,34 +6098,26 @@ export default function TimerPage() {
         {checkInBannerMarkup}
 
         {isPomodoroFocusDone && (
-          <div className="mx-auto mb-3 max-w-lg rounded-2xl border border-emerald-400/30 bg-emerald-500/10 px-3.5 py-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-medium text-emerald-200">
-                🍅 {focusMinutes}m done · Counting extra time (
-                <strong className="font-mono text-white">
+          <div className="mx-auto mb-3 flex max-w-lg items-center justify-between gap-3 rounded-2xl border border-emerald-400/25 bg-emerald-500/[0.08] px-3.5 py-2.5">
+            <div className="min-w-0">
+              <p className="truncate text-xs font-semibold text-emerald-200">
+                🍅 {focusMinutes}m target done
+              </p>
+              <p className="truncate text-[11px] text-emerald-200/70 tabular-nums">
+                Extra time running · Total{" "}
+                <span className="font-mono font-semibold text-white">
                   {formatTime(seconds)}
-                </strong>
-                )
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void launchPomodoroBreak()}
-                  disabled={isSaving}
-                  className="h-8 rounded-xl border border-blue-400/40 bg-blue-500/20 px-3 text-xs font-semibold text-blue-100 transition hover:bg-blue-500/30 disabled:opacity-40"
-                >
-                  ☕ Launch {breakMinutes}m Break
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void finishSession()}
-                  disabled={isSaving}
-                  className="h-8 rounded-xl bg-white px-3 text-xs font-semibold text-black transition hover:bg-white/90 disabled:opacity-40"
-                >
-                  ✓ Finish &amp; Stats
-                </button>
-              </div>
+                </span>
+              </p>
             </div>
+            <button
+              type="button"
+              onClick={() => void launchPomodoroBreak()}
+              disabled={isSaving}
+              className="inline-flex min-h-9 shrink-0 items-center justify-center whitespace-nowrap rounded-xl border border-blue-400/40 bg-blue-500/20 px-3.5 py-1.5 text-xs font-semibold text-blue-100 transition hover:bg-blue-500/30 disabled:opacity-40"
+            >
+              ☕ {breakMinutes}m Break
+            </button>
           </div>
         )}
 
@@ -6204,7 +6195,11 @@ export default function TimerPage() {
             <button
               onClick={() => void finishSession()}
               disabled={seconds === 0 || !selectedSubject || isSaving}
-              className="h-10 rounded-full border border-white/[0.1] text-xs font-semibold text-white/90 transition hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-30 sm:h-11 sm:rounded-xl sm:border-white/15 sm:text-sm"
+              className={`h-10 rounded-full border text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-30 sm:h-11 sm:rounded-xl sm:text-sm ${
+                isPomodoroFocusDone
+                  ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"
+                  : "border-white/[0.1] text-white/90 hover:bg-white/5 sm:border-white/15"
+              }`}
             >
               {isSaving ? "Saving..." : "Finish"}
             </button>

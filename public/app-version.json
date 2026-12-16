@@ -1,8 +1,8 @@
 {
-  "version": "2.2.20",
-  "buildCode": 56,
+  "version": "2.2.21",
+  "buildCode": 57,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Added native Android live lock-screen & status-bar timer notification displaying live ticking timer, subject, and goal progress.",
-  "releasedAt": "2026-12-16T19:55:00Z"
+  "notes": "Fixed mobile Timer overtime UI layout: cleaner single-line overtime status and Day Goal row, overflow-free Pomodoro Break banner, and highlighted Finish button.",
+  "releasedAt": "2026-12-16T21:15:00Z"
 }
