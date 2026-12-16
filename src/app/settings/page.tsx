@@ -37,6 +37,13 @@ import {
   exportStudyCalendarIcs,
   type CalendarExamItem,
 } from "@/lib/calendar-export";
+import { useAmbientBackground } from "@/components/ambient-background";
+import {
+  AMBIENT_BACKGROUNDS,
+  AMBIENT_BACKGROUND_UPDATED_EVENT,
+  saveAndApplyAmbientBackground,
+  toggleAmbientBackground,
+} from "@/lib/ambient-background";
 import {
   PRO_ACCENT_THEMES,
   loadOledMode,
@@ -214,6 +221,7 @@ export default function SettingsPage() {
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [isPro, setIsPro] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
+  const ambientBg = useAmbientBackground();
   const [accentTheme, setAccentTheme] = useState<ProAccentThemeId>("emerald");
   const [oledMode, setOledMode] = useState(false);
   const [syncMeta, setSyncMeta] = useState<{
@@ -620,8 +628,17 @@ export default function SettingsPage() {
     const handlePrivacySync = () => {
       setPrivacyPrefs((prev) => (userId ? loadPrivacyPrefs(userId) : prev));
     };
+    const handleAppearanceSync = () => {
+      setAccentTheme(loadSavedProTheme());
+      setOledMode(loadOledMode());
+    };
     window.addEventListener(PRIVACY_PREFS_UPDATED_EVENT, handlePrivacySync);
     window.addEventListener(CLOUD_PREFS_HYDRATED_EVENT, handlePrivacySync);
+    window.addEventListener(CLOUD_PREFS_HYDRATED_EVENT, handleAppearanceSync);
+    window.addEventListener(
+      AMBIENT_BACKGROUND_UPDATED_EVENT,
+      handleAppearanceSync
+    );
 
     const {
       data: { subscription },
@@ -646,6 +663,14 @@ export default function SettingsPage() {
       );
       window.removeEventListener(PRIVACY_PREFS_UPDATED_EVENT, handlePrivacySync);
       window.removeEventListener(CLOUD_PREFS_HYDRATED_EVENT, handlePrivacySync);
+      window.removeEventListener(
+        CLOUD_PREFS_HYDRATED_EVENT,
+        handleAppearanceSync
+      );
+      window.removeEventListener(
+        AMBIENT_BACKGROUND_UPDATED_EVENT,
+        handleAppearanceSync
+      );
       window.removeEventListener(BILLING_UPDATED_EVENT, handleBillingUpdated);
     };
   }, [router, toast, userId, refreshSyncMeta]);
@@ -1785,6 +1810,85 @@ export default function SettingsPage() {
               </button>
             );
           })}
+        </div>
+
+        {/* SOOTHING ANIMATED PAGE BACKGROUND */}
+        <div className="mt-5 border-t border-white/[0.07] pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold text-white">
+                Soothing Page Background
+              </h3>
+              <p className="mt-0.5 text-xs text-white/50">
+                Calm animated ambient backdrop behind every page — free for everyone.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={ambientBg !== "off"}
+              onClick={() => {
+                const next = toggleAmbientBackground();
+                setOledMode(loadOledMode());
+                triggerHaptic("light");
+                toast.success(
+                  next === "off"
+                    ? "Ambient background turned off"
+                    : "Ambient background enabled"
+                );
+              }}
+              className={`inline-flex h-8 shrink-0 items-center gap-2 rounded-xl border px-3 text-xs font-semibold transition ${
+                ambientBg !== "off"
+                  ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                  : "border-white/15 bg-[#111113] text-white/60 hover:text-white"
+              }`}
+            >
+              <span>{ambientBg !== "off" ? "On" : "Off"}</span>
+            </button>
+          </div>
+
+          <div className="mt-3 grid gap-2 sm:grid-cols-5">
+            {AMBIENT_BACKGROUNDS.map((preset) => {
+              const isSelected = ambientBg === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => {
+                    saveAndApplyAmbientBackground(preset.id);
+                    setOledMode(false);
+                    triggerHaptic("light");
+                    toast.success(`${preset.name} background applied`);
+                  }}
+                  className={`flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition sm:flex-col sm:items-start ${
+                    isSelected
+                      ? "border-emerald-400/50 bg-white/[0.08]"
+                      : "border-white/10 bg-[#09090b] hover:border-white/25"
+                  }`}
+                >
+                  <div className="flex w-full items-center justify-between gap-1.5">
+                    <span
+                      className="h-5 w-10 shrink-0 rounded-full ring-1 ring-white/20"
+                      style={{ background: preset.previewGradient }}
+                    />
+                    {isSelected && (
+                      <span className="rounded-full bg-emerald-400 px-1.5 py-0.5 text-[9px] font-bold text-black">
+                        Active
+                      </span>
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-semibold text-white">
+                      {preset.emoji} {preset.name}
+                    </p>
+                    <p className="truncate text-[10px] text-white/45">
+                      {preset.description}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* PURE OLED BLACK & PUBLIC PROFILE SHARING */}

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { STUDY_TIMER_UPDATED_EVENT } from "@/lib/ui-events";
+import AmbientBackground from "@/components/ambient-background";
 import { useNotifications } from "@/components/notification-provider";
 
 const LiveStudyingFriendsCard = dynamic(
@@ -4352,8 +4353,9 @@ export default function TimerPage() {
     }
 
     return (
-      <main className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#09090b] px-5">
-        <div className="fixed right-5 top-[max(1.25rem,env(safe-area-inset-top))] flex items-center gap-2">
+      <main className="fixed inset-0 z-50 flex flex-col items-center justify-center overflow-hidden bg-[#09090b] px-5">
+        <AmbientBackground embedded />
+        <div className="fixed right-5 top-[max(1.25rem,env(safe-area-inset-top))] z-20 flex items-center gap-2">
           <button
             type="button"
             role="switch"
@@ -4391,7 +4393,7 @@ export default function TimerPage() {
           </button>
         </div>
 
-        <div className="w-full max-w-md text-center">
+        <div className="relative z-10 w-full max-w-md text-center">
           {hasSessionProgress ? (
             <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-[#111113] px-3.5 py-1.5">
               <span

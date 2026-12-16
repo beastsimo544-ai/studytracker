@@ -1,3 +1,8 @@
+import {
+  AMBIENT_BACKGROUND_UPDATED_EVENT,
+  applyAmbientBackgroundToDocument,
+  loadAmbientBackground,
+} from "@/lib/ambient-background";
 import { BREAK_LOGS_UPDATED_EVENT } from "@/lib/break-tracker";
 import { EXAM_ARCHIVE_UPDATED_EVENT } from "@/lib/exam-archive";
 import { EXAM_SYLLABUS_UPDATED_EVENT } from "@/lib/exam-syllabus";
@@ -41,6 +46,8 @@ const PER_USER_PREFIXES = [
 
 const GLOBAL_SYNC_KEYS = [
   "studytracker_oled_mode_v1",
+  "studytracker_ambient_bg_v1",
+  "studytracker_ambient_bg_last_v1",
   "studytracker_pro_accent_theme_v1",
   "studyNotificationPrefs",
 ] as const;
@@ -155,6 +162,8 @@ function dispatchPreferenceHydratedEvents() {
 
   const savedOled = window.localStorage.getItem("studytracker_oled_mode_v1");
   applyOledModeToDocument(savedOled === "1");
+  applyAmbientBackgroundToDocument(loadAmbientBackground());
+  window.dispatchEvent(new CustomEvent(AMBIENT_BACKGROUND_UPDATED_EVENT));
   const savedTheme = window.localStorage.getItem(
     "studytracker_pro_accent_theme_v1"
   );

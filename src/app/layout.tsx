@@ -1,3 +1,4 @@
+import AmbientBackground from "@/components/ambient-background";
 import FreeTrialPopupModal from "@/components/free-trial-popup-modal";
 import IosInstallBanner from "@/components/ios-install-banner";
 import Navbar from "@/components/navbar";
@@ -141,11 +142,12 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <meta name="mobile-web-app-capable" content="yes" />
         <script
           dangerouslySetInnerHTML={{
-            __html: `(function(){try{var d=document.documentElement;if(localStorage.getItem("studytracker_oled_mode_v1")==="1"){d.dataset.oled="1";}var t=localStorage.getItem("studytracker_pro_accent_theme_v1");var m={sky:["#38bdf8","rgba(56,189,248,0.16)","rgba(56,189,248,0.38)"],violet:["#a855f7","rgba(168,85,247,0.17)","rgba(168,85,247,0.38)"],amber:["#f59e0b","rgba(245,158,11,0.16)","rgba(245,158,11,0.38)"],rose:["#f43f5e","rgba(244,63,94,0.16)","rgba(244,63,94,0.38)"]};if(t&&m[t]){d.dataset.accentTheme=t;d.style.setProperty("--st-accent",m[t][0]);d.style.setProperty("--st-accent-glow",m[t][1]);d.style.setProperty("--st-accent-border",m[t][2]);}}catch(e){}})();`,
+            __html: `(function(){try{var d=document.documentElement;var oled=localStorage.getItem("studytracker_oled_mode_v1")==="1";if(oled){d.dataset.oled="1";d.dataset.ambientBg="off";}else{var ab=localStorage.getItem("studytracker_ambient_bg_v1");d.dataset.ambientBg=/^(off|aurora|nebula|ocean|ember|rain)$/.test(ab||"")?ab:"aurora";}var t=localStorage.getItem("studytracker_pro_accent_theme_v1");var m={sky:["#38bdf8","rgba(56,189,248,0.16)","rgba(56,189,248,0.38)"],violet:["#a855f7","rgba(168,85,247,0.17)","rgba(168,85,247,0.38)"],amber:["#f59e0b","rgba(245,158,11,0.16)","rgba(245,158,11,0.38)"],rose:["#f43f5e","rgba(244,63,94,0.16)","rgba(244,63,94,0.38)"]};if(t&&m[t]){d.dataset.accentTheme=t;d.style.setProperty("--st-accent",m[t][0]);d.style.setProperty("--st-accent-glow",m[t][1]);d.style.setProperty("--st-accent-border",m[t][2]);}}catch(e){}})();`,
           }}
         />
       </head>
-      <body className="flex min-h-dvh flex-col bg-[#09090b] pb-[calc(4rem+max(0.5rem,env(safe-area-inset-bottom)))] text-[#f4f4f5] md:pb-0">
+      <body className="flex min-h-dvh flex-col pb-[calc(4rem+max(0.5rem,env(safe-area-inset-bottom)))] text-[#f4f4f5] md:pb-0">
+        <AmbientBackground />
         <NotificationProvider>
           <Navbar />
           {children}

@@ -6,7 +6,13 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { useAmbientBackground } from "@/components/ambient-background";
 import { useNotifications } from "@/components/notification-provider";
+import {
+  AMBIENT_BACKGROUNDS,
+  saveAndApplyAmbientBackground,
+  toggleAmbientBackground,
+} from "@/lib/ambient-background";
 import { triggerHaptic } from "@/lib/haptics-audio";
 import {
   getOfflineQueueCount,
@@ -58,7 +64,9 @@ export default function Navbar() {
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [effectId, setEffectId] = useState<ProfileEffectId | null>(null);
   const [displayName, setDisplayName] = useState<string>("?");
+  const ambientBg = useAmbientBackground();
   const [bellOpen, setBellOpen] = useState(false);
+  const [ambientOpen, setAmbientOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [isOnline, setIsOnline] = useState(true);
@@ -92,6 +100,7 @@ export default function Navbar() {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
         setBellOpen(false);
+        setAmbientOpen(false);
         setCommandOpen((prev) => !prev);
       }
     };
@@ -210,6 +219,7 @@ export default function Navbar() {
 
     const handleOpenFeedback = () => {
       setBellOpen(false);
+      setAmbientOpen(false);
       setFeedbackOpen(true);
     };
     window.addEventListener("open-studytracker-feedback", handleOpenFeedback);
@@ -223,7 +233,7 @@ export default function Navbar() {
   }, []);
 
   useEffect(() => {
-    if (!bellOpen) return;
+    if (!bellOpen && !ambientOpen) return;
 
     const handleOutsideClick = (e: MouseEvent) => {
       if (
@@ -231,15 +241,28 @@ export default function Navbar() {
         !bellContainerRef.current.contains(e.target as Node)
       ) {
         setBellOpen(false);
+        setAmbientOpen(false);
+      }
+    };
+
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setBellOpen(false);
+        setAmbientOpen(false);
       }
     };
 
     document.addEventListener("mousedown", handleOutsideClick);
-    return () => document.removeEventListener("mousedown", handleOutsideClick);
-  }, [bellOpen]);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("mousedown", handleOutsideClick);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [bellOpen, ambientOpen]);
 
   const handleLogout = async () => {
     setBellOpen(false);
+    setAmbientOpen(false);
     try {
       for (let i = sessionStorage.length - 1; i >= 0; i -= 1) {
         const key = sessionStorage.key(i);
@@ -483,6 +506,7 @@ export default function Navbar() {
       type="button"
       onClick={() => {
         setBellOpen(false);
+        setAmbientOpen(false);
         setFeedbackOpen(true);
       }}
       aria-label="Report a bug or give feedback"
@@ -595,10 +619,53 @@ export default function Navbar() {
     </button>
   );
 
+  const isAmbientOn = ambientBg !== "off";
+
+  const renderAmbientButton = () => (
+    <button
+      type="button"
+      onClick={() => {
+        setBellOpen(false);
+        setAmbientOpen((prev) => !prev);
+      }}
+      aria-label="Toggle or choose soothing ambient background"
+      aria-expanded={ambientOpen}
+      title={
+        isAmbientOn
+          ? "Ambient backdrop is On — click to customize or turn off"
+          : "Ambient backdrop is Off — click to turn on"
+      }
+      className={`relative flex h-7 w-7 items-center justify-center rounded-full border transition md:h-8 md:w-8 ${
+        isAmbientOn
+          ? "border-emerald-400/35 bg-emerald-500/12 text-emerald-300 hover:bg-emerald-500/20"
+          : "border-white/[0.08] bg-white/[0.03] text-white/55 hover:bg-white/[0.08] hover:text-white"
+      }`}
+    >
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+        className="h-3.5 w-3.5 md:h-4 md:w-4"
+      >
+        <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z" />
+      </svg>
+      {isAmbientOn && (
+        <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-emerald-400 ring-2 ring-[#09090b]" />
+      )}
+    </button>
+  );
+
   const renderBellButton = () => (
     <button
       type="button"
-      onClick={() => setBellOpen((prev) => !prev)}
+      onClick={() => {
+        setAmbientOpen(false);
+        setBellOpen((prev) => !prev);
+      }}
       aria-label="Notifications"
       className={`relative flex h-7 w-7 items-center justify-center rounded-full border border-white/[0.08] bg-white/[0.03] transition hover:bg-white/[0.08] hover:text-white md:h-8 md:w-8 ${
         allNotificationsMuted ? "text-white/40" : "text-white/80"
@@ -684,6 +751,7 @@ export default function Navbar() {
             )}
             {renderOfflineStatusPill(false)}
             {renderMuteToggleButton(false)}
+            {renderAmbientButton()}
             {renderFeedbackButton()}
             {isLoggedIn ? (
               <>
@@ -739,6 +807,7 @@ export default function Navbar() {
             {renderOfflineStatusPill(true)}
             {!isNativeApp && !isLoggedIn && (
               <>
+                {renderAmbientButton()}
                 <Link
                   href="/pricing"
                   className={`flex h-8 items-center rounded-full border px-3 text-xs font-medium transition ${
@@ -776,6 +845,7 @@ export default function Navbar() {
                   <span>Invite</span>
                 </Link>
 
+                {renderAmbientButton()}
                 {renderBellButton()}
 
                 <Link
@@ -916,6 +986,90 @@ export default function Navbar() {
                   Settings →
                 </Link>
               </div>
+            </div>
+          )}
+
+          {/* Ambient Background Quick Switcher */}
+          {ambientOpen && (
+            <div className="absolute right-4 top-full z-50 mt-2 w-[calc(100vw-2rem)] max-w-xs overflow-hidden rounded-2xl border border-white/12 bg-[#111113]/95 shadow-2xl backdrop-blur-xl sm:right-6">
+              <div className="flex items-center justify-between border-b border-white/[0.08] px-4 py-3">
+                <div>
+                  <span className="text-xs font-semibold tracking-wide uppercase text-white/80">
+                    Ambient Backdrop
+                  </span>
+                  <p className="text-[10px] text-white/45">
+                    Calm animated glow behind every page
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={isAmbientOn}
+                  onClick={() => {
+                    triggerHaptic("light");
+                    toggleAmbientBackground();
+                  }}
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                    isAmbientOn
+                      ? "bg-emerald-400 text-black hover:bg-emerald-300"
+                      : "border border-white/15 bg-white/[0.04] text-white/65 hover:text-white"
+                  }`}
+                >
+                  {isAmbientOn ? "On" : "Off"}
+                </button>
+              </div>
+
+              <div className="space-y-1 p-2">
+                {AMBIENT_BACKGROUNDS.map((preset) => {
+                  const selected = ambientBg === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic("light");
+                        saveAndApplyAmbientBackground(preset.id);
+                      }}
+                      className={`flex w-full items-center gap-2.5 rounded-xl border px-2.5 py-2 text-left transition ${
+                        selected
+                          ? "border-emerald-400/40 bg-white/[0.08]"
+                          : "border-transparent hover:border-white/10 hover:bg-white/[0.04]"
+                      }`}
+                    >
+                      <span
+                        className="h-6 w-6 shrink-0 rounded-lg ring-1 ring-white/15"
+                        style={{ background: preset.previewGradient }}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-semibold text-white">
+                          {preset.emoji} {preset.name}
+                        </p>
+                        <p className="truncate text-[10px] text-white/45">
+                          {preset.description}
+                        </p>
+                      </div>
+                      {selected && (
+                        <span className="shrink-0 rounded-full bg-emerald-400 px-1.5 py-0.5 text-[9px] font-bold text-black">
+                          On
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {isLoggedIn && (
+                <div className="flex items-center justify-between border-t border-white/[0.08] bg-black/40 px-4 py-2 text-[11px] text-white/50">
+                  <span>{isAmbientOn ? "OLED Black paused" : "Pure Dark / OLED"}</span>
+                  <Link
+                    href="/settings"
+                    onClick={() => setAmbientOpen(false)}
+                    className="font-medium text-white/75 hover:text-white"
+                  >
+                    Appearance →
+                  </Link>
+                </div>
+              )}
             </div>
           )}
         </nav>

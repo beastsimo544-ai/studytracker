@@ -99,6 +99,10 @@ export function saveAndApplyOledMode(enabled: boolean): void {
       // Ignore storage quota errors
     }
     applyOledModeToDocument(enabled);
+    if (typeof document !== "undefined" && enabled) {
+      document.documentElement.dataset.ambientBg = "off";
+    }
+    window.dispatchEvent(new CustomEvent("studytracker:ambient-bg-updated"));
     notifyLocalPrefChanged();
   }
 }

@@ -84,6 +84,11 @@ import {
   mergeDeltaSessions,
   shouldRunFullResync,
 } from "../src/lib/session-cache-math.ts";
+import {
+  DEFAULT_AMBIENT_BACKGROUND,
+  isValidAmbientBackgroundId,
+  resolveAmbientBackgroundId,
+} from "../src/lib/ambient-background-math.ts";
 
 test("country helpers normalize ISO codes, build flags, and reject placeholders", () => {
   assert.equal(normalizeCountryCode(" ma "), "MA");
@@ -1047,4 +1052,20 @@ test("session-cache-math merges deltas, updates/deletes locally, and computes de
     deleted.map((s) => s.id),
     [3]
   );
+});
+
+test("ambient background helpers validate presets, default to aurora, and respect OLED mode", () => {
+  assert.equal(isValidAmbientBackgroundId("aurora"), true);
+  assert.equal(isValidAmbientBackgroundId("off"), true);
+  assert.equal(isValidAmbientBackgroundId("rain"), true);
+  assert.equal(isValidAmbientBackgroundId("invalid"), false);
+
+  assert.equal(
+    resolveAmbientBackgroundId(null, false),
+    DEFAULT_AMBIENT_BACKGROUND
+  );
+  assert.equal(resolveAmbientBackgroundId("unknown", false), "aurora");
+  assert.equal(resolveAmbientBackgroundId("off", false), "off");
+  assert.equal(resolveAmbientBackgroundId("nebula", false), "nebula");
+  assert.equal(resolveAmbientBackgroundId("ocean", true), "off");
 });
