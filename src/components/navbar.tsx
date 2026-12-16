@@ -597,7 +597,7 @@ export default function Navbar() {
         </span>
       ) : (
         <>
-          <span className="hidden text-[11px] font-medium lg:inline">
+          <span className="hidden text-[11px] font-medium 2xl:inline">
             {allNotificationsMuted ? "Notifs Off" : "Notifs"}
           </span>
           <span
@@ -686,12 +686,12 @@ export default function Navbar() {
       <header className="sticky top-0 z-40 border-b border-white/[0.05] bg-[#09090b]/82 pt-[env(safe-area-inset-top)] backdrop-blur-2xl">
         <nav
           ref={bellContainerRef}
-          className="relative mx-auto flex h-12 max-w-6xl items-center justify-between px-3.5 sm:px-6 md:h-16"
+          className="relative mx-auto flex h-12 max-w-7xl items-center justify-between gap-2 px-3.5 sm:px-6 md:h-16 xl:gap-3"
         >
           {/* Brand Logo */}
           <Link
             href={isNativeApp && isLoggedIn ? "/dashboard" : "/"}
-            className="flex items-center gap-2 text-[15px] font-semibold tracking-tight md:text-lg md:font-bold"
+            className="flex shrink-0 items-center gap-2 whitespace-nowrap text-[15px] font-semibold tracking-tight md:text-lg md:font-bold"
           >
             <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-500/30 md:h-7 md:w-7">
               <svg
@@ -712,7 +712,7 @@ export default function Navbar() {
           </Link>
 
           {/* Desktop Center Pill Navigation */}
-          <div className="hidden items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.03] p-1 md:flex">
+          <div className="hidden items-center gap-0.5 rounded-full border border-white/[0.08] bg-white/[0.03] p-1 md:flex lg:gap-1">
             {desktopLinks.map((link) => {
               const active = isActive(link.href);
               const isInviteLink = link.href === "/invite";
@@ -720,7 +720,7 @@ export default function Navbar() {
                 <Link
                   key={link.href}
                   href={link.href}
-                  className={`whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs font-medium transition lg:px-3.5 ${
+                  className={`whitespace-nowrap rounded-full px-2 py-1.5 text-[11px] font-medium transition lg:px-2.5 lg:text-xs xl:px-3 ${
                     active
                       ? "bg-white text-black shadow-sm"
                       : isInviteLink
@@ -735,15 +735,15 @@ export default function Navbar() {
           </div>
 
           {/* Desktop Right Actions */}
-          <div className="hidden shrink-0 items-center gap-2 md:flex lg:gap-2.5">
+          <div className="hidden shrink-0 items-center gap-1.5 md:flex xl:gap-2">
             {isLoggedIn && (
               <button
                 type="button"
                 onClick={() => setCommandOpen(true)}
                 title="Quick Command Palette (Ctrl/Cmd + K)"
-                className="hidden h-8 shrink-0 items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.03] px-2.5 text-[11px] font-medium text-white/65 transition hover:border-white/25 hover:text-white xl:inline-flex"
+                className="hidden h-8 shrink-0 items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.03] px-2 text-[11px] font-medium text-white/65 transition hover:border-white/25 hover:text-white xl:inline-flex 2xl:px-2.5"
               >
-                <span>Jump</span>
+                <span className="hidden 2xl:inline">Jump</span>
                 <kbd className="rounded border border-white/15 bg-black/50 px-1 py-0.5 font-mono text-[9px] text-white/55">
                   ⌘K
                 </kbd>
@@ -773,12 +773,12 @@ export default function Navbar() {
                     effectId={effectId}
                     className="!h-5 !w-5 !text-[10px]"
                   />
-                  <span className="hidden lg:inline">Settings</span>
+                  <span className="hidden xl:inline">Settings</span>
                 </Link>
 
                 <button
                   onClick={handleLogout}
-                  className="h-8 shrink-0 whitespace-nowrap rounded-full border border-white/12 px-3.5 text-xs font-medium text-white/70 transition hover:border-white/25 hover:text-white"
+                  className="h-8 shrink-0 whitespace-nowrap rounded-full border border-white/12 px-3 text-xs font-medium text-white/70 transition hover:border-white/25 hover:text-white"
                 >
                   Sign Out
                 </button>

@@ -1,8 +1,8 @@
 {
-  "version": "2.2.22",
-  "buildCode": 58,
+  "version": "2.2.23",
+  "buildCode": 59,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Added soothing canvas-rendered Nature Backgrounds (Winter Snow, Night Rain, Lightning Storm, Night Breeze & Forest Fireflies) across all pages and Focus Mode with quick On/Off switching.",
-  "releasedAt": "2026-12-16T23:10:00Z"
+  "notes": "Fixed desktop Navbar spacing/right-edge clipping, Settings preset card text containment, and Focus Mode z-index stacking above the Nature Background.",
+  "releasedAt": "2026-12-16T23:25:00Z"
 }

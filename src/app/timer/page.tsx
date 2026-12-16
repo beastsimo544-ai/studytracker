@@ -4597,7 +4597,7 @@ export default function TimerPage() {
             )}
 
             {activeDirection === "count_down" && (
-              <div className="mt-1.5 w-full max-w-xs space-y-2 rounded-2xl border border-white/10 bg-[#111113]/90 px-3.5 py-2.5 text-left">
+              <div className="mx-auto mt-1.5 w-full max-w-sm space-y-2 rounded-2xl border border-white/10 bg-[#111113]/90 px-3.5 py-2.5 text-left">
                 {timerMode === "pomodoro" ? (
                   <>
                     <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
@@ -4625,7 +4625,7 @@ export default function TimerPage() {
                   <>
                     <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
                       <span className="truncate font-medium text-white/85">
-                        {selectedSubject} Goal
+                        {selectedSubject}
                       </span>
                       <span className="shrink-0 font-mono text-white/60">
                         {isSubjectGoalReached
@@ -4788,9 +4788,11 @@ export default function TimerPage() {
           </>
           )}
         </div>
-        <LiveStudyingFriendsCard userId={currentUserId} variant="minimal" />
-        <div className="mx-auto mt-3 w-full max-w-md">
-          <FocusSoundscapeBar userId={currentUserId} compact />
+        <div className="relative z-10 w-full max-w-md">
+          <LiveStudyingFriendsCard userId={currentUserId} variant="minimal" />
+          <div className="mx-auto mt-3 w-full max-w-md">
+            <FocusSoundscapeBar userId={currentUserId} compact />
+          </div>
         </div>
         {resetConfirmModal}
         {sessionGuardModalMarkup}

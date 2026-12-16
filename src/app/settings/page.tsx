@@ -1759,7 +1759,7 @@ export default function SettingsPage() {
           )}
         </div>
 
-        <div className="mt-3.5 grid gap-2 sm:grid-cols-5">
+        <div className="mt-3.5 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
           {PRO_ACCENT_THEMES.map((theme) => {
             const isSelected = accentTheme === theme.id;
             const locked = theme.proOnly && !isPro;
@@ -1780,7 +1780,7 @@ export default function SettingsPage() {
                   saveAndApplyProTheme(theme.id);
                   toast.success(`${theme.name} theme applied!`);
                 }}
-                className={`flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition sm:flex-col sm:items-start ${
+                className={`flex min-w-0 items-center gap-2.5 overflow-hidden rounded-xl border p-2.5 text-left transition sm:flex-col sm:items-start ${
                   isSelected
                     ? "border-white/45 bg-white/[0.08]"
                     : "border-white/10 bg-[#09090b] hover:border-white/25"
@@ -1799,11 +1799,11 @@ export default function SettingsPage() {
                     <ProBadge size="xs" />
                   ) : null}
                 </div>
-                <div className="min-w-0">
+                <div className="w-full min-w-0">
                   <p className="truncate text-xs font-semibold text-white">
                     {theme.name}
                   </p>
-                  <p className="truncate text-[10px] text-white/45">
+                  <p className="mt-0.5 line-clamp-2 whitespace-normal text-[10px] leading-snug text-white/45">
                     {theme.description}
                   </p>
                 </div>
@@ -1847,7 +1847,7 @@ export default function SettingsPage() {
             </button>
           </div>
 
-          <div className="mt-3 grid gap-2 sm:grid-cols-5">
+          <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
             {AMBIENT_BACKGROUNDS.map((preset) => {
               const isSelected = ambientBg === preset.id;
               return (
@@ -1860,7 +1860,7 @@ export default function SettingsPage() {
                     triggerHaptic("light");
                     toast.success(`${preset.name} background applied`);
                   }}
-                  className={`flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition sm:flex-col sm:items-start ${
+                  className={`flex min-w-0 items-center gap-2.5 overflow-hidden rounded-xl border p-2.5 text-left transition sm:flex-col sm:items-start ${
                     isSelected
                       ? "border-emerald-400/50 bg-white/[0.08]"
                       : "border-white/10 bg-[#09090b] hover:border-white/25"
@@ -1877,11 +1877,11 @@ export default function SettingsPage() {
                       </span>
                     )}
                   </div>
-                  <div className="min-w-0">
+                  <div className="w-full min-w-0">
                     <p className="truncate text-xs font-semibold text-white">
                       {preset.emoji} {preset.name}
                     </p>
-                    <p className="truncate text-[10px] text-white/45">
+                    <p className="mt-0.5 line-clamp-2 whitespace-normal text-[10px] leading-snug text-white/50">
                       {preset.description}
                     </p>
                   </div>
