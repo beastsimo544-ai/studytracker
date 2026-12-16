@@ -233,3 +233,39 @@ export function playSubtleCue(cue: SoundCueType): void {
 export function playCompletionChime(): void {
   playSubtleCue("complete");
 }
+
+/**
+ * Plays a clear, dual-phrase bell chime for Pomodoro focus/break completion
+ * so users immediately hear when 00:00 is reached even across the room.
+ */
+export function playPomodoroAlarmChime(
+  phase: "focus" | "break" = "focus"
+): void {
+  if (typeof window === "undefined") return;
+  if (!loadSoundCuesEnabled()) return;
+
+  runWithAudioContext((ctx) => {
+    const notes =
+      phase === "focus"
+        ? [523.25, 659.25, 783.99, 1046.5] // C5 -> E5 -> G5 -> C6
+        : [659.25, 830.61, 987.77, 1318.51]; // E5 -> G#5 -> B5 -> E6
+
+    [0, 0.95].forEach((phraseOffset) => {
+      notes.forEach((freq, idx) => {
+        const at = phraseOffset + idx * 0.14;
+        scheduleTone(ctx, freq, at, 0.42, 0.42, "triangle");
+        scheduleTone(ctx, freq * 2, at, 0.24, 0.16, "sine");
+      });
+    });
+  });
+
+  if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+    if (loadHapticsEnabled()) {
+      try {
+        navigator.vibrate([30, 60, 30, 60, 45]);
+      } catch {
+        // Ignore vibration permission/support failures
+      }
+    }
+  }
+}

@@ -128,9 +128,21 @@ export default function FloatingMiniTimer() {
       : timerState?.timerMode === "target"
         ? (timerState.targetMinutes || 60) * 60
         : 0;
+  const isPomodoroOvertime =
+    timerState?.timerMode === "pomodoro" &&
+    !isBreakPhase &&
+    targetSeconds > 0 &&
+    elapsedSeconds >= targetSeconds;
+  const pomodoroOvertimeSeconds = isPomodoroOvertime
+    ? elapsedSeconds - targetSeconds
+    : 0;
   const displaySeconds =
     timerState?.timerMode === "pomodoro"
-      ? Math.max(0, targetSeconds - elapsedSeconds)
+      ? isBreakPhase
+        ? Math.max(0, targetSeconds - elapsedSeconds)
+        : isPomodoroOvertime
+          ? pomodoroOvertimeSeconds
+          : Math.max(0, targetSeconds - elapsedSeconds)
       : timerState?.timerMode === "target"
         ? targetDirection === "count_up"
           ? elapsedSeconds
@@ -149,7 +161,9 @@ export default function FloatingMiniTimer() {
       return;
     }
 
-    const clock = formatTabClock(displaySeconds);
+    const clock = isPomodoroOvertime
+      ? `+${formatTabClock(displaySeconds)}`
+      : formatTabClock(displaySeconds);
     if (isRunning) {
       document.title = `${clock} - ${subjectLabel}`;
       setLiveTabFavicon(isBreakPhase ? "break" : "studying");
@@ -162,6 +176,7 @@ export default function FloatingMiniTimer() {
     hasProgress,
     isRunning,
     isBreakPhase,
+    isPomodoroOvertime,
     displaySeconds,
     subjectLabel,
   ]);
@@ -196,8 +211,14 @@ export default function FloatingMiniTimer() {
         {subjectLabel}
       </span>
 
-      <span className="font-mono text-xs font-semibold text-white tabular-nums">
-        {formatTabClock(displaySeconds)}
+      <span
+        className={`font-mono text-xs font-semibold tabular-nums ${
+          isPomodoroOvertime ? "text-emerald-300" : "text-white"
+        }`}
+      >
+        {isPomodoroOvertime
+          ? `+${formatTabClock(displaySeconds)}`
+          : formatTabClock(displaySeconds)}
       </span>
 
       <span className="text-[11px] font-semibold text-emerald-300">

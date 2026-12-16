@@ -1,8 +1,8 @@
 {
-  "version": "2.2.17",
-  "buildCode": 53,
+  "version": "2.2.18",
+  "buildCode": 54,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Fixed offline session saves & resume auth, added 1/2/3 Subjects/Day planner & timer chips, 9:16 Story Share Card, direct Study With Me nudge, and Settings sync controls.",
-  "releasedAt": "2026-12-15T22:40:00Z"
+  "notes": "Upgraded Pomodoro with a louder completion bell chime, automatic extra-time tracking until break or finish, 1-tap Launch Break, and Finish-only Session Rapport stats.",
+  "releasedAt": "2026-12-16T19:30:00Z"
 }

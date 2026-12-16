@@ -460,7 +460,7 @@ export async function schedulePomodoroFinishNotification(options: {
             : `Focus Complete (${options.durationMinutes}m)! 🍅`,
           body: options.isBreak
             ? "Ready to jump into your next study block?"
-            : `Great job studying ${options.subject}! Open StudyTracker to start your break.`,
+            : `Great job studying ${options.subject}! Counting extra time until you launch your break or finish.`,
           foreground: true,
           isExactNotification: canExact,
           schedule: {

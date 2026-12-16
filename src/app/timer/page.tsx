@@ -48,6 +48,7 @@ import {
 } from "@/lib/android-screen-time";
 import {
   playCompletionChime,
+  playPomodoroAlarmChime,
   playSubtleCue,
   primeAudioEngine,
   triggerHaptic,
@@ -633,6 +634,7 @@ export default function TimerPage() {
   const pipWindowRef = useRef<Window | null>(null);
   const longestPriorSessionSecondsRef = useRef(0);
   const autoCompletingRef = useRef(false);
+  const pomodoroTargetChimedRef = useRef(false);
   const newTaskInputRef = useRef<HTMLInputElement | null>(null);
   const currentUserIdRef = useRef<string | null>(null);
   const tasksRef = useRef<StudyTask[]>([]);
@@ -960,11 +962,25 @@ export default function TimerPage() {
     activeDirection === "count_down" &&
     hasSubjectGoal;
 
+  const isPomodoroFocusDone =
+    timerMode === "pomodoro" &&
+    pomodoroPhase !== "break" &&
+    seconds >= targetPomodoroSeconds;
+  const pomodoroOvertimeSeconds = isPomodoroFocusDone
+    ? Math.max(0, seconds - targetPomodoroSeconds)
+    : 0;
+
   const displaySeconds =
     timerMode === "pomodoro"
-      ? activeDirection === "count_up"
-        ? Math.min(targetPomodoroSeconds, seconds)
-        : Math.max(0, targetPomodoroSeconds - seconds)
+      ? pomodoroPhase === "break"
+        ? activeDirection === "count_up"
+          ? Math.min(targetPomodoroSeconds, seconds)
+          : Math.max(0, targetPomodoroSeconds - seconds)
+        : activeDirection === "count_up"
+          ? seconds
+          : isPomodoroFocusDone
+            ? pomodoroOvertimeSeconds
+            : Math.max(0, targetPomodoroSeconds - seconds)
       : timerMode === "target"
         ? activeDirection === "count_up"
           ? seconds
@@ -976,13 +992,15 @@ export default function TimerPage() {
           : seconds;
 
   const activeOverGoalSeconds =
-    timerMode === "target"
-      ? targetOverGoalSeconds
-      : timerMode === "stopwatch" && activeDirection === "count_down"
-        ? hasSubjectGoal
-          ? subjectOverGoalSeconds
-          : dailyGoalOverSeconds
-        : 0;
+    timerMode === "pomodoro" && pomodoroPhase !== "break"
+      ? pomodoroOvertimeSeconds
+      : timerMode === "target"
+        ? targetOverGoalSeconds
+        : timerMode === "stopwatch" && activeDirection === "count_down"
+          ? hasSubjectGoal
+            ? subjectOverGoalSeconds
+            : dailyGoalOverSeconds
+          : 0;
 
   const pomodoroProgressPercent =
     timerMode === "pomodoro" && targetPomodoroSeconds > 0
@@ -1437,7 +1455,18 @@ export default function TimerPage() {
             setStudySegments(restoredSegments);
             setAccumulatedMs(restoredAcc);
             setStartedAt(restoredStart);
-            setSeconds(Math.floor(totalMs / 1000));
+            const restoredSecs = Math.floor(totalMs / 1000);
+            setSeconds(restoredSecs);
+            const restoredFocusSecs = Math.max(
+              60,
+              (typeof parsedTimer.focusMinutes === "number"
+                ? parsedTimer.focusMinutes
+                : 25) * 60
+            );
+            pomodoroTargetChimedRef.current =
+              restoredMode === "pomodoro" &&
+              restoredPhase === "focus" &&
+              restoredSecs >= restoredFocusSecs;
           } else {
             const legacyMs = Math.max(0, (parsedTimer.seconds ?? 0) * 1000);
             const restoredStart = parsedTimer.isRunning ? Date.now() : null;
@@ -1466,7 +1495,18 @@ export default function TimerPage() {
             setStudySegments(restoredSegments);
             setAccumulatedMs(legacyMs);
             setStartedAt(restoredStart);
-            setSeconds(Math.floor(legacyMs / 1000));
+            const legacySecs = Math.floor(legacyMs / 1000);
+            setSeconds(legacySecs);
+            const restoredFocusSecs = Math.max(
+              60,
+              (typeof parsedTimer.focusMinutes === "number"
+                ? parsedTimer.focusMinutes
+                : 25) * 60
+            );
+            pomodoroTargetChimedRef.current =
+              restoredMode === "pomodoro" &&
+              restoredPhase === "focus" &&
+              legacySecs >= restoredFocusSecs;
           }
 
           if (savedSubject) {
@@ -2059,37 +2099,11 @@ export default function TimerPage() {
     isPro,
   ]);
 
-  const completePomodoroBlock = useCallback(
-    async (completedDurationSeconds: number) => {
-      if (autoCompletingRef.current) return;
-      autoCompletingRef.current = true;
+  const completePomodoroBreak = useCallback(async () => {
+    if (autoCompletingRef.current) return;
+    autoCompletingRef.current = true;
 
-      const finishedSubject = sanitizeText(selectedSubject, 80);
-      const finishedColor = finishedSubject
-        ? resolveSubjectColor(finishedSubject, colorBySubject)
-        : "#10b981";
-      const finishedNote = activeTask
-        ? sanitizeMultilineText(activeTask.text, 500) || null
-        : null;
-      const finishNow = Date.now();
-      const effectiveStartMs =
-        sessionStartedAtRef.current ?? finishNow - completedDurationSeconds * 1000;
-      const runningStart = startedAtRef.current;
-      const combinedSegments = [...studySegmentsRef.current];
-      if (
-        pomodoroPhase === "focus" &&
-        runningStart !== null &&
-        finishNow > runningStart
-      ) {
-        combinedSegments.push({ startMs: runningStart, endMs: finishNow });
-      }
-      const daySlices = splitSessionByLocalDay({
-        segments: combinedSegments,
-        totalSeconds: completedDurationSeconds,
-        fallbackStartMs: effectiveStartMs,
-        finishMs: finishNow,
-      });
-
+    try {
       sessionStartedAtRef.current = null;
       setSessionStartedAt(null);
       studySegmentsRef.current = [];
@@ -2098,240 +2112,32 @@ export default function TimerPage() {
       setStartedAt(null);
       setAccumulatedMs(0);
       setSeconds(0);
-      if (pomodoroPhase === "break") {
-        triggerHaptic("success");
-        playSubtleCue("break_end");
-      } else {
-        triggerHaptic("success");
-        playCompletionChime();
-      }
+      pomodoroTargetChimedRef.current = false;
+
+      triggerHaptic("success");
+      playPomodoroAlarmChime("break");
       await clearOngoingTimerNotification();
       await cancelPomodoroFinishNotification();
       await broadcastLiveStatus(null);
 
-      if (pomodoroPhase === "focus") {
-        setCompletedPomodoros((prev) => prev + 1);
-        setPomodoroPhase("break");
-
-        const fastUser = await getFastSessionUser();
-        const resolvedUserId = fastUser?.id ?? currentUserIdRef.current;
-
-        if (resolvedUserId && finishedSubject && completedDurationSeconds > 0) {
-          const priorLongest = longestPriorSessionSecondsRef.current;
-          const priorSubSecs = subjectTotalsRef.current[finishedSubject] || 0;
-          const {
-            primarySessionId: insertedSessionId,
-            savedOffline,
-            error,
-            todaySliceSeconds,
-            reportCreatedAtIso,
-          } = await persistSplitSessionSlices({
-            userId: resolvedUserId,
-            subject: finishedSubject,
-            note: finishedNote,
-            slices: daySlices,
-          });
-
-          if (!error || savedOffline) {
-            const finishedAt = Date.now();
-            closeTimerWindow(finishedAt);
-            if (typeof window !== "undefined") {
-              window.postMessage(
-                { type: "STUDYTRACKER_EXT_PING" },
-                window.location.origin
-              );
-            }
-
-            if (completedDurationSeconds > longestPriorSessionSecondsRef.current) {
-              longestPriorSessionSecondsRef.current = completedDurationSeconds;
-            }
-
-            let report: SessionReportData | null = null;
-            if (!savedOffline) {
-              try {
-                report = await buildSessionReport({
-                  userId: resolvedUserId,
-                  subject: finishedSubject,
-                  subjectColor: finishedColor,
-                  durationSeconds: completedDurationSeconds,
-                  mode: "pomodoro",
-                  pomodoroMinutes: focusMinutes,
-                  note: finishedNote,
-                  baseline: sessionBaselineRef.current,
-                  liveExtApps: liveExtAppsRef.current,
-                  isPomodoroBreakNext: true,
-                  breakMinutes,
-                  trackDistractions: isProRef.current,
-                  sessionCreatedAtIso: reportCreatedAtIso,
-                  todayContributionSeconds: todaySliceSeconds,
-                });
-              } catch (reportErr) {
-                console.warn("Could not build session report:", reportErr);
-              }
-            }
-
-            sessionBaselineRef.current = null;
-            clearSessionBaseline();
-
-            const splitLabel =
-              daySlices.length > 1
-                ? daySlices
-                    .map(
-                      (s) =>
-                        `${formatReportDuration(s.durationSeconds)} → ${
-                          s.isFinishDay ? "Today" : s.dayLabel
-                        }`
-                    )
-                    .join(" · ")
-                : null;
-            const singlePastLabel =
-              daySlices.length === 1 && !daySlices[0].isFinishDay
-                ? daySlices[0].dayLabel
-                : null;
-
-            const msg = savedOffline
-              ? `Focus block (${focusMinutes}m) queued offline — will sync automatically.`
-              : splitLabel
-                ? `Focus split at 4 AM (${splitLabel})! Time for a ${breakMinutes}m break.`
-                : singlePastLabel
-                  ? `Focus block complete (${focusMinutes}m saved to ${singlePastLabel})! Time for a ${breakMinutes}m break.`
-                  : `Focus block complete (${focusMinutes}m saved)! Time for a ${breakMinutes}m break.`;
-            setStatusBanner(msg);
-
-            if (finishedSubject) {
-              setSubjectTotals((prev) => ({
-                ...prev,
-                [finishedSubject]:
-                  (prev[finishedSubject] || 0) + completedDurationSeconds,
-              }));
-              if (todaySliceSeconds > 0) {
-                setTodaySubjectTotals((prev) => ({
-                  ...prev,
-                  [finishedSubject]:
-                    (prev[finishedSubject] || 0) + todaySliceSeconds,
-                }));
-              }
-            }
-
-            const records = detectSessionPersonalRecords({
-              durationSeconds: completedDurationSeconds,
-              subject: finishedSubject,
-              priorLongestSeconds: priorLongest,
-              priorSubjectSeconds: priorSubSecs,
-              goalPercentBefore: report?.goalPercentBefore ?? 0,
-              goalPercentAfter: report?.goalPercentAfter ?? 0,
-            });
-
-            if (report) {
-              const resolvedGoalMinutes = Math.max(
-                1,
-                Math.round(report.dailyGoalSeconds / 60)
-              );
-              setTodayPriorSeconds(report.todayStudySeconds);
-              setDailyGoalMinutes(resolvedGoalMinutes);
-              writeStoredString(
-                `${DAILY_GOAL_CACHE_PREFIX}${resolvedUserId}`,
-                String(resolvedGoalMinutes)
-              );
-              setSessionReport({
-                ...report,
-                sessionId: insertedSessionId,
-                personalRecords: records,
-              });
-              void syncAndroidWidgetData({
-                todaySeconds: report.todayStudySeconds,
-                goalSeconds: report.dailyGoalSeconds,
-              });
-            } else {
-              if (todaySliceSeconds > 0) {
-                setTodayPriorSeconds((prev) => prev + todaySliceSeconds);
-              }
-              toast.success(
-                savedOffline ? "🍅 Focus Saved Offline!" : "🍅 Focus Block Saved!",
-                savedOffline
-                  ? "Will sync automatically when back online."
-                  : splitLabel
-                    ? `${splitLabel} · Take a ${breakMinutes}m break.`
-                    : singlePastLabel
-                      ? `Saved to ${singlePastLabel} · Take a ${breakMinutes}m break.`
-                      : `Take a ${breakMinutes}m break.`
-              );
-            }
-
-            if (typeof document !== "undefined" && document.hidden) {
-              if (report) {
-                const distractPart = report.distractionTracked
-                  ? `Distracted ${formatReportDuration(report.sessionDistractingSeconds)}`
-                  : isProRef.current
-                    ? "Guard inactive"
-                    : "Focus logged";
-                sendInstantSystemNotification({
-                  title: `Session Rapport · ${report.subject}`,
-                  body: `Studied ${formatReportDuration(report.durationSeconds)} · Goal ${report.goalPercentAfter}% · ${distractPart}`,
-                });
-              } else {
-                sendInstantSystemNotification({
-                  title: `Focus Complete (${focusMinutes}m)! 🍅`,
-                  body: `Time for a ${breakMinutes}m break.`,
-                });
-              }
-            }
-
-            if (!savedOffline) {
-              await checkNewAchievements();
-            }
-          } else if (error) {
-            setStatusBanner(
-              `Focus block complete! Could not auto-save session: ${error.message}`
-            );
-            toast.error("Could not auto-save session", error.message);
-          }
-        } else {
-          if (typeof document !== "undefined" && document.hidden) {
-            sendInstantSystemNotification({
-              title: `Focus Complete (${focusMinutes}m)! 🍅`,
-              body: `Time for a ${breakMinutes}m break.`,
-            });
-          }
-          setStatusBanner(
-            `Focus block complete! Sign in to save sessions to your history.`
-          );
-        }
-      } else {
-        setPomodoroPhase("focus");
-        if (breakMinutes > 0) {
-          setBreakMap(
-            recordBreakSeconds(
-              currentUserIdRef.current,
-              breakMinutes * 60
-            )
-          );
-        }
-        setStatusBanner("Break finished! Ready for your next focus session.");
-        void broadcastLiveStatus(null);
-        toast.info("⏰ Break Finished!", "Ready for your next focus session.");
-        if (typeof document !== "undefined" && document.hidden) {
-          sendInstantSystemNotification({
-            title: "Break Finished! ⏰",
-            body: "Ready for your next focus session?",
-          });
-        }
+      setPomodoroPhase("focus");
+      if (breakMinutes > 0) {
+        setBreakMap(
+          recordBreakSeconds(currentUserIdRef.current, breakMinutes * 60)
+        );
       }
-
+      setStatusBanner("Break finished! Ready for your next focus session.");
+      toast.info("⏰ Break Finished!", "Ready for your next focus session.");
+      if (typeof document !== "undefined" && document.hidden) {
+        sendInstantSystemNotification({
+          title: "Break Finished! ⏰",
+          body: "Ready for your next focus session?",
+        });
+      }
+    } finally {
       autoCompletingRef.current = false;
-    },
-    [
-      pomodoroPhase,
-      selectedSubject,
-      colorBySubject,
-      activeTask,
-      focusMinutes,
-      breakMinutes,
-      broadcastLiveStatus,
-      toast,
-      checkNewAchievements,
-    ]
-  );
+    }
+  }, [breakMinutes, broadcastLiveStatus, toast]);
 
   useEffect(() => {
     if (startedAt === null) return;
@@ -2342,9 +2148,37 @@ export default function TimerPage() {
       const totalMs = accumulatedMs + Math.max(0, nowTick - startedAt);
       const elapsedSecs = Math.floor(totalMs / 1000);
 
-      if (timerMode === "pomodoro" && elapsedSecs >= targetPomodoroSeconds) {
-        completePomodoroBlock(targetPomodoroSeconds);
+      if (
+        timerMode === "pomodoro" &&
+        pomodoroPhase === "break" &&
+        elapsedSecs >= targetPomodoroSeconds
+      ) {
+        void completePomodoroBreak();
         return;
+      }
+
+      if (
+        timerMode === "pomodoro" &&
+        pomodoroPhase === "focus" &&
+        elapsedSecs >= targetPomodoroSeconds &&
+        !pomodoroTargetChimedRef.current
+      ) {
+        pomodoroTargetChimedRef.current = true;
+        playPomodoroAlarmChime("focus");
+        triggerHaptic("success");
+        toast.success(
+          `🍅 ${focusMinutes}m Pomodoro complete!`,
+          "Counting extra time — launch your break or tap Finish when done."
+        );
+        setStatusBanner(
+          `🍅 ${focusMinutes}m focus complete! Counting extra time until you launch your break or finish.`
+        );
+        if (typeof document !== "undefined" && document.hidden) {
+          sendInstantSystemNotification({
+            title: `Pomodoro Complete (${focusMinutes}m)! 🍅`,
+            body: "Counting extra time — open StudyTracker to launch your break or finish.",
+          });
+        }
       }
 
       if (timerMode !== "pomodoro") {
@@ -2419,8 +2253,10 @@ export default function TimerPage() {
     accumulatedMs,
     timerMode,
     pomodoroPhase,
+    focusMinutes,
     targetPomodoroSeconds,
-    completePomodoroBlock,
+    completePomodoroBreak,
+    toast,
     broadcastLiveStatus,
     openSessionGuardModal,
   ]);
@@ -2504,6 +2340,9 @@ export default function TimerPage() {
     setLastCheckInAt(now);
     setCheckInSecondsLeft(null);
     checkInCueShownRef.current = false;
+    if (isFreshFocusStart) {
+      pomodoroTargetChimedRef.current = false;
+    }
     setSessionGuardModal(null);
     setStartedAt(now);
 
@@ -2616,6 +2455,7 @@ export default function TimerPage() {
     setLastCheckInAt(null);
     setCheckInSecondsLeft(null);
     checkInCueShownRef.current = false;
+    pomodoroTargetChimedRef.current = false;
     setSessionGuardModal(null);
     setStatusBanner("");
     setIsResetConfirmOpen(false);
@@ -2659,6 +2499,7 @@ export default function TimerPage() {
     setStartedAt(null);
     setAccumulatedMs(0);
     setSeconds(0);
+    pomodoroTargetChimedRef.current = false;
     setPomodoroPhase("focus");
     setStatusBanner("");
     clearOngoingTimerNotification();
@@ -2776,6 +2617,7 @@ export default function TimerPage() {
 
   const applyPreset = (nextPreset: "25-5" | "50-10" | "custom") => {
     if (hasSessionProgress) return;
+    pomodoroTargetChimedRef.current = false;
     setPreset(nextPreset);
     if (nextPreset === "25-5") {
       setFocusMinutes(25);
@@ -2783,6 +2625,147 @@ export default function TimerPage() {
     } else if (nextPreset === "50-10") {
       setFocusMinutes(50);
       setBreakMinutes(10);
+    }
+  };
+
+  const launchPomodoroBreak = async () => {
+    if (
+      timerMode !== "pomodoro" ||
+      pomodoroPhase !== "focus" ||
+      !selectedSubject ||
+      isSavingRef.current
+    ) {
+      return;
+    }
+
+    const launchNowMs = getNowMs();
+    const totalMs =
+      accumulatedMs +
+      (startedAt !== null ? Math.max(0, launchNowMs - startedAt) : 0);
+    const finalSeconds = Math.min(
+      Math.floor(totalMs / 1000),
+      MAX_SINGLE_SESSION_SECONDS
+    );
+    if (finalSeconds <= 0) return;
+
+    isSavingRef.current = true;
+    setIsSaving(true);
+
+    try {
+      const fastUser = await getFastSessionUser();
+      const resolvedUserId = fastUser?.id ?? currentUserIdRef.current;
+      const finishedSubject = sanitizeText(selectedSubject, 80);
+      const rawCombinedNote = [
+        sessionIntention.trim(),
+        activeTask?.text?.trim() || "",
+      ]
+        .filter(Boolean)
+        .join(" — ");
+      const cleanedNote =
+        sanitizeMultilineText(rawCombinedNote, 500) || null;
+
+      if (resolvedUserId && finishedSubject) {
+        const combinedSegments = [...studySegmentsRef.current];
+        if (startedAt !== null && launchNowMs > startedAt) {
+          combinedSegments.push({ startMs: startedAt, endMs: launchNowMs });
+        }
+        const effectiveStartMs =
+          sessionStartedAtRef.current ?? launchNowMs - totalMs;
+        const daySlices = splitSessionByLocalDay({
+          segments: combinedSegments,
+          totalSeconds: finalSeconds,
+          fallbackStartMs: effectiveStartMs,
+          finishMs: launchNowMs,
+        });
+
+        const { savedOffline, error, todaySliceSeconds } =
+          await persistSplitSessionSlices({
+            userId: resolvedUserId,
+            subject: finishedSubject,
+            note: cleanedNote,
+            slices: daySlices,
+          });
+
+        if (error) {
+          triggerHaptic("warning");
+          toast.error(
+            "Could not save focus block",
+            "Your elapsed time is kept — please try again."
+          );
+          return;
+        }
+
+        if (finalSeconds > longestPriorSessionSecondsRef.current) {
+          longestPriorSessionSecondsRef.current = finalSeconds;
+        }
+        setSubjectTotals((prev) => ({
+          ...prev,
+          [finishedSubject]: (prev[finishedSubject] || 0) + finalSeconds,
+        }));
+        if (todaySliceSeconds > 0) {
+          setTodaySubjectTotals((prev) => ({
+            ...prev,
+            [finishedSubject]:
+              (prev[finishedSubject] || 0) + todaySliceSeconds,
+          }));
+          setTodayPriorSeconds((prev) => prev + todaySliceSeconds);
+        }
+        trackFunnelEvent(resolvedUserId, "session_saved", {
+          mode: "pomodoro",
+          duration: finalSeconds,
+        });
+        if (!savedOffline) {
+          void checkNewAchievements();
+        }
+      }
+
+      closeTimerWindow(launchNowMs);
+      sessionBaselineRef.current = null;
+      clearSessionBaseline();
+      sessionStartedAtRef.current = null;
+      setSessionStartedAt(null);
+      studySegmentsRef.current = [];
+      setStudySegments([]);
+      targetGoalCelebratedRef.current = false;
+      pomodoroTargetChimedRef.current = false;
+      setCompletedPomodoros((prev) => prev + 1);
+      setSessionIntention("");
+
+      const breakStartMs = getNowMs();
+      const breakTotalSeconds = Math.max(60, breakMinutes * 60);
+      setPomodoroPhase("break");
+      setAccumulatedMs(0);
+      setSeconds(0);
+      startedAtRef.current = breakStartMs;
+      setStartedAt(breakStartMs);
+
+      primeAudioEngine();
+      triggerHaptic("light");
+      playSubtleCue("break_start");
+      setStatusBanner(
+        `🍅 ${formatReportDuration(finalSeconds)} saved · ☕ ${breakMinutes}m break running!`
+      );
+      toast.success(
+        `🍅 ${formatReportDuration(finalSeconds)} saved!`,
+        `☕ ${breakMinutes}m Pomodoro break started.`
+      );
+
+      void broadcastLiveStatus(LIVE_BREAK_STATUS_TOKEN, breakStartMs);
+      if (!allNotificationsMuted) {
+        void requestNotificationPermissions({ userInitiated: false }).then(
+          () => {
+            void schedulePomodoroFinishNotification({
+              endTimestampMs: breakStartMs + breakTotalSeconds * 1000,
+              isBreak: true,
+              subject: finishedSubject || "Study",
+              durationMinutes: breakMinutes,
+            });
+          }
+        );
+      }
+    } finally {
+      isSavingRef.current = false;
+      setIsSaving(false);
     }
   };
 
@@ -2942,6 +2925,11 @@ export default function TimerPage() {
         );
       }
 
+      const isPomodoroCompletedFocus =
+        timerMode === "pomodoro" &&
+        pomodoroPhase === "focus" &&
+        finalSeconds >= targetPomodoroSeconds;
+
       sessionStartedAtRef.current = null;
       setSessionStartedAt(null);
       studySegmentsRef.current = [];
@@ -2951,8 +2939,19 @@ export default function TimerPage() {
       setAccumulatedMs(0);
       setSeconds(0);
       targetGoalCelebratedRef.current = false;
+      pomodoroTargetChimedRef.current = false;
       setSessionIntention("");
-      if (timerMode === "stopwatch") {
+      if (timerMode === "pomodoro" && pomodoroPhase === "focus") {
+        if (isPomodoroCompletedFocus) {
+          setCompletedPomodoros((prev) => prev + 1);
+        }
+        setPomodoroPhase("focus");
+      }
+      if (
+        timerMode === "stopwatch" ||
+        timerMode === "target" ||
+        timerMode === "pomodoro"
+      ) {
         localStorage.removeItem("studyTimer");
         window.dispatchEvent(new CustomEvent(STUDY_TIMER_UPDATED_EVENT));
       }
@@ -2996,6 +2995,8 @@ export default function TimerPage() {
             note: cleanedNote,
             baseline: sessionBaselineRef.current,
             liveExtApps: liveExtAppsRef.current,
+            isPomodoroBreakNext: isPomodoroCompletedFocus,
+            breakMinutes,
             trackDistractions: isProRef.current,
             sessionCreatedAtIso: reportCreatedAtIso,
             todayContributionSeconds: todaySliceSeconds,
@@ -3107,8 +3108,8 @@ export default function TimerPage() {
               summaryLine:
                 "Session safely stored locally and will sync as soon as you're back online.",
             },
-            isPomodoroBreakNext: false,
-            breakMinutes: 5,
+            isPomodoroBreakNext: isPomodoroCompletedFocus,
+            breakMinutes,
             queuedOffline: true,
             personalRecords: records,
           });
@@ -3218,12 +3219,17 @@ export default function TimerPage() {
   useEffect(() => {
     const isBreak = timerMode === "pomodoro" && pomodoroPhase === "break";
     const label = isBreak ? "Break" : selectedSubject || "Study";
+    const formattedClock = isPomodoroFocusDone
+      ? activeDirection === "count_down"
+        ? `+${formatTime(pomodoroOvertimeSeconds)}`
+        : `${formatTime(seconds)} (+${formatTime(pomodoroOvertimeSeconds)})`
+      : formatTime(displaySeconds);
 
     if (isRunning) {
-      document.title = `${formatTime(displaySeconds)} - ${label}`;
+      document.title = `${formattedClock} - ${label}`;
       setLiveTabFavicon(isBreak ? "break" : "studying");
     } else if (seconds > 0) {
-      document.title = `${formatTime(displaySeconds)} - Paused`;
+      document.title = `${formattedClock} - Paused`;
       setLiveTabFavicon("paused");
     } else {
       document.title = "StudyTracker";
@@ -3238,6 +3244,9 @@ export default function TimerPage() {
   }, [
     displaySeconds,
     seconds,
+    isPomodoroFocusDone,
+    pomodoroOvertimeSeconds,
+    activeDirection,
     isRunning,
     selectedSubject,
     timerMode,
@@ -3758,6 +3767,10 @@ export default function TimerPage() {
     setLastCheckInAt(null);
     setCheckInSecondsLeft(null);
     checkInCueShownRef.current = false;
+    pomodoroTargetChimedRef.current =
+      timerMode === "pomodoro" &&
+      pomodoroPhase === "focus" &&
+      nextSeconds >= targetPomodoroSeconds;
     setSessionGuardModal(null);
 
     if (saveImmediately) {
@@ -4269,22 +4282,32 @@ export default function TimerPage() {
               {timerMode === "pomodoro" && (
                 <p
                   className={`mt-8 text-xs font-semibold uppercase tracking-widest ${
-                    isBreakPhase ? "text-blue-400" : "text-white/50"
+                    isBreakPhase
+                      ? "text-blue-400"
+                      : isPomodoroFocusDone
+                        ? "text-emerald-300"
+                        : "text-white/50"
                   }`}
                 >
                   {isBreakPhase
                     ? `Pomodoro Break · ${breakMinutes}m`
-                    : `Pomodoro · ${focusMinutes}m${
-                        completedPomodoros > 0 ? ` · ${completedPomodoros} 🍅` : ""
-                      }`}
+                    : isPomodoroFocusDone
+                      ? `Pomodoro ${focusMinutes}m Done · Extra Time`
+                      : `Pomodoro · ${focusMinutes}m${
+                          completedPomodoros > 0 ? ` · ${completedPomodoros} 🍅` : ""
+                        }`}
                 </p>
               )}
               <p
                 className={`${
                   timerMode === "pomodoro" ? "mt-3" : "mt-10 sm:mt-14"
-                } font-mono text-5xl font-bold tracking-tight tabular-nums sm:text-7xl`}
+                } font-mono text-5xl font-bold tracking-tight tabular-nums sm:text-7xl ${
+                  isPomodoroFocusDone ? "text-emerald-300" : ""
+                }`}
               >
-                {formatTime(displaySeconds)}
+                {isPomodoroFocusDone && activeDirection === "count_down"
+                  ? `+${formatTime(displaySeconds)}`
+                  : formatTime(displaySeconds)}
               </p>
 
           <div className="mb-8 mt-4 flex flex-col items-center gap-2 sm:mb-10">
@@ -4411,6 +4434,35 @@ export default function TimerPage() {
           </div>
 
           {checkInBannerMarkup}
+
+          {isPomodoroFocusDone && (
+            <div className="mx-auto mb-3 max-w-sm rounded-2xl border border-emerald-400/30 bg-emerald-500/10 p-3 text-center">
+              <p className="text-[11px] font-medium text-emerald-200">
+                🍅 {focusMinutes}m target complete · Total:{" "}
+                <span className="font-mono font-semibold text-white">
+                  {formatTime(seconds)}
+                </span>
+              </p>
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => void launchPomodoroBreak()}
+                  disabled={isSaving}
+                  className="h-9 rounded-xl border border-blue-400/40 bg-blue-500/20 px-2.5 text-xs font-semibold text-blue-100 transition hover:bg-blue-500/30 disabled:opacity-40"
+                >
+                  ☕ Launch {breakMinutes}m Break
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void finishSession()}
+                  disabled={isSaving}
+                  className="h-9 rounded-xl bg-white px-2.5 text-xs font-semibold text-black transition hover:bg-white/90 disabled:opacity-40"
+                >
+                  ✓ Finish &amp; Stats
+                </button>
+              </div>
+            </div>
+          )}
 
           <div className="mx-auto grid max-w-sm grid-cols-[1fr_1.35fr_1fr] gap-2.5">
             <button
@@ -4587,6 +4639,7 @@ export default function TimerPage() {
               disabled={hasSessionProgress}
               onClick={() => {
                 setTimerMode("stopwatch");
+                pomodoroTargetChimedRef.current = false;
                 setStatusBanner("");
               }}
               className={`h-7 rounded-full px-2 text-[11px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 sm:rounded-lg sm:px-3 sm:text-xs ${
@@ -4603,6 +4656,7 @@ export default function TimerPage() {
               onClick={() => {
                 setTimerMode("target");
                 targetGoalCelebratedRef.current = false;
+                pomodoroTargetChimedRef.current = false;
                 setStatusBanner("");
                 triggerHaptic("light");
               }}
@@ -4620,6 +4674,7 @@ export default function TimerPage() {
               onClick={() => {
                 setTimerMode("pomodoro");
                 setPomodoroPhase("focus");
+                pomodoroTargetChimedRef.current = false;
                 setStatusBanner("");
               }}
               className={`h-7 rounded-full px-2 text-[11px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 sm:rounded-lg sm:px-3 sm:text-xs ${
@@ -5605,8 +5660,14 @@ export default function TimerPage() {
                 background: `radial-gradient(circle, ${selectedColor} 0%, transparent 70%)`,
               }}
             />
-            <p className="relative font-mono text-[2.75rem] font-semibold tracking-tight tabular-nums sm:text-7xl sm:font-bold">
-              {formatTime(displaySeconds)}
+            <p
+              className={`relative font-mono text-[2.75rem] font-semibold tracking-tight tabular-nums sm:text-7xl sm:font-bold ${
+                isPomodoroFocusDone ? "text-emerald-300" : ""
+              }`}
+            >
+              {isPomodoroFocusDone && activeDirection === "count_down"
+                ? `+${formatTime(displaySeconds)}`
+                : formatTime(displaySeconds)}
             </p>
           </div>
 
@@ -5617,14 +5678,20 @@ export default function TimerPage() {
                   className="h-full rounded-full transition-all"
                   style={{
                     width: `${pomodoroProgressPercent}%`,
-                    backgroundColor: isBreakPhase ? "#60a5fa" : selectedColor,
+                    backgroundColor: isBreakPhase
+                      ? "#60a5fa"
+                      : isPomodoroFocusDone
+                        ? "#34d399"
+                        : selectedColor,
                   }}
                 />
               </div>
               <p className="mt-2 text-[11px] text-white/45 tabular-nums">
-                {activeDirection === "count_up"
-                  ? `Goal: ${formatTime(targetPomodoroSeconds)} · ${Math.round(pomodoroProgressPercent)}% complete`
-                  : `Session Goal: ${formatTime(targetPomodoroSeconds)} · Elapsed: ${formatTime(seconds)}`}
+                {isPomodoroFocusDone
+                  ? `🍅 ${focusMinutes}m complete · +${formatTime(pomodoroOvertimeSeconds)} extra time · Total ${formatTime(seconds)}`
+                  : activeDirection === "count_up"
+                    ? `Goal: ${formatTime(targetPomodoroSeconds)} · ${Math.round(pomodoroProgressPercent)}% complete`
+                    : `Session Goal: ${formatTime(targetPomodoroSeconds)} · Elapsed: ${formatTime(seconds)}`}
               </p>
             </div>
           ) : timerMode === "target" ? (
@@ -5772,6 +5839,38 @@ export default function TimerPage() {
         </div>
 
         {checkInBannerMarkup}
+
+        {isPomodoroFocusDone && (
+          <div className="mx-auto mb-3 max-w-lg rounded-2xl border border-emerald-400/30 bg-emerald-500/10 px-3.5 py-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-medium text-emerald-200">
+                🍅 {focusMinutes}m done · Counting extra time (
+                <strong className="font-mono text-white">
+                  {formatTime(seconds)}
+                </strong>
+                )
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void launchPomodoroBreak()}
+                  disabled={isSaving}
+                  className="h-8 rounded-xl border border-blue-400/40 bg-blue-500/20 px-3 text-xs font-semibold text-blue-100 transition hover:bg-blue-500/30 disabled:opacity-40"
+                >
+                  ☕ Launch {breakMinutes}m Break
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void finishSession()}
+                  disabled={isSaving}
+                  className="h-8 rounded-xl bg-white px-3 text-xs font-semibold text-black transition hover:bg-white/90 disabled:opacity-40"
+                >
+                  ✓ Finish &amp; Stats
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {!showMobileIntention && !sessionIntention ? (
           <div className="mb-2.5 flex justify-center sm:hidden">
