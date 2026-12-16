@@ -1,6 +1,10 @@
 package com.studytracker.app;
 
 import android.app.AppOpsManager;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.app.usage.UsageEvents;
 import android.app.usage.UsageStats;
 import android.app.usage.UsageStatsManager;
@@ -9,6 +13,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Process;
@@ -43,6 +48,8 @@ public class ScreenTimePlugin extends Plugin {
     private static final int EVENT_KEYGUARD_SHOWN = 17;
     private static final int EVENT_DEVICE_SHUTDOWN = 26;
     private static final long MAX_OPEN_SESSION_MS = 4L * 60L * 60L * 1000L;
+    private static final String LIVE_TIMER_CHANNEL_ID = "studytracker_live_timer_v1";
+    private static final int LIVE_TIMER_NOTIFICATION_ID = 4402;
 
     private static final Set<String> IGNORED_PACKAGES = new HashSet<>();
 
@@ -618,5 +625,120 @@ public class ScreenTimePlugin extends Plugin {
             ret.put("route", JSONObject.NULL);
         }
         call.resolve(ret);
+    }
+
+    private void ensureLiveTimerChannel(Context context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+        NotificationChannel existing = nm.getNotificationChannel(LIVE_TIMER_CHANNEL_ID);
+        if (existing != null) return;
+
+        NotificationChannel channel = new NotificationChannel(
+            LIVE_TIMER_CHANNEL_ID,
+            "Live Study Timer",
+            NotificationManager.IMPORTANCE_LOW
+        );
+        channel.setDescription("Shows your live ticking study timer, subject, and goal progress on your phone and lock screen.");
+        channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+        channel.setSound(null, null);
+        channel.enableVibration(false);
+        channel.setShowBadge(false);
+        nm.createNotificationChannel(channel);
+    }
+
+    @PluginMethod
+    public void showLiveTimerNotification(PluginCall call) {
+        Context context = getContext();
+        if (context == null) {
+            call.resolve();
+            return;
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            int perm = context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS);
+            if (perm != PackageManager.PERMISSION_GRANTED) {
+                call.resolve();
+                return;
+            }
+        }
+
+        NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) {
+            call.resolve();
+            return;
+        }
+
+        ensureLiveTimerChannel(context);
+
+        String title = call.getString("title", "StudyTracker");
+        String body = call.getString("body", "Study timer is running");
+        String subText = call.getString("subText", "");
+        Double baseDouble = call.getDouble("chronometerBaseMs");
+        long chronometerBaseMs = baseDouble != null ? baseDouble.longValue() : System.currentTimeMillis();
+        boolean isCountDown = Boolean.TRUE.equals(call.getBoolean("isCountDown", false));
+        boolean isBreak = Boolean.TRUE.equals(call.getBoolean("isBreak", false));
+        Integer progressObj = call.getInt("progressPercent", -1);
+        int progressPercent = progressObj != null ? progressObj : -1;
+
+        Intent openIntent = new Intent(context, MainActivity.class);
+        openIntent.putExtra(StudyTrackerWidgetProvider.EXTRA_WIDGET_ROUTE, "/timer");
+        openIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        int pendingFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+            ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+            : PendingIntent.FLAG_UPDATE_CURRENT;
+        PendingIntent contentIntent = PendingIntent.getActivity(
+            context,
+            LIVE_TIMER_NOTIFICATION_ID,
+            openIntent,
+            pendingFlags
+        );
+
+        Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+            ? new Notification.Builder(context, LIVE_TIMER_CHANNEL_ID)
+            : new Notification.Builder(context);
+
+        builder
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(new Notification.BigTextStyle().bigText(body))
+            .setSmallIcon(context.getApplicationInfo().icon)
+            .setContentIntent(contentIntent)
+            .setShowWhen(true)
+            .setUsesChronometer(true)
+            .setWhen(chronometerBaseMs)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(Notification.CATEGORY_PROGRESS)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setColor(isBreak ? Color.parseColor("#3B82F6") : Color.parseColor("#10B981"));
+
+        if (subText != null && !subText.trim().isEmpty()) {
+            builder.setSubText(subText.trim());
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            builder.setChronometerCountDown(isCountDown);
+        }
+
+        if (progressPercent >= 0) {
+            int clampedProgress = Math.max(0, Math.min(100, progressPercent));
+            builder.setProgress(100, clampedProgress, false);
+        }
+
+        nm.notify(LIVE_TIMER_NOTIFICATION_ID, builder.build());
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void clearLiveTimerNotification(PluginCall call) {
+        Context context = getContext();
+        if (context != null) {
+            NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) {
+                nm.cancel(LIVE_TIMER_NOTIFICATION_ID);
+            }
+        }
+        call.resolve();
     }
 }

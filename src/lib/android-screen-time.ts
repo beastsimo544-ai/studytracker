@@ -53,6 +53,16 @@ type ScreenTimePluginInterface = {
     updatedDateKey: string;
   }): Promise<void>;
   consumePendingWidgetRoute(): Promise<{ route?: string | null }>;
+  showLiveTimerNotification(options: {
+    title: string;
+    body: string;
+    subText?: string;
+    chronometerBaseMs: number;
+    isCountDown: boolean;
+    isBreak: boolean;
+    progressPercent: number;
+  }): Promise<void>;
+  clearLiveTimerNotification(): Promise<void>;
 };
 
 const ScreenTime = registerPlugin<ScreenTimePluginInterface>("ScreenTime");
@@ -329,4 +339,31 @@ export async function consumeAndroidWidgetRoute(): Promise<string | null> {
     // Ignore plugin unavailable errors
   }
   return null;
+}
+
+export async function showAndroidLiveTimerNotification(options: {
+  title: string;
+  body: string;
+  subText?: string;
+  chronometerBaseMs: number;
+  isCountDown: boolean;
+  isBreak: boolean;
+  progressPercent: number;
+}): Promise<boolean> {
+  if (!isAndroidNative()) return false;
+  try {
+    await ScreenTime.showLiveTimerNotification(options);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function clearAndroidLiveTimerNotification(): Promise<void> {
+  if (!isAndroidNative()) return;
+  try {
+    await ScreenTime.clearLiveTimerNotification();
+  } catch {
+    // Ignore plugin unavailable errors
+  }
 }

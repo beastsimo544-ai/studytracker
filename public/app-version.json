@@ -1,8 +1,8 @@
 {
-  "version": "2.2.19",
-  "buildCode": 55,
+  "version": "2.2.20",
+  "buildCode": 56,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Added per-session timer pause tracking and average pauses per session across the Dashboard, Session Rapport statistic card, 9:16 Story Card, and History.",
-  "releasedAt": "2026-12-16T19:45:00Z"
+  "notes": "Added native Android live lock-screen & status-bar timer notification displaying live ticking timer, subject, and goal progress.",
+  "releasedAt": "2026-12-16T19:55:00Z"
 }

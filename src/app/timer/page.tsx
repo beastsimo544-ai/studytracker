@@ -641,6 +641,7 @@ export default function TimerPage() {
   const longestPriorSessionSecondsRef = useRef(0);
   const autoCompletingRef = useRef(false);
   const pomodoroTargetChimedRef = useRef(false);
+  const syncLiveNotificationRef = useRef<(() => void) | null>(null);
   const newTaskInputRef = useRef<HTMLInputElement | null>(null);
   const currentUserIdRef = useRef<string | null>(null);
   const tasksRef = useRef<StudyTask[]>([]);
@@ -2195,6 +2196,7 @@ export default function TimerPage() {
             body: "Counting extra time — open StudyTracker to launch your break or finish.",
           });
         }
+        syncLiveNotificationRef.current?.();
       }
 
       if (timerMode !== "pomodoro") {
@@ -2322,6 +2324,203 @@ export default function TimerPage() {
       .join(":");
   };
 
+  const syncLiveLockScreenNotification = (override?: {
+    startedAtMs?: number;
+    accumulatedMsOverride?: number;
+    isBreakOverride?: boolean;
+    breakDurationMinutesOverride?: number;
+    trackedBreakStartMs?: number;
+  }) => {
+    if (!isAndroidNative() || allNotificationsMuted) return;
+
+    const nowMs = Date.now();
+    const effectiveTrackedBreakStart =
+      override?.trackedBreakStartMs ?? activeBreakStartedAtMs;
+    if (
+      effectiveTrackedBreakStart !== null &&
+      override?.startedAtMs === undefined
+    ) {
+      const studiedTodaySecs = todayPriorSeconds + activeStudySeconds;
+      const dailyPct = Math.min(
+        100,
+        Math.round((studiedTodaySecs / dailyGoalSeconds) * 100)
+      );
+      void showOngoingTimerNotification({
+        subject: selectedSubject || "Break",
+        modeLabel: "Break",
+        goalLabel: `Daily Goal: ${formatReportDuration(studiedTodaySecs)} / ${formatReportDuration(dailyGoalSeconds)} (${dailyPct}%)`,
+        chronometerBaseMs: effectiveTrackedBreakStart,
+        isCountDown: false,
+        isBreak: true,
+        progressPercent: dailyPct,
+      });
+      return;
+    }
+
+    const runStartMs = override?.startedAtMs ?? startedAt;
+    if (runStartMs === null) return;
+
+    const accMs =
+      typeof override?.accumulatedMsOverride === "number"
+        ? override.accumulatedMsOverride
+        : accumulatedMs;
+    const totalElapsedMs = accMs + Math.max(0, nowMs - runStartMs);
+    const totalElapsedSecs = Math.floor(totalElapsedMs / 1000);
+    const isBreak =
+      typeof override?.isBreakOverride === "boolean"
+        ? override.isBreakOverride
+        : timerMode === "pomodoro" && pomodoroPhase === "break";
+    const effectiveBreakMins =
+      override?.breakDurationMinutesOverride ?? breakMinutes;
+    const effectiveBreakSecs = Math.max(60, effectiveBreakMins * 60);
+    const effectiveTargetPomodoroSecs = isBreak
+      ? effectiveBreakSecs
+      : Math.max(60, focusMinutes * 60);
+    const studiedTodaySecs =
+      todayPriorSeconds + (isBreak ? 0 : totalElapsedSecs);
+    const dailyPct = Math.min(
+      100,
+      Math.round((studiedTodaySecs / dailyGoalSeconds) * 100)
+    );
+    const todayGoalPart = `Today: ${formatReportDuration(studiedTodaySecs)} / ${formatReportDuration(dailyGoalSeconds)} (${dailyPct}%)`;
+
+    if (isBreak) {
+      const remainingBreakMs = Math.max(
+        0,
+        effectiveBreakSecs * 1000 - totalElapsedMs
+      );
+      const breakPct = Math.min(
+        100,
+        Math.round((totalElapsedSecs / effectiveBreakSecs) * 100)
+      );
+      const isUp = activeDirection === "count_up";
+      void showOngoingTimerNotification({
+        subject: "Break",
+        modeLabel: `Break · ${effectiveBreakMins}m`,
+        goalLabel: `${effectiveBreakMins}m Break · ${todayGoalPart}`,
+        chronometerBaseMs: isUp ? runStartMs - accMs : nowMs + remainingBreakMs,
+        isCountDown: !isUp,
+        isBreak: true,
+        progressPercent: breakPct,
+      });
+      return;
+    }
+
+    if (timerMode === "pomodoro") {
+      const isOvertime = totalElapsedSecs >= effectiveTargetPomodoroSecs;
+      if (isOvertime) {
+        const overtimeMs = Math.max(
+          0,
+          totalElapsedMs - effectiveTargetPomodoroSecs * 1000
+        );
+        void showOngoingTimerNotification({
+          subject: selectedSubject || "Study",
+          modeLabel: `Pomodoro ${focusMinutes}m`,
+          goalLabel: `🍅 ${focusMinutes}m goal done · Extra time · ${todayGoalPart}`,
+          chronometerBaseMs: nowMs - overtimeMs,
+          isCountDown: false,
+          isBreak: false,
+          isOvertime: true,
+          progressPercent: 100,
+        });
+      } else {
+        const remainingMs = Math.max(
+          0,
+          effectiveTargetPomodoroSecs * 1000 - totalElapsedMs
+        );
+        const pomPct = Math.min(
+          100,
+          Math.round((totalElapsedSecs / effectiveTargetPomodoroSecs) * 100)
+        );
+        const isUp = activeDirection === "count_up";
+        void showOngoingTimerNotification({
+          subject: selectedSubject || "Study",
+          modeLabel: `Pomodoro · ${focusMinutes}m`,
+          goalLabel: `Goal: ${focusMinutes}m · ${todayGoalPart}`,
+          chronometerBaseMs: isUp ? runStartMs - accMs : nowMs + remainingMs,
+          isCountDown: !isUp,
+          isBreak: false,
+          progressPercent: pomPct,
+        });
+      }
+      return;
+    }
+
+    if (timerMode === "target") {
+      const goalMs = targetGoalSeconds * 1000;
+      const reached = totalElapsedSecs >= targetGoalSeconds;
+      const isDown = activeDirection === "count_down" && !reached;
+      const targetPct = Math.min(
+        100,
+        Math.round((totalElapsedSecs / targetGoalSeconds) * 100)
+      );
+      void showOngoingTimerNotification({
+        subject: selectedSubject || "Study",
+        modeLabel: `Goal · ${targetMinutes}m`,
+        goalLabel: reached
+          ? `🎯 ${targetMinutes}m goal reached · ${todayGoalPart}`
+          : `Goal: ${targetMinutes}m (${targetPct}%) · ${todayGoalPart}`,
+        chronometerBaseMs: isDown
+          ? nowMs + Math.max(0, goalMs - totalElapsedMs)
+          : runStartMs - accMs,
+        isCountDown: isDown,
+        isBreak: false,
+        progressPercent: targetPct,
+      });
+      return;
+    }
+
+    if (hasSubjectGoal && activeDirection === "count_down") {
+      const subjDoneSecs = subjectPriorSeconds + totalElapsedSecs;
+      const subjRemSecs = Math.max(0, subjectGoalSeconds - subjDoneSecs);
+      const subjPct = Math.min(
+        100,
+        Math.round((subjDoneSecs / subjectGoalSeconds) * 100)
+      );
+      const subjReached = subjDoneSecs >= subjectGoalSeconds;
+      void showOngoingTimerNotification({
+        subject: selectedSubject || "Study",
+        modeLabel: "Subject Goal",
+        goalLabel: `${selectedSubject}: ${formatReportDuration(subjDoneSecs)} / ${formatReportDuration(subjectGoalSeconds)} (${subjPct}%) · ${todayGoalPart}`,
+        chronometerBaseMs: subjReached
+          ? runStartMs - accMs
+          : nowMs + subjRemSecs * 1000,
+        isCountDown: !subjReached,
+        isBreak: false,
+        progressPercent: subjPct,
+      });
+      return;
+    }
+
+    const dayRemSecs = Math.max(0, dailyGoalSeconds - studiedTodaySecs);
+    const isDayDown = activeDirection === "count_down" && dayRemSecs > 0;
+    void showOngoingTimerNotification({
+      subject: selectedSubject || "Study",
+      modeLabel: isMinimalFocus ? "Focus Mode" : "Study Timer",
+      goalLabel: `Daily Goal: ${formatReportDuration(studiedTodaySecs)} / ${formatReportDuration(dailyGoalSeconds)} (${dailyPct}%)`,
+      chronometerBaseMs: isDayDown
+        ? nowMs + dayRemSecs * 1000
+        : runStartMs - accMs,
+      isCountDown: isDayDown,
+      isBreak: false,
+      progressPercent: dailyPct,
+    });
+  };
+
+  useEffect(() => {
+    syncLiveNotificationRef.current = () => syncLiveLockScreenNotification();
+  });
+
+  useEffect(() => {
+    if (!hasHydrated) return;
+    if (startedAt === null && activeBreakStartedAtMs === null) return;
+    syncLiveNotificationRef.current?.();
+    const refreshInterval = window.setInterval(() => {
+      syncLiveNotificationRef.current?.();
+    }, 60_000);
+    return () => window.clearInterval(refreshInterval);
+  }, [hasHydrated, startedAt, activeBreakStartedAtMs]);
+
   const startTimer = () => {
     if (
       pomodoroPhase === "focus" &&
@@ -2384,33 +2583,24 @@ export default function TimerPage() {
     }
 
     if (!allNotificationsMuted) {
-      requestNotificationPermissions({ userInitiated: false }).then(() => {
-        const isStudyingFocus =
-          timerMode !== "pomodoro" || pomodoroPhase === "focus";
-        if (isStudyingFocus && selectedSubject) {
-          showOngoingTimerNotification(
-            selectedSubject,
-            timerMode === "pomodoro"
-              ? "Pomodoro"
-              : timerMode === "target"
-                ? "Target"
-                : "Study"
-          );
+      requestNotificationPermissions({ userInitiated: isAndroidNative() }).then(
+        () => {
+          syncLiveLockScreenNotification({ startedAtMs: now });
+          if (timerMode === "pomodoro") {
+            const remainingMs = Math.max(
+              0,
+              targetPomodoroSeconds * 1000 - accumulatedMs
+            );
+            schedulePomodoroFinishNotification({
+              endTimestampMs: now + remainingMs,
+              isBreak: pomodoroPhase === "break",
+              subject: selectedSubject || "Study",
+              durationMinutes:
+                pomodoroPhase === "break" ? breakMinutes : focusMinutes,
+            });
+          }
         }
-        if (timerMode === "pomodoro") {
-          const remainingMs = Math.max(
-            0,
-            targetPomodoroSeconds * 1000 - accumulatedMs
-          );
-          schedulePomodoroFinishNotification({
-            endTimestampMs: now + remainingMs,
-            isBreak: pomodoroPhase === "break",
-            subject: selectedSubject || "Study",
-            durationMinutes:
-              pomodoroPhase === "break" ? breakMinutes : focusMinutes,
-          });
-        }
-      });
+      );
     }
 
     const isStudyingFocus =
@@ -2592,6 +2782,7 @@ export default function TimerPage() {
     });
     setStatusBanner("☕ On Break — your break time is being tracked.");
     void broadcastLiveStatus(LIVE_BREAK_STATUS_TOKEN, now);
+    syncLiveLockScreenNotification({ trackedBreakStartMs: now });
   };
 
   const endTrackedBreak = (resumeStudy: boolean) => {
@@ -2630,6 +2821,7 @@ export default function TimerPage() {
     if (resumeStudy && selectedSubject) {
       startTimer();
     } else {
+      void clearOngoingTimerNotification();
       void broadcastLiveStatus(null);
       triggerHaptic("light");
       playSubtleCue("break_end");
@@ -2783,16 +2975,22 @@ export default function TimerPage() {
 
       void broadcastLiveStatus(LIVE_BREAK_STATUS_TOKEN, breakStartMs);
       if (!allNotificationsMuted) {
-        void requestNotificationPermissions({ userInitiated: false }).then(
-          () => {
-            void schedulePomodoroFinishNotification({
-              endTimestampMs: breakStartMs + breakTotalSeconds * 1000,
-              isBreak: true,
-              subject: finishedSubject || "Study",
-              durationMinutes: breakMinutes,
-            });
-          }
-        );
+        void requestNotificationPermissions({
+          userInitiated: isAndroidNative(),
+        }).then(() => {
+          syncLiveLockScreenNotification({
+            startedAtMs: breakStartMs,
+            accumulatedMsOverride: 0,
+            isBreakOverride: true,
+            breakDurationMinutesOverride: breakMinutes,
+          });
+          void schedulePomodoroFinishNotification({
+            endTimestampMs: breakStartMs + breakTotalSeconds * 1000,
+            isBreak: true,
+            subject: finishedSubject || "Study",
+            durationMinutes: breakMinutes,
+          });
+        });
       }
     } finally {
       isSavingRef.current = false;

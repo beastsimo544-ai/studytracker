@@ -13,6 +13,10 @@ import {
   isStandalonePwaMode,
 } from "@/lib/ios-pwa";
 import { notifyLocalPrefChanged } from "@/lib/pref-sync-signal";
+import {
+  clearAndroidLiveTimerNotification,
+  showAndroidLiveTimerNotification,
+} from "@/lib/android-screen-time";
 
 export type NotificationPermissionState =
   | "granted"
@@ -384,9 +388,19 @@ export async function sendAppUpdateSystemNotification(options: {
   });
 }
 
+export type OngoingTimerNotificationOptions = {
+  subject: string;
+  modeLabel: string;
+  goalLabel: string;
+  chronometerBaseMs: number;
+  isCountDown?: boolean;
+  isBreak?: boolean;
+  isOvertime?: boolean;
+  progressPercent?: number;
+};
+
 export async function showOngoingTimerNotification(
-  subject: string,
-  modeLabel: string
+  options: OngoingTimerNotificationOptions
 ) {
   if (!Capacitor.isNativePlatform()) return;
   if (isAllNotificationsMuted()) return;
@@ -395,12 +409,44 @@ export async function showOngoingTimerNotification(
     const perm = await LocalNotifications.checkPermissions();
     if (perm.display !== "granted") return;
 
+    const cleanSubject = options.subject.trim() || "Study";
+    const title = options.isBreak
+      ? `☕ ${options.modeLabel}`
+      : options.isOvertime
+        ? `🍅 ${cleanSubject} · Extra Time`
+        : `📚 ${cleanSubject} · ${options.modeLabel}`;
+    const body = options.goalLabel;
+    const subText = options.isBreak
+      ? "On Break"
+      : options.isOvertime
+        ? "Extra Time"
+        : "Focus Active";
+    const progressPercent =
+      typeof options.progressPercent === "number" &&
+      Number.isFinite(options.progressPercent)
+        ? Math.max(0, Math.min(100, Math.round(options.progressPercent)))
+        : -1;
+
+    const handledNatively = await showAndroidLiveTimerNotification({
+      title,
+      body,
+      subText,
+      chronometerBaseMs: Math.round(options.chronometerBaseMs),
+      isCountDown: Boolean(options.isCountDown),
+      isBreak: Boolean(options.isBreak),
+      progressPercent,
+    });
+
+    if (handledNatively) {
+      return;
+    }
+
     await LocalNotifications.schedule({
       notifications: [
         {
           id: ID_ONGOING_TIMER,
-          title: `Studying ${subject}`,
-          body: `${modeLabel} timer is running · Tap to return to StudyTracker`,
+          title,
+          body,
           ongoing: true,
           autoCancel: false,
           isExactNotification: false,
@@ -416,6 +462,7 @@ export async function clearOngoingTimerNotification() {
   if (!Capacitor.isNativePlatform()) return;
 
   try {
+    await clearAndroidLiveTimerNotification();
     await LocalNotifications.cancel({
       notifications: [{ id: ID_ONGOING_TIMER }],
     });
