@@ -69,6 +69,15 @@ const TAG_MAP = new Map<SessionReflectionTagId, SessionReflectionTagMeta>(
 );
 
 const TAG_TOKEN_REGEX = /\[tag:([a-z_]+)\]/g;
+const PAUSE_TOKEN_REGEX = /\[pauses:(\d+)\]/g;
+
+export type PauseAverageStats = {
+  trackedSessions: number;
+  totalPauses: number;
+  avgPausesPerSession: number;
+  zeroPauseSessions: number;
+  zeroPausePercent: number;
+};
 
 export function getReflectionTagMeta(
   id: SessionReflectionTagId
@@ -78,13 +87,14 @@ export function getReflectionTagMeta(
 
 export function parseSessionNoteAndTags(
   rawNote: string | null | undefined
-): { tags: SessionReflectionTagId[]; cleanNote: string } {
+): { tags: SessionReflectionTagId[]; cleanNote: string; pauseCount: number | null } {
   if (!rawNote) {
-    return { tags: [], cleanNote: "" };
+    return { tags: [], cleanNote: "", pauseCount: null };
   }
 
   const seen = new Set<SessionReflectionTagId>();
   const tags: SessionReflectionTagId[] = [];
+  let pauseCount: number | null = null;
 
   const cleanNote = rawNote
     .replace(TAG_TOKEN_REGEX, (_match, rawId: string) => {
@@ -95,15 +105,23 @@ export function parseSessionNoteAndTags(
       }
       return "";
     })
+    .replace(PAUSE_TOKEN_REGEX, (_match, rawCount: string) => {
+      const parsed = Number.parseInt(rawCount, 10);
+      if (Number.isFinite(parsed) && parsed >= 0) {
+        pauseCount = Math.min(999, parsed);
+      }
+      return "";
+    })
     .replace(/\s+/g, " ")
     .trim();
 
-  return { tags, cleanNote };
+  return { tags, cleanNote, pauseCount };
 }
 
 export function encodeSessionNoteWithTags(
   cleanNote: string | null | undefined,
-  tags: SessionReflectionTagId[]
+  tags: SessionReflectionTagId[],
+  pauseCount?: number | null
 ): string | null {
   const uniqueTags: SessionReflectionTagId[] = [];
   const seen = new Set<SessionReflectionTagId>();
@@ -114,7 +132,19 @@ export function encodeSessionNoteWithTags(
     }
   }
 
-  const prefix = uniqueTags.map((id) => `[tag:${id}]`).join(" ");
+  const tokens: string[] = [];
+  if (
+    typeof pauseCount === "number" &&
+    Number.isFinite(pauseCount) &&
+    pauseCount >= 0
+  ) {
+    tokens.push(`[pauses:${Math.min(999, Math.floor(pauseCount))}]`);
+  }
+  for (const id of uniqueTags) {
+    tokens.push(`[tag:${id}]`);
+  }
+
+  const prefix = tokens.join(" ");
   const trimmedNote = (cleanNote ?? "").trim();
   const combined =
     prefix && trimmedNote
@@ -123,4 +153,32 @@ export function encodeSessionNoteWithTags(
 
   if (!combined) return null;
   return combined.slice(0, 500);
+}
+
+export function computePauseAverageStats(
+  sessions: ReadonlyArray<{ note?: string | null }>
+): PauseAverageStats | null {
+  let trackedSessions = 0;
+  let totalPauses = 0;
+  let zeroPauseSessions = 0;
+
+  for (const session of sessions) {
+    const { pauseCount } = parseSessionNoteAndTags(session.note);
+    if (pauseCount === null) continue;
+    trackedSessions += 1;
+    totalPauses += pauseCount;
+    if (pauseCount === 0) {
+      zeroPauseSessions += 1;
+    }
+  }
+
+  if (trackedSessions === 0) return null;
+
+  return {
+    trackedSessions,
+    totalPauses,
+    avgPausesPerSession: Math.round((totalPauses / trackedSessions) * 10) / 10,
+    zeroPauseSessions,
+    zeroPausePercent: Math.round((zeroPauseSessions / trackedSessions) * 100),
+  };
 }

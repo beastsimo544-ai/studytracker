@@ -70,7 +70,7 @@ const DeepWorkInsightsCard = memo(function DeepWorkInsightsCard({
       </div>
 
       {!collapsed && (
-        <div className="mt-3 grid grid-cols-1 gap-2 sm:mt-3.5 sm:grid-cols-3 sm:gap-2.5">
+        <div className="mt-3 grid grid-cols-1 gap-2 sm:mt-3.5 sm:grid-cols-2 lg:grid-cols-4 sm:gap-2.5">
           {/* Peak Focus Window */}
           <div className="rounded-xl border border-white/[0.06] bg-[#09090b]/80 p-3 sm:p-3.5">
             <p className="text-[10px] font-semibold uppercase tracking-wider text-white/45">
@@ -148,6 +148,41 @@ const DeepWorkInsightsCard = memo(function DeepWorkInsightsCard({
                 </p>
                 <p className="mt-1 text-[11px] text-white/45">
                   Use &ldquo;Take a Break&rdquo; on Timer to track recovery balance.
+                </p>
+              </>
+            )}
+          </div>
+
+          {/* Avg Timer Pauses */}
+          <div className="rounded-xl border border-white/[0.08] bg-[#09090b] p-3.5">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-white/45">
+              ⏸️ Avg Pauses / Session
+            </p>
+            {insights.pauseStats ? (
+              <>
+                <p
+                  className={`mt-1 text-sm font-bold tabular-nums ${
+                    insights.pauseStats.avgPausesPerSession <= 1
+                      ? "text-emerald-300"
+                      : insights.pauseStats.avgPausesPerSession <= 2.5
+                        ? "text-white"
+                        : "text-amber-300"
+                  }`}
+                >
+                  {insights.pauseStats.avgPausesPerSession.toFixed(1)} / session
+                </p>
+                <p className="mt-1 text-[11px] text-white/50 tabular-nums">
+                  {insights.pauseStats.zeroPausePercent}% uninterrupted ·{" "}
+                  {insights.pauseStats.trackedSessions} tracked
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="mt-1 text-sm font-semibold text-white/70">
+                  No pause data yet
+                </p>
+                <p className="mt-1 text-[11px] text-white/45">
+                  Finish a timed session to track pause habits.
                 </p>
               </>
             )}

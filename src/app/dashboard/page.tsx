@@ -2527,7 +2527,11 @@ export default function Dashboard() {
             </div>
             <p className="mt-1.5 truncate text-[11px] text-white/40 tabular-nums">
               {sessions.length > 0
-                ? `${sessions.length} ${sessions.length === 1 ? "session" : "sessions"} · ${formatDuration(avgSessionSeconds)} avg`
+                ? `${sessions.length} ${sessions.length === 1 ? "session" : "sessions"} · ${formatDuration(avgSessionSeconds)} avg${
+                    deepWorkInsights.pauseStats
+                      ? ` · ${deepWorkInsights.pauseStats.avgPausesPerSession.toFixed(1)} pauses`
+                      : ""
+                  }`
                 : "Start building consistency"}
             </p>
           </div>

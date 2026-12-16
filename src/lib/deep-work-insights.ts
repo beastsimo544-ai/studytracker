@@ -1,4 +1,8 @@
 import { computeSessionFocusScore } from "./focus-score.ts";
+import {
+  computePauseAverageStats,
+  type PauseAverageStats,
+} from "./session-tags.ts";
 
 export type TimeOfDayBucket = "morning" | "afternoon" | "evening" | "night";
 export type DurationBucketId = "short" | "medium" | "deep" | "marathon";
@@ -35,6 +39,7 @@ export type DeepWorkInsights = {
     totalStudySeconds: number;
     totalBreakSeconds: number;
   } | null;
+  pauseStats: PauseAverageStats | null;
   overallAvgFocusScore: number;
 };
 
@@ -82,7 +87,7 @@ function toLocalDayKey(date: Date): string {
 }
 
 export function computeDeepWorkInsights(
-  sessions: Array<{ duration: number; created_at: string }>,
+  sessions: Array<{ duration: number; created_at: string; note?: string | null }>,
   breakMap?: Record<string, number>,
   nowMs: number = Date.now()
 ): DeepWorkInsights {
@@ -252,6 +257,10 @@ export function computeDeepWorkInsights(
     }
   }
 
+  const pauseStats = computePauseAverageStats(
+    sessions.filter((s) => Math.max(0, Math.floor(Number(s.duration) || 0)) >= 60)
+  );
+
   return {
     sessionCount: validCount,
     peakWindow,
@@ -259,6 +268,7 @@ export function computeDeepWorkInsights(
     windows,
     idealLength,
     studyBreakRatio,
+    pauseStats,
     overallAvgFocusScore:
       validCount > 0 ? Math.round(totalScoreSum / validCount) : 0,
   };

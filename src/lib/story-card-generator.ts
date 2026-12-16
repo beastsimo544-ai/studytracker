@@ -13,6 +13,7 @@ export interface StoryCardInput {
   sessionsTodayCount: number;
   completedAtIso: string;
   reflectionTags?: string[];
+  pauseCount?: number | null;
 }
 
 function formatDurationHero(totalSeconds: number): string {
@@ -222,10 +223,14 @@ export async function renderStoryCardCanvas(
   ctx.font = "700 40px system-ui, -apple-system, BlinkMacSystemFont, sans-serif";
   ctx.fillText(input.gradeLabel, cardX + 190, cardY + 84);
 
+  const pauseSuffix =
+    typeof input.pauseCount === "number" && Number.isFinite(input.pauseCount)
+      ? ` · ${input.pauseCount === 0 ? "0 pauses" : `${input.pauseCount} pause${input.pauseCount === 1 ? "" : "s"}`}`
+      : "";
   const purityLine =
     typeof input.focusScore === "number"
-      ? `${Math.round(input.focusPurityPercent)}% Focus Purity · ${Math.round(input.focusScore)} Focus Score`
-      : `${Math.round(input.focusPurityPercent)}% Focus Purity`;
+      ? `${Math.round(input.focusPurityPercent)}% Focus Purity · ${Math.round(input.focusScore)} Focus Score${pauseSuffix}`
+      : `${Math.round(input.focusPurityPercent)}% Focus Purity${pauseSuffix}`;
   ctx.fillStyle = "rgba(255,255,255,0.62)";
   ctx.font = "600 28px system-ui, -apple-system, BlinkMacSystemFont, sans-serif";
   ctx.fillText(purityLine, cardX + 190, cardY + 134);

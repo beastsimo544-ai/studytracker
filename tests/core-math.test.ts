@@ -38,6 +38,11 @@ import {
   trimStudySegmentsTail,
 } from "../src/lib/session-day-split.ts";
 import { computeDeepWorkInsights } from "../src/lib/deep-work-insights.ts";
+import {
+  computePauseAverageStats,
+  encodeSessionNoteWithTags,
+  parseSessionNoteAndTags,
+} from "../src/lib/session-tags.ts";
 import { computeExamReadinessScore } from "../src/lib/study-insights.ts";
 import {
   AUTO_PAUSE_UNATTENDED_MS,
@@ -642,6 +647,44 @@ test("computeDeepWorkInsights identifies peak focus window, ideal session length
     refMs
   );
   assert.equal(noBreaks.studyBreakRatio?.status, "no_breaks");
+});
+
+test("session-tags encodes/parses [pauses:N] alongside tags and computeDeepWorkInsights aggregates pauseStats", () => {
+  const encoded = encodeSessionNoteWithTags("Finished Ch. 4", ["deep_flow"], 2);
+  assert.equal(encoded, "[pauses:2] [tag:deep_flow] Finished Ch. 4");
+
+  const parsed = parseSessionNoteAndTags(encoded);
+  assert.equal(parsed.pauseCount, 2);
+  assert.deepEqual(parsed.tags, ["deep_flow"]);
+  assert.equal(parsed.cleanNote, "Finished Ch. 4");
+
+  const legacyParsed = parseSessionNoteAndTags("[tag:exam_drill] Past paper");
+  assert.equal(legacyParsed.pauseCount, null);
+  assert.deepEqual(legacyParsed.tags, ["exam_drill"]);
+  assert.equal(legacyParsed.cleanNote, "Past paper");
+
+  const nowIso = new Date(2026, 11, 16, 14, 0, 0).toISOString();
+  const avgOnly = computePauseAverageStats([
+    { note: "[pauses:0]" },
+    { note: "[pauses:3] Interrupted once" },
+    { note: "Legacy note without pauses" },
+    { note: "[pauses:1] [tag:breakthrough]" },
+  ]);
+  assert.ok(avgOnly);
+  assert.equal(avgOnly.trackedSessions, 3);
+  assert.equal(avgOnly.totalPauses, 4);
+  assert.equal(avgOnly.avgPausesPerSession, 1.3);
+  assert.equal(avgOnly.zeroPauseSessions, 1);
+  assert.equal(avgOnly.zeroPausePercent, 33);
+
+  const insightsWithPauses = computeDeepWorkInsights([
+    { duration: 1800, created_at: nowIso, note: "[pauses:0]" },
+    { duration: 2400, created_at: nowIso, note: "[pauses:2] Ch. 5" },
+    { duration: 30, created_at: nowIso, note: "[pauses:5]" }, // <60s ignored
+  ]);
+  assert.ok(insightsWithPauses.pauseStats);
+  assert.equal(insightsWithPauses.pauseStats.trackedSessions, 2);
+  assert.equal(insightsWithPauses.pauseStats.avgPausesPerSession, 1);
 });
 
 test("computeExamReadinessScore combines hours, syllabus, and mock signals dynamically", () => {

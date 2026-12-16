@@ -495,7 +495,15 @@ export default function HistoryPage() {
 
   const saveEdit = async (id: number) => {
     const cleanedSubject = editSubject.trim();
-    const cleanedNote = encodeSessionNoteWithTags(editNote, editTags);
+    const existingSession = sessions.find((s) => s.id === id);
+    const existingPauseCount = existingSession
+      ? parseSessionNoteAndTags(existingSession.note).pauseCount
+      : null;
+    const cleanedNote = encodeSessionNoteWithTags(
+      editNote,
+      editTags,
+      existingPauseCount
+    );
     const nextDuration = Math.min(
       24 * 3600,
       Math.max(
@@ -1127,7 +1135,9 @@ export default function HistoryPage() {
                           </span>
                         </div>
 
-                        {parsedRow.tags.length > 0 && (
+                        {(parsedRow.tags.length > 0 ||
+                          (parsedRow.pauseCount !== null &&
+                            parsedRow.pauseCount > 0)) && (
                           <div className="mt-1.5 flex flex-wrap gap-1.5">
                             {parsedRow.tags.map((tagId) => {
                               const meta = getReflectionTagMeta(tagId);
@@ -1142,6 +1152,18 @@ export default function HistoryPage() {
                                 </span>
                               );
                             })}
+                            {parsedRow.pauseCount !== null &&
+                              parsedRow.pauseCount > 0 && (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.06] px-2 py-0.5 text-[10px] font-medium text-white/75 tabular-nums">
+                                  <span aria-hidden="true">⏸️</span>
+                                  <span>
+                                    {parsedRow.pauseCount}{" "}
+                                    {parsedRow.pauseCount === 1
+                                      ? "pause"
+                                      : "pauses"}
+                                  </span>
+                                </span>
+                              )}
                           </div>
                         )}
 

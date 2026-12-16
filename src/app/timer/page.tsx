@@ -142,6 +142,10 @@ import {
   MAX_TRACKED_BREAK_SECONDS,
 } from "@/lib/forgotten-timer";
 import { sanitizeMultilineText, sanitizeText } from "@/lib/sanitize";
+import {
+  computePauseAverageStats,
+  encodeSessionNoteWithTags,
+} from "@/lib/session-tags";
 import { getFastSessionUser, supabase } from "@/lib/supabase";
 import {
   broadcastTimerStatusToExtension,
@@ -543,6 +547,8 @@ export default function TimerPage() {
     useState<TimerDirection>("count_down");
   const [targetMinutes, setTargetMinutes] = useState(60);
   const [sessionIntention, setSessionIntention] = useState("");
+  const [pauseCount, setPauseCount] = useState(0);
+  const pauseCountRef = useRef(0);
   const [showMobileIntention, setShowMobileIntention] = useState(false);
   const targetGoalCelebratedRef = useRef(false);
   const celebratedRewardKeysRef = useRef<Set<string>>(new Set());
@@ -1362,6 +1368,14 @@ export default function TimerPage() {
           if (typeof parsedTimer.completedPomodoros === "number") {
             setCompletedPomodoros(parsedTimer.completedPomodoros);
           }
+          const restoredPauses =
+            typeof parsedTimer.pauseCount === "number" &&
+            Number.isFinite(parsedTimer.pauseCount) &&
+            parsedTimer.pauseCount >= 0
+              ? Math.min(999, Math.floor(parsedTimer.pauseCount))
+              : 0;
+          pauseCountRef.current = restoredPauses;
+          setPauseCount(restoredPauses);
 
           if (typeof parsedTimer.accumulatedMs === "number") {
             const nowRestore = Date.now();
@@ -2008,6 +2022,7 @@ export default function TimerPage() {
         lastCheckInAt,
         sessionStartedAt,
         studySegments,
+        pauseCount,
         isRunning: startedAt !== null,
         seconds: Math.floor(currentMs / 1000),
         selectedSubject,
@@ -2028,6 +2043,7 @@ export default function TimerPage() {
     lastCheckInAt,
     sessionStartedAt,
     studySegments,
+    pauseCount,
     selectedSubject,
     hasHydrated,
   ]);
@@ -2413,16 +2429,17 @@ export default function TimerPage() {
       playSubtleCue("pause");
     }
     const now = getNowMs();
-    if (
-      (timerMode !== "pomodoro" || pomodoroPhase === "focus") &&
-      now > startedAt
-    ) {
-      const nextSegs = [
-        ...studySegmentsRef.current,
-        { startMs: startedAt, endMs: now },
-      ];
-      studySegmentsRef.current = nextSegs;
-      setStudySegments(nextSegs);
+    if (timerMode !== "pomodoro" || pomodoroPhase === "focus") {
+      pauseCountRef.current += 1;
+      setPauseCount(pauseCountRef.current);
+      if (now > startedAt) {
+        const nextSegs = [
+          ...studySegmentsRef.current,
+          { startMs: startedAt, endMs: now },
+        ];
+        studySegmentsRef.current = nextSegs;
+        setStudySegments(nextSegs);
+      }
     }
     const totalMs = accumulatedMs + Math.max(0, now - startedAt);
     setAccumulatedMs(totalMs);
@@ -2451,6 +2468,8 @@ export default function TimerPage() {
     setStartedAt(null);
     setAccumulatedMs(0);
     setSeconds(0);
+    pauseCountRef.current = 0;
+    setPauseCount(0);
     lastCheckInAtRef.current = null;
     setLastCheckInAt(null);
     setCheckInSecondsLeft(null);
@@ -2499,6 +2518,8 @@ export default function TimerPage() {
     setStartedAt(null);
     setAccumulatedMs(0);
     setSeconds(0);
+    pauseCountRef.current = 0;
+    setPauseCount(0);
     pomodoroTargetChimedRef.current = false;
     setPomodoroPhase("focus");
     setStatusBanner("");
@@ -2618,6 +2639,8 @@ export default function TimerPage() {
   const applyPreset = (nextPreset: "25-5" | "50-10" | "custom") => {
     if (hasSessionProgress) return;
     pomodoroTargetChimedRef.current = false;
+    pauseCountRef.current = 0;
+    setPauseCount(0);
     setPreset(nextPreset);
     if (nextPreset === "25-5") {
       setFocusMinutes(25);
@@ -2663,6 +2686,12 @@ export default function TimerPage() {
         .join(" — ");
       const cleanedNote =
         sanitizeMultilineText(rawCombinedNote, 500) || null;
+      const sessionPauseCount = pauseCountRef.current;
+      const encodedNote = encodeSessionNoteWithTags(
+        cleanedNote,
+        [],
+        sessionPauseCount
+      );
 
       if (resolvedUserId && finishedSubject) {
         const combinedSegments = [...studySegmentsRef.current];
@@ -2682,7 +2711,7 @@ export default function TimerPage() {
           await persistSplitSessionSlices({
             userId: resolvedUserId,
             subject: finishedSubject,
-            note: cleanedNote,
+            note: encodedNote,
             slices: daySlices,
           });
 
@@ -2728,6 +2757,8 @@ export default function TimerPage() {
       setStudySegments([]);
       targetGoalCelebratedRef.current = false;
       pomodoroTargetChimedRef.current = false;
+      pauseCountRef.current = 0;
+      setPauseCount(0);
       setCompletedPomodoros((prev) => prev + 1);
       setSessionIntention("");
 
@@ -2873,6 +2904,12 @@ export default function TimerPage() {
         .join(" — ");
       const cleanedNote =
         sanitizeMultilineText(rawCombinedNote, 500) || null;
+      const sessionPauseCount = pauseCountRef.current;
+      const encodedNote = encodeSessionNoteWithTags(
+        cleanedNote,
+        [],
+        sessionPauseCount
+      );
       const priorLongest = longestPriorSessionSecondsRef.current;
       const priorSubSecs = subjectTotals[finishedSubject] || 0;
       const goalSecs = Math.max(60, dailyGoalMinutes * 60);
@@ -2890,7 +2927,7 @@ export default function TimerPage() {
       } = await persistSplitSessionSlices({
         userId: resolvedUserId,
         subject: cleanedSubject,
-        note: cleanedNote,
+        note: encodedNote,
         slices: daySlices,
       });
 
@@ -2940,6 +2977,8 @@ export default function TimerPage() {
       setSeconds(0);
       targetGoalCelebratedRef.current = false;
       pomodoroTargetChimedRef.current = false;
+      pauseCountRef.current = 0;
+      setPauseCount(0);
       setSessionIntention("");
       if (timerMode === "pomodoro" && pomodoroPhase === "focus") {
         if (isPomodoroCompletedFocus) {
@@ -2982,6 +3021,17 @@ export default function TimerPage() {
               : "Study session saved!"
       );
 
+      const cachedForPauses = readCachedSessions(resolvedUserId)?.sessions ?? [];
+      const statsPoolForPauses =
+        !savedOffline &&
+        insertedSessionId !== null &&
+        cachedForPauses.some((item) => item.id === insertedSessionId)
+          ? cachedForPauses
+          : [...cachedForPauses, { note: encodedNote }];
+      const avgPausesPerSession =
+        computePauseAverageStats(statsPoolForPauses)?.avgPausesPerSession ??
+        sessionPauseCount;
+
       let report: SessionReportData | null = null;
       if (!savedOffline) {
         try {
@@ -2992,7 +3042,7 @@ export default function TimerPage() {
             durationSeconds: finalSeconds,
             mode: finishedMode,
             pomodoroMinutes: finishedPomodoroMinutes,
-            note: cleanedNote,
+            note: encodedNote,
             baseline: sessionBaselineRef.current,
             liveExtApps: liveExtAppsRef.current,
             isPomodoroBreakNext: isPomodoroCompletedFocus,
@@ -3000,6 +3050,8 @@ export default function TimerPage() {
             trackDistractions: isProRef.current,
             sessionCreatedAtIso: reportCreatedAtIso,
             todayContributionSeconds: todaySliceSeconds,
+            pauseCount: sessionPauseCount,
+            avgPausesPerSession,
           });
         } catch (reportErr) {
           console.warn("Could not build session report:", reportErr);
@@ -3076,7 +3128,7 @@ export default function TimerPage() {
             durationSeconds: finalSeconds,
             mode: finishedMode,
             pomodoroMinutes: finishedPomodoroMinutes,
-            note: cleanedNote,
+            note: encodedNote,
             completedAtIso: reportCreatedAtIso,
             sessionsTodayCount: 1,
             todayStudySeconds: todayPriorSeconds + todaySliceSeconds,
@@ -3110,6 +3162,8 @@ export default function TimerPage() {
             },
             isPomodoroBreakNext: isPomodoroCompletedFocus,
             breakMinutes,
+            pauseCount: sessionPauseCount,
+            avgPausesPerSession,
             queuedOffline: true,
             personalRecords: records,
           });
@@ -4640,6 +4694,8 @@ export default function TimerPage() {
               onClick={() => {
                 setTimerMode("stopwatch");
                 pomodoroTargetChimedRef.current = false;
+                pauseCountRef.current = 0;
+                setPauseCount(0);
                 setStatusBanner("");
               }}
               className={`h-7 rounded-full px-2 text-[11px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 sm:rounded-lg sm:px-3 sm:text-xs ${
@@ -4657,6 +4713,8 @@ export default function TimerPage() {
                 setTimerMode("target");
                 targetGoalCelebratedRef.current = false;
                 pomodoroTargetChimedRef.current = false;
+                pauseCountRef.current = 0;
+                setPauseCount(0);
                 setStatusBanner("");
                 triggerHaptic("light");
               }}
@@ -4675,6 +4733,8 @@ export default function TimerPage() {
                 setTimerMode("pomodoro");
                 setPomodoroPhase("focus");
                 pomodoroTargetChimedRef.current = false;
+                pauseCountRef.current = 0;
+                setPauseCount(0);
                 setStatusBanner("");
               }}
               className={`h-7 rounded-full px-2 text-[11px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 sm:rounded-lg sm:px-3 sm:text-xs ${

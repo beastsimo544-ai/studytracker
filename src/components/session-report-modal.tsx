@@ -100,7 +100,11 @@ function SessionReportModalContent({
       : [...selectedTags, tagId];
     setSelectedTags(nextTags);
 
-    const encoded = encodeSessionNoteWithTags(parsedNote.cleanNote, nextTags);
+    const encoded = encodeSessionNoteWithTags(
+      parsedNote.cleanNote,
+      nextTags,
+      parsedNote.pauseCount
+    );
     setIsSavingTag(true);
     const { error: tagUpdateError } = await supabase
       .from("study_sessions")
@@ -409,6 +413,57 @@ function SessionReportModalContent({
               )}
             </div>
           </div>
+
+          {(() => {
+            const resolvedPauseCount =
+              typeof report.pauseCount === "number"
+                ? report.pauseCount
+                : parsedNote.pauseCount;
+            if (resolvedPauseCount === null) return null;
+            const avgPauses =
+              typeof report.avgPausesPerSession === "number"
+                ? report.avgPausesPerSession
+                : null;
+            const isBetterOrEqualAvg =
+              avgPauses === null
+                ? resolvedPauseCount === 0
+                : resolvedPauseCount <= avgPauses;
+            return (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/[0.08] bg-[#141418] px-3.5 py-2.5 sm:px-4">
+                <div className="flex items-center gap-2.5">
+                  <span aria-hidden="true" className="text-sm">
+                    ⏸️
+                  </span>
+                  <div>
+                    <p className="text-[11px] font-medium uppercase tracking-wider text-white/45">
+                      Timer Pauses
+                    </p>
+                    <p className="font-mono text-sm font-bold text-white tabular-nums">
+                      {resolvedPauseCount}{" "}
+                      <span className="font-sans text-xs font-normal text-white/55">
+                        {resolvedPauseCount === 0
+                          ? "· Uninterrupted flow"
+                          : resolvedPauseCount === 1
+                            ? "pause"
+                            : "pauses"}
+                      </span>
+                    </p>
+                  </div>
+                </div>
+                {avgPauses !== null && (
+                  <span
+                    className={`rounded-full border px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums ${
+                      isBetterOrEqualAvg
+                        ? "border-emerald-500/30 bg-emerald-500/12 text-emerald-200"
+                        : "border-amber-500/30 bg-amber-500/12 text-amber-200"
+                    }`}
+                  >
+                    Avg {avgPauses.toFixed(1)} / session
+                  </span>
+                )}
+              </div>
+            );
+          })()}
 
           {/* Daily Goal Progress Card */}
           <div className="mt-3 rounded-2xl border border-white/[0.08] bg-[#141418] p-4">
@@ -826,6 +881,10 @@ function SessionReportModalContent({
                   sessionsTodayCount: report.sessionsTodayCount,
                   completedAtIso: report.completedAtIso,
                   reflectionTags: selectedTags,
+                  pauseCount:
+                    typeof report.pauseCount === "number"
+                      ? report.pauseCount
+                      : parsedNote.pauseCount,
                 });
                 toast.success(
                   outcome === "shared"
