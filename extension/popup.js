@@ -34,7 +34,62 @@ function renderState(res) {
   if (!res || !res.ok) return;
   if (res.dashboardUrl) dashboardUrl = res.dashboardUrl;
 
-  const { summary, auth, lastSyncAt, lastSyncError, timerStatus, strictBlockerEnabled, isPro } = res;
+  const {
+    summary,
+    auth,
+    lastSyncAt,
+    lastSyncError,
+    timerStatus,
+    strictBlockerEnabled,
+    isPro,
+    nowPlaying,
+    shareListening,
+    lastNowPlayingError,
+  } = res;
+
+  const npBanner = document.getElementById("now-playing-banner");
+  const npText = document.getElementById("now-playing-text");
+  const npSource = document.getElementById("now-playing-source");
+  if (npBanner && npText && npSource) {
+    const sourceLabels = {
+      spotify: "Spotify",
+      youtube_music: "YT Music",
+      soundcloud: "SoundCloud",
+    };
+    const sourceColors = {
+      spotify: "#1DB954",
+      youtube_music: "#FF0033",
+      soundcloud: "#FF5500",
+    };
+    if (auth && shareListening === false) {
+      npBanner.classList.remove("hidden");
+      npText.textContent = "🎵 Listening sharing is Off in Settings";
+      npSource.textContent = "Off";
+      npSource.style.color = "#a1a1aa";
+      const dot = npBanner.querySelector(".now-playing-dot");
+      if (dot) dot.style.background = "#71717a";
+    } else if (nowPlaying && nowPlaying.title) {
+      npBanner.classList.remove("hidden");
+      const label = nowPlaying.artist
+        ? `${nowPlaying.title} - ${nowPlaying.artist}`
+        : nowPlaying.title;
+      npText.textContent = `🎵 Listening to ${label}`;
+      npSource.textContent = sourceLabels[nowPlaying.source] || "Music";
+      const accent = sourceColors[nowPlaying.source] || "#10b981";
+      npSource.style.color = accent;
+      const dot = npBanner.querySelector(".now-playing-dot");
+      if (dot) dot.style.background = accent;
+    } else if (auth && lastNowPlayingError) {
+      npBanner.classList.remove("hidden");
+      npText.textContent = `🎵 ${lastNowPlayingError}`;
+      npSource.textContent = "Error";
+      npSource.style.color = "#fb7185";
+      const dot = npBanner.querySelector(".now-playing-dot");
+      if (dot) dot.style.background = "#fb7185";
+    } else {
+      npBanner.classList.add("hidden");
+    }
+  }
 
   const strictBtn = document.getElementById("strict-toggle-btn");
   const strictDesc = document.getElementById("strict-desc");

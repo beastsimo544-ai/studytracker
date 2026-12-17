@@ -230,6 +230,8 @@ async function getStore() {
     "shareListening",
     "musicTabs",
     "lastNowPlayingSync",
+    "currentNowPlaying",
+    "lastNowPlayingError",
   ]);
   return {
     dailyUsage: data.dailyUsage || {},
@@ -256,6 +258,8 @@ async function getStore() {
     musicTabs:
       data.musicTabs && typeof data.musicTabs === "object" ? data.musicTabs : {},
     lastNowPlayingSync: data.lastNowPlayingSync || null,
+    currentNowPlaying: data.currentNowPlaying || null,
+    lastNowPlayingError: data.lastNowPlayingError || "",
   };
 }
 
@@ -572,35 +576,146 @@ const VALID_MUSIC_SOURCES = new Set(["spotify", "youtube_music", "soundcloud"]);
 const MUSIC_HEARTBEAT_MS = 2 * 60 * 1000;
 const MUSIC_TAB_STALE_MS = 3 * 60 * 1000;
 
+function detectMusicSourceFromUrl(url) {
+  const host = getHostnameFromUrl(url);
+  if (!host) return null;
+  if (host === "open.spotify.com" || host.endsWith(".open.spotify.com")) {
+    return "spotify";
+  }
+  if (host === "music.youtube.com") {
+    return "youtube_music";
+  }
+  if (host === "soundcloud.com" || host.endsWith(".soundcloud.com")) {
+    return "soundcloud";
+  }
+  return null;
+}
+
+function parseTrackFromTabTitle(rawTitle, source) {
+  const cleaned = String(rawTitle || "").replace(/\s+/g, " ").trim();
+  if (!cleaned) return null;
+
+  if (source === "youtube_music") {
+    const stripped = cleaned
+      .replace(/\s*[-–—|]\s*YouTube Music$/i, "")
+      .trim();
+    if (
+      !stripped ||
+      /^YouTube Music$/i.test(stripped) ||
+      /^Home$/i.test(stripped)
+    ) {
+      return null;
+    }
+    return { title: stripped.slice(0, 160), artist: "" };
+  }
+
+  if (source === "spotify") {
+    if (/^Spotify(?:\s*[–—-]\s*Web Player.*)?$/i.test(cleaned)) {
+      return null;
+    }
+    const bulletMatch = cleaned.match(/^(.+?)\s*[•·]\s*(.+)$/);
+    if (bulletMatch) {
+      return {
+        title: bulletMatch[1].trim().slice(0, 160),
+        artist: bulletMatch[2].trim().slice(0, 160),
+      };
+    }
+    const dashMatch = cleaned.match(/^(.+?)\s+[-–—]\s+(.+)$/);
+    if (dashMatch) {
+      return {
+        title: dashMatch[1].trim().slice(0, 160),
+        artist: dashMatch[2].trim().slice(0, 160),
+      };
+    }
+    return { title: cleaned.slice(0, 160), artist: "" };
+  }
+
+  if (source === "soundcloud") {
+    const stripped = cleaned
+      .replace(/^[▶►]\s*/, "")
+      .replace(/\s*[|]\s*Listen online.*$/i, "")
+      .replace(/\s*[-–—|]\s*Free Listening on SoundCloud$/i, "")
+      .replace(/\s*[-–—|]\s*SoundCloud$/i, "")
+      .trim();
+    if (!stripped || /^SoundCloud$/i.test(stripped)) {
+      return null;
+    }
+    const byMatch = stripped.match(/^(.+?)\s+by\s+(.+)$/i);
+    if (byMatch) {
+      return {
+        title: byMatch[1].trim().slice(0, 160),
+        artist: byMatch[2].trim().slice(0, 160),
+      };
+    }
+    return { title: stripped.slice(0, 160), artist: "" };
+  }
+
+  return null;
+}
+
 async function pruneAndPickActiveMusicTab(rawMusicTabs) {
   const now = Date.now();
   const cleaned = {};
-  const tabIds = Object.keys(rawMusicTabs || {});
+  const tabs = await chrome.tabs.query({}).catch(() => []);
+  const seenTabKeys = new Set();
 
-  for (const rawId of tabIds) {
-    const entry = rawMusicTabs[rawId];
-    if (!entry || !entry.playing || !entry.title || !VALID_MUSIC_SOURCES.has(entry.source)) {
+  for (const tab of tabs) {
+    if (!tab || typeof tab.id !== "number") continue;
+    const key = String(tab.id);
+    const sourceFromUrl = detectMusicSourceFromUrl(tab.url);
+    if (!sourceFromUrl) continue;
+
+    seenTabKeys.add(key);
+    const existing = rawMusicTabs?.[key];
+    const isFreshDomEntry = Boolean(
+      existing &&
+        existing.playing &&
+        existing.title &&
+        VALID_MUSIC_SOURCES.has(existing.source) &&
+        now - (existing.receivedAt || 0) <= MUSIC_TAB_STALE_MS
+    );
+
+    if (tab.audible) {
+      const titleFallback = parseTrackFromTabTitle(tab.title, sourceFromUrl);
+      if (isFreshDomEntry) {
+        cleaned[key] = {
+          ...existing,
+          source: sourceFromUrl,
+          audible: true,
+          receivedAt: now,
+        };
+      } else if (titleFallback && titleFallback.title) {
+        cleaned[key] = {
+          playing: true,
+          title: titleFallback.title,
+          artist: titleFallback.artist || "",
+          source: sourceFromUrl,
+          audible: true,
+          receivedAt: now,
+        };
+      }
       continue;
     }
-    if (now - (entry.receivedAt || 0) > MUSIC_TAB_STALE_MS) {
-      continue;
-    }
-    const numericId = Number(rawId);
-    if (Number.isInteger(numericId) && numericId > 0) {
-      const tab = await chrome.tabs.get(numericId).catch(() => null);
-      if (!tab) continue;
-      cleaned[rawId] = {
-        ...entry,
-        audible: Boolean(tab.audible),
+
+    // Not currently audible: keep only for a very short grace window (8s) in case
+    // Chrome hasn't flipped tab.audible yet right as playback starts, then clear.
+    if (isFreshDomEntry && now - (existing.receivedAt || 0) <= 8000) {
+      cleaned[key] = {
+        ...existing,
+        source: sourceFromUrl,
+        audible: false,
       };
-    } else {
-      cleaned[rawId] = entry;
     }
   }
 
   const candidates = Object.values(cleaned).sort((a, b) => {
     if (Boolean(b.audible) !== Boolean(a.audible)) {
       return b.audible ? 1 : -1;
+    }
+    const bHasArtist = Boolean(b.artist);
+    const aHasArtist = Boolean(a.artist);
+    if (bHasArtist !== aHasArtist) {
+      return bHasArtist ? 1 : -1;
     }
     return (b.receivedAt || 0) - (a.receivedAt || 0);
   });
@@ -610,8 +725,6 @@ async function pruneAndPickActiveMusicTab(rawMusicTabs) {
 
 async function syncNowPlayingFromExtension(force = false) {
   const store = await getStore();
-  if (!store.auth) return;
-
   const { cleaned, best } = await pruneAndPickActiveMusicTab(store.musicTabs);
   const now = Date.now();
   const shareEnabled = store.shareListening !== false;
@@ -625,6 +738,13 @@ async function syncNowPlayingFromExtension(force = false) {
         }
       : null;
 
+  await chrome.storage.local.set({
+    musicTabs: cleaned,
+    currentNowPlaying: targetTrack,
+  });
+
+  if (!store.auth) return;
+
   const nextSig = targetTrack
     ? `${targetTrack.source}|${targetTrack.title}|${targetTrack.artist}`
     : "";
@@ -634,8 +754,6 @@ async function syncNowPlayingFromExtension(force = false) {
     ? true
     : nextSig !== prevSync.sig ||
       (nextSig !== "" && now - (prevSync.syncedAt || 0) >= MUSIC_HEARTBEAT_MS);
-
-  await chrome.storage.local.set({ musicTabs: cleaned });
 
   if (!shouldPush) return;
   if (!force && nextSig === "" && prevSync.sig === "") return;
@@ -661,10 +779,20 @@ async function syncNowPlayingFromExtension(force = false) {
     if (res.ok) {
       await chrome.storage.local.set({
         lastNowPlayingSync: { sig: nextSig, syncedAt: now },
+        lastNowPlayingError: "",
+      });
+    } else {
+      const errText = await res.text().catch(() => "");
+      await chrome.storage.local.set({
+        lastNowPlayingError: errText
+          ? errText.slice(0, 140)
+          : `NowPlaying sync failed (${res.status})`,
       });
     }
   } catch {
-    // Retry on next heartbeat
+    await chrome.storage.local.set({
+      lastNowPlayingError: "Network error syncing music status.",
+    });
   }
 }
 
@@ -973,6 +1101,15 @@ chrome.tabs.onActivated.addListener(async (activeInfo) => {
 });
 
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+  if (
+    detectMusicSourceFromUrl(tab?.url) &&
+    (changeInfo.audible !== undefined ||
+      typeof changeInfo.title === "string" ||
+      changeInfo.url ||
+      changeInfo.status === "complete")
+  ) {
+    void syncNowPlayingFromExtension(false);
+  }
   if (!changeInfo.url && changeInfo.status !== "complete") return;
   if (!tab?.active) return;
   const win = await chrome.windows.get(tab.windowId).catch(() => null);
@@ -1101,8 +1238,9 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         (message.triggerSync || Date.now() - store.lastSyncAt > 15000)
       ) {
         await syncTodayToSupabase(true);
-        store = await getStore();
       }
+      await syncNowPlayingFromExtension(Boolean(message.triggerSync));
+      store = await getStore();
       const summary = buildTodaySummary(store);
       sendResponse({
         ok: true,
@@ -1116,6 +1254,9 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         timerStatus: getEffectiveTimerStatus(store),
         strictBlockerEnabled: Boolean(store.strictBlockerEnabled),
         isPro: Boolean(store.isPro),
+        nowPlaying: store.currentNowPlaying,
+        shareListening: store.shareListening !== false,
+        lastNowPlayingError: store.lastNowPlayingError || "",
         summary,
       });
       return;
@@ -1159,6 +1300,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       const activeDomain = await detectCurrentFocusedDomain();
       await flushElapsedTime(activeDomain);
       const syncResult = await syncTodayToSupabase(true);
+      await syncNowPlayingFromExtension(true);
       sendResponse({ ok: true, syncResult });
       return;
     }
@@ -1175,6 +1317,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         "shareListening",
         "musicTabs",
         "lastNowPlayingSync",
+        "currentNowPlaying",
+        "lastNowPlayingError",
       ]);
       sendResponse({ ok: true });
       return;
@@ -1211,6 +1355,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       const domain = await detectCurrentFocusedDomain();
       await flushElapsedTime(domain);
       const result = await syncTodayToSupabase(true);
+      await syncNowPlayingFromExtension(true);
       sendResponse(result);
       return;
     }

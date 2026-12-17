@@ -69,6 +69,19 @@
       }
     }
 
+    if (playing && !title) {
+      const doc = cleanText(document.title || "");
+      if (doc && !/^Spotify(?:\s*[–—-]\s*Web Player.*)?$/i.test(doc)) {
+        const m = doc.match(/^(.+?)\s*[•·]\s*(.+)$/);
+        if (m) {
+          title = cleanText(m[1]);
+          if (!artist) artist = cleanText(m[2]);
+        } else {
+          title = doc;
+        }
+      }
+    }
+
     return {
       playing: Boolean(playing && title),
       title,
@@ -79,9 +92,12 @@
 
   function readYouTubeMusic() {
     let playing = false;
-    const videoEl = document.querySelector("video");
-    if (videoEl) {
-      playing = !videoEl.paused && !videoEl.ended && videoEl.readyState >= 2;
+    const mediaEls = Array.from(document.querySelectorAll("video, audio"));
+    const hasPlayingMedia = mediaEls.some(
+      (el) => !el.paused && !el.ended && el.readyState >= 2
+    );
+    if (hasPlayingMedia) {
+      playing = true;
     } else {
       const playPauseBtn = document.querySelector("#play-pause-button");
       const label = (
@@ -91,6 +107,8 @@
       ).toLowerCase();
       playing =
         label.includes("pause") ||
+        label.includes("pausa") ||
+        label.includes("pausar") ||
         navigator.mediaSession?.playbackState === "playing";
     }
 
@@ -100,16 +118,24 @@
 
     if (!title) {
       const titleEl = document.querySelector(
-        "ytmusic-player-bar .title.ytmusic-player-bar, ytmusic-player-bar yt-formatted-string.title"
+        "ytmusic-player-bar .content-info-wrapper .title, ytmusic-player-bar .title.ytmusic-player-bar, ytmusic-player-bar yt-formatted-string.title"
       );
       title = cleanText(titleEl?.textContent || "");
     }
     if (!artist) {
       const bylineEl = document.querySelector(
-        "ytmusic-player-bar .byline.ytmusic-player-bar a, ytmusic-player-bar .byline"
+        "ytmusic-player-bar .byline-wrapper a, ytmusic-player-bar .byline.ytmusic-player-bar a, ytmusic-player-bar .byline"
       );
       const rawByline = cleanText(bylineEl?.textContent || "");
       artist = cleanText(rawByline.split("•")[0] || "");
+    }
+    if (playing && !title) {
+      const docTitle = cleanText(document.title || "")
+        .replace(/\s*[-–—|]\s*YouTube Music$/i, "")
+        .trim();
+      if (docTitle && !/^YouTube Music$/i.test(docTitle)) {
+        title = docTitle;
+      }
     }
 
     return {
@@ -146,6 +172,22 @@
       artist = cleanText(
         artistEl?.getAttribute("title") || artistEl?.textContent || ""
       );
+    }
+    if (playing && !title) {
+      const docTitle = cleanText(document.title || "")
+        .replace(/^[▶►]\s*/, "")
+        .replace(/\s*[|]\s*Listen online.*$/i, "")
+        .replace(/\s*[-–—|]\s*SoundCloud$/i, "")
+        .trim();
+      if (docTitle && !/^SoundCloud$/i.test(docTitle)) {
+        const m = docTitle.match(/^(.+?)\s+by\s+(.+)$/i);
+        if (m) {
+          title = cleanText(m[1]);
+          if (!artist) artist = cleanText(m[2]);
+        } else {
+          title = docTitle;
+        }
+      }
     }
 
     return {
