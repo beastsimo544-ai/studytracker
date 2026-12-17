@@ -100,18 +100,11 @@ import {
   type PrivacyPrefs,
 } from "@/lib/privacy-prefs";
 import { clearUserCountry, syncUserCountryFromIp } from "@/lib/country-sync";
-import { isAndroidNative } from "@/lib/android-screen-time";
 import {
-  checkAndroidNotificationListenerPermission,
-  formatNowPlayingDisplay,
-  getAndroidNowPlaying,
-  getNowPlayingSourceMeta,
   loadLocalShareListening,
   NOW_PLAYING_UPDATED_EVENT,
-  openAndroidNotificationListenerSettings,
   saveLocalShareListening,
   saveShareListeningSetting,
-  type NowPlayingData,
 } from "@/lib/now-playing";
 import {
   DEFAULT_WEEKDAY_GOAL_SCHEDULE,
@@ -265,11 +258,6 @@ export default function SettingsPage() {
   const [soundCuesEnabled, setSoundCuesEnabled] = useState(true);
   const [shareListening, setShareListening] = useState(true);
   const [isSavingShareListening, setIsSavingShareListening] = useState(false);
-  const [isAndroidApp, setIsAndroidApp] = useState(false);
-  const [androidNotifListenerGranted, setAndroidNotifListenerGranted] =
-    useState(false);
-  const [androidDetectedTrack, setAndroidDetectedTrack] =
-    useState<NowPlayingData | null>(null);
 
   const handleSignOut = async () => {
     if (isSigningOut) return;
@@ -585,16 +573,6 @@ export default function SettingsPage() {
         setShareListening(loadLocalShareListening(user.id));
       }
 
-      if (isAndroidNative()) {
-        setIsAndroidApp(true);
-        const [granted, track] = await Promise.all([
-          checkAndroidNotificationListenerPermission(),
-          getAndroidNowPlaying(),
-        ]);
-        setAndroidNotifListenerGranted(granted);
-        setAndroidDetectedTrack(track);
-      }
-
       if (foundProfile) {
         setHasProfileRow(true);
         setUsername(profileUsername);
@@ -701,23 +679,6 @@ export default function SettingsPage() {
     };
     window.addEventListener(NOW_PLAYING_UPDATED_EVENT, handleNowPlayingSync);
 
-    const refreshAndroidListenerStatus = async () => {
-      if (!isAndroidNative()) return;
-      const [granted, track] = await Promise.all([
-        checkAndroidNotificationListenerPermission(),
-        getAndroidNowPlaying(),
-      ]);
-      setAndroidNotifListenerGranted(granted);
-      setAndroidDetectedTrack(track);
-    };
-    window.addEventListener("focus", refreshAndroidListenerStatus);
-    const handleVisibilityRefresh = () => {
-      if (document.visibilityState === "visible") {
-        void refreshAndroidListenerStatus();
-      }
-    };
-    document.addEventListener("visibilitychange", handleVisibilityRefresh);
-
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
@@ -750,8 +711,6 @@ export default function SettingsPage() {
         handleAppearanceSync
       );
       window.removeEventListener(NOW_PLAYING_UPDATED_EVENT, handleNowPlayingSync);
-      window.removeEventListener("focus", refreshAndroidListenerStatus);
-      document.removeEventListener("visibilitychange", handleVisibilityRefresh);
       window.removeEventListener(BILLING_UPDATED_EVENT, handleBillingUpdated);
     };
   }, [router, toast, userId, refreshSyncMeta]);
@@ -3068,44 +3027,9 @@ export default function SettingsPage() {
             </button>
           </div>
 
-          {isAndroidApp ? (
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 border-t border-white/[0.06] pt-3">
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <p className="text-[11px] font-semibold text-white">
-                    Android Media Notification Access
-                  </p>
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                      androidNotifListenerGranted
-                        ? "bg-emerald-500/15 text-emerald-300"
-                        : "bg-amber-500/15 text-amber-200"
-                    }`}
-                  >
-                    {androidNotifListenerGranted ? "Granted ✓" : "Permission Needed"}
-                  </span>
-                </div>
-                <p className="mt-0.5 text-[11px] text-white/45">
-                  {androidDetectedTrack
-                    ? `Detected now: ${formatNowPlayingDisplay(androidDetectedTrack)} (${getNowPlayingSourceMeta(androidDetectedTrack.source).label})`
-                    : "Reads active media playback notifications from Spotify, YouTube Music & SoundCloud."}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => void openAndroidNotificationListenerSettings()}
-                className="inline-flex h-8 shrink-0 items-center rounded-xl border border-white/15 bg-[#111113] px-3 text-[11px] font-semibold text-white/85 transition hover:border-white/30 hover:text-white"
-              >
-                {androidNotifListenerGranted
-                  ? "Notification Settings"
-                  : "Enable Notification Access"}
-              </button>
-            </div>
-          ) : (
-            <p className="mt-2 border-t border-white/[0.06] pt-2 text-[10px] text-white/40">
-              Web detection runs automatically through the StudyTracker Chrome Extension on open Spotify, YouTube Music &amp; SoundCloud tabs.
-            </p>
-          )}
+          <p className="mt-2 border-t border-white/[0.06] pt-2 text-[10px] text-white/40">
+            Automatic detection runs via the StudyTracker Chrome Extension on Spotify, YouTube Music &amp; SoundCloud — and syncs live to both Web &amp; Android.
+          </p>
         </div>
       </section>
 

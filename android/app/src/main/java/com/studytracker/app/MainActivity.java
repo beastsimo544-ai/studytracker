@@ -25,7 +25,6 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(ScreenTimePlugin.class);
-        registerPlugin(NowPlayingPlugin.class);
         super.onCreate(savedInstanceState);
         if (this.bridge != null && this.bridge.getWebView() != null) {
             WebSettings webSettings = this.bridge.getWebView().getSettings();

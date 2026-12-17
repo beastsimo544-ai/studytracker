@@ -1,8 +1,8 @@
 {
-  "version": "2.2.26",
-  "buildCode": 62,
+  "version": "2.2.27",
+  "buildCode": 63,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Hardened v1+v2+v3 APK signing compatibility, live auto-updating Now Playing status across Friends/Profile/Studying Now, and Discord-style Pro music nameplate effects.",
-  "releasedAt": "2026-12-17T17:05:00Z"
+  "notes": "Fixed Android 'App not installed' Play Protect block by removing BIND_NOTIFICATION_LISTENER_SERVICE from the sideloaded APK while keeping live Now Playing & Pro music nameplate effects.",
+  "releasedAt": "2026-12-17T17:25:00Z"
 }
