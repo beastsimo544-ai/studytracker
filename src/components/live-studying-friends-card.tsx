@@ -7,6 +7,12 @@ import UserAvatar from "@/components/user-avatar";
 import { isProfileRowPro } from "@/lib/billing";
 import { isLiveBreakStatus, parseLiveBreakStatus } from "@/lib/break-tracker";
 import { CLOUD_PREFS_HYDRATED_EVENT } from "@/lib/cloud-prefs-sync";
+import { NOW_PLAYING_UPDATED_EVENT } from "@/lib/now-playing";
+import {
+  formatNowPlayingDisplay,
+  getNowPlayingSourceMeta,
+  resolveVisibleNowPlaying,
+} from "@/lib/now-playing-math";
 import {
   loadPrivacyPrefs,
   PRIVACY_PREFS_UPDATED_EVENT,
@@ -24,6 +30,8 @@ type LiveStudyingFriend = {
   isOnBreak: boolean;
   startedAtIso: string;
   isPro: boolean;
+  nowPlaying?: unknown;
+  shareListening?: boolean | null;
 };
 
 type RawFriendshipRow = {
@@ -41,6 +49,8 @@ type RawProfileRow = {
   plan?: string | null;
   is_comped?: boolean | null;
   premium_expires_at?: string | null;
+  now_playing?: unknown;
+  share_listening?: boolean | null;
 };
 
 function formatLiveElapsed(startedAtIso: string, nowMs: number): string {
@@ -176,6 +186,8 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
             isOnBreak: isLiveBreakStatus(rawSubject),
             startedAtIso: row.studying_started_at as string,
             isPro: cachedMeta?.isPro ?? false,
+            nowPlaying: row.now_playing ?? null,
+            shareListening: row.share_listening ?? true,
           };
         })
         .sort(
@@ -227,11 +239,21 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
       }
 
       // Lightweight status query — excludes heavy avatar_url blobs on every poll
-      const statusRes = await supabase
+      const fullStatusRes = await supabase
         .from("profiles")
-        .select("user_id, studying_subject, studying_started_at")
+        .select(
+          "user_id, studying_subject, studying_started_at, now_playing, share_listening"
+        )
         .in("user_id", uniqueFriendIds)
         .not("studying_started_at", "is", null);
+
+      const statusRes = fullStatusRes.error
+        ? await supabase
+            .from("profiles")
+            .select("user_id, studying_subject, studying_started_at")
+            .in("user_id", uniqueFriendIds)
+            .not("studying_started_at", "is", null)
+        : fullStatusRes;
 
       const now = Date.now();
       const liveRows = (
@@ -247,9 +269,12 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
 
       const nextSignatures = new Map<string, string>();
       for (const row of liveRows) {
+        const npSig =
+          row.now_playing == null ? "" : JSON.stringify(row.now_playing);
+        const shareSig = row.share_listening === false ? "0" : "1";
         nextSignatures.set(
           row.user_id,
-          `${(row.studying_subject || "").trim()}::${row.studying_started_at || ""}`
+          `${(row.studying_subject || "").trim()}::${row.studying_started_at || ""}::${shareSig}::${npSig}`
         );
       }
       lastLiveSignatureByUserRef.current = nextSignatures;
@@ -268,14 +293,27 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
 
     try {
       const cutoffIso = new Date(Date.now() - MAX_LIVE_SESSION_MS).toISOString();
-      const statusRes = await supabase
+      const fullStatusRes = await supabase
         .from("profiles")
-        .select("user_id, studying_subject, studying_started_at")
+        .select(
+          "user_id, studying_subject, studying_started_at, now_playing, share_listening"
+        )
         .not("studying_subject", "is", null)
         .not("studying_started_at", "is", null)
         .gte("studying_started_at", cutoffIso)
         .order("studying_started_at", { ascending: true })
         .limit(60);
+
+      const statusRes = fullStatusRes.error
+        ? await supabase
+            .from("profiles")
+            .select("user_id, studying_subject, studying_started_at")
+            .not("studying_subject", "is", null)
+            .not("studying_started_at", "is", null)
+            .gte("studying_started_at", cutoffIso)
+            .order("studying_started_at", { ascending: true })
+            .limit(60)
+        : fullStatusRes;
 
       const now = Date.now();
       const liveRows = (
@@ -330,27 +368,111 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
           void loadLiveFriends();
         }
       }
-    }, 300_000);
+    }, 20_000);
 
-    const handleVisibility = () => {
+    const handleVisibilityOrFocus = () => {
       if (document.visibilityState !== "visible") return;
       if (scopeRef.current === "global") {
-        if (Date.now() - lastGlobalFetchAtRef.current >= 60_000) {
+        if (Date.now() - lastGlobalFetchAtRef.current >= 5_000) {
           void loadLiveGlobal();
         }
-      } else if (Date.now() - lastFetchAtRef.current >= 60_000) {
+      } else if (Date.now() - lastFetchAtRef.current >= 5_000) {
         void loadLiveFriends();
       }
     };
 
-    document.addEventListener("visibilitychange", handleVisibility);
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+    window.addEventListener("focus", handleVisibilityOrFocus);
 
     return () => {
       window.clearTimeout(initialTimer);
       window.clearInterval(refreshInterval);
-      document.removeEventListener("visibilitychange", handleVisibility);
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+      window.removeEventListener("focus", handleVisibilityOrFocus);
     };
   }, [loadLiveFriends, loadLiveGlobal, userId]);
+
+  useEffect(() => {
+    if (!userId || typeof window === "undefined") return;
+
+    const patchSelfNowPlaying = (
+      nextNowPlaying: unknown,
+      nextShareListening?: boolean
+    ) => {
+      const normalized = nextNowPlaying ?? null;
+      const nextSig = normalized === null ? "" : JSON.stringify(normalized);
+      const patchList = (prev: LiveStudyingFriend[]) => {
+        let changed = false;
+        const next = prev.map((entry) => {
+          if (entry.userId !== userId) return entry;
+          const prevSig =
+            entry.nowPlaying == null ? "" : JSON.stringify(entry.nowPlaying);
+          const resolvedShare =
+            typeof nextShareListening === "boolean"
+              ? nextShareListening
+              : (entry.shareListening ?? true);
+          if (
+            prevSig === nextSig &&
+            (entry.shareListening ?? true) === resolvedShare
+          ) {
+            return entry;
+          }
+          changed = true;
+          return {
+            ...entry,
+            nowPlaying: normalized,
+            shareListening: resolvedShare,
+          };
+        });
+        return changed ? next : prev;
+      };
+      setNowMs(Date.now());
+      setLiveGlobal(patchList);
+      setLiveFriends(patchList);
+    };
+
+    const handleExtensionNowPlaying = (event: MessageEvent) => {
+      if (event.source !== window || event.origin !== window.location.origin) {
+        return;
+      }
+      const data = event.data as
+        | {
+            type?: string;
+            payload?: { nowPlaying?: unknown; shareListening?: boolean };
+          }
+        | undefined;
+      if (data?.type !== "STUDYTRACKER_EXT_NOW_PLAYING" || !data.payload) {
+        return;
+      }
+      patchSelfNowPlaying(
+        data.payload.nowPlaying ?? null,
+        data.payload.shareListening
+      );
+    };
+
+    const handleLocalNowPlayingEvent = (event: Event) => {
+      const custom = event as CustomEvent<{
+        userId?: string;
+        nowPlaying?: unknown;
+        shareListening?: boolean;
+      }>;
+      if (custom.detail?.userId && custom.detail.userId !== userId) return;
+      patchSelfNowPlaying(
+        custom.detail?.nowPlaying ?? null,
+        custom.detail?.shareListening
+      );
+    };
+
+    window.addEventListener("message", handleExtensionNowPlaying);
+    window.addEventListener(NOW_PLAYING_UPDATED_EVENT, handleLocalNowPlayingEvent);
+    return () => {
+      window.removeEventListener("message", handleExtensionNowPlaying);
+      window.removeEventListener(
+        NOW_PLAYING_UPDATED_EVENT,
+        handleLocalNowPlayingEvent
+      );
+    };
+  }, [userId]);
 
   useEffect(() => {
     if (!userId) return;
@@ -400,15 +522,20 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
           user_id?: string;
           studying_subject?: string | null;
           studying_started_at?: string | null;
+          now_playing?: unknown;
+          share_listening?: boolean | null;
         } | null;
         if (!row?.user_id || !friendIdsRef.current.has(row.user_id)) return;
 
-        const nextSig = `${(row.studying_subject || "").trim()}::${row.studying_started_at || ""}`;
+        const npSig =
+          row.now_playing == null ? "" : JSON.stringify(row.now_playing);
+        const shareSig = row.share_listening === false ? "0" : "1";
+        const nextSig = `${(row.studying_subject || "").trim()}::${row.studying_started_at || ""}::${shareSig}::${npSig}`;
         const prevSig =
-          lastLiveSignatureByUserRef.current.get(row.user_id) ?? "::";
+          lastLiveSignatureByUserRef.current.get(row.user_id) ?? "::1::";
         if (nextSig === prevSig) return;
 
-        if (nextSig === "::") {
+        if (!(row.studying_subject || "").trim() && !row.studying_started_at) {
           lastLiveSignatureByUserRef.current.delete(row.user_id);
         } else {
           lastLiveSignatureByUserRef.current.set(row.user_id, nextSig);
@@ -604,18 +731,31 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
               const elapsedText = formatLiveElapsed(entry.startedAtIso, nowMs);
               const isSelf = entry.userId === userId;
               const isFriend = !isSelf && friendIdSet.has(entry.userId);
+              const visibleNowPlaying =
+                nowMs > 0
+                  ? resolveVisibleNowPlaying(
+                      entry.nowPlaying,
+                      entry.shareListening,
+                      nowMs
+                    )
+                  : null;
+              const musicMeta = visibleNowPlaying
+                ? getNowPlayingSourceMeta(visibleNowPlaying.source)
+                : null;
 
               return (
                 <Link
                   key={entry.userId}
                   href={getProfileHref(entry, userId)}
-                  className={`flex items-center justify-between gap-3 rounded-xl border bg-[#09090b] px-3 py-2.5 transition ${
+                  className={`flex items-center justify-between gap-3 rounded-xl border bg-[#09090b] px-3 ${
+                    visibleNowPlaying ? "py-2" : "py-2.5"
+                  } transition ${
                     entry.isOnBreak
                       ? "border-blue-500/30 hover:border-blue-400/50"
                       : "border-emerald-500/20 hover:border-emerald-400/40"
                   }`}
                 >
-                  <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
                     <div className="relative shrink-0">
                       <UserAvatar
                         avatarUrl={entry.avatarUrl}
@@ -630,7 +770,7 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
                       />
                     </div>
 
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
                         <span className="truncate text-xs font-semibold text-white">
                           @{entry.username}
@@ -667,6 +807,31 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
                           </span>
                         )}
                       </div>
+
+                      {visibleNowPlaying && musicMeta && (
+                        <div
+                          title={`Listening on ${musicMeta.label}: ${formatNowPlayingDisplay(visibleNowPlaying)}`}
+                          className="mt-0.5 flex min-w-0 items-center gap-1 text-[10px] leading-tight"
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="shrink-0 text-[10px] leading-none"
+                            style={{ color: musicMeta.accentColor }}
+                          >
+                            ♪
+                          </span>
+                          <span className="truncate text-white/55">
+                            <span className="font-medium text-white/70">
+                              {visibleNowPlaying.title}
+                            </span>
+                            {visibleNowPlaying.artist && (
+                              <span className="text-white/40">
+                                {" "}· {visibleNowPlaying.artist}
+                              </span>
+                            )}
+                          </span>
+                        </div>
+                      )}
                     </div>
                   </div>
 
