@@ -830,6 +830,155 @@ function ProfilePageContent() {
   }, [isSelf, viewerId]);
 
   useEffect(() => {
+    const targetUserId = profile?.user_id;
+    if (!targetUserId) return;
+
+    let refreshing = false;
+    let lastRefreshAt = 0;
+
+    const patchLiveFields = (row: Partial<TargetProfileRow>) => {
+      if (isSelf && typeof row.share_listening === "boolean") {
+        setShareListening(row.share_listening);
+      }
+      setProfile((prev) => {
+        if (!prev || prev.user_id !== targetUserId) return prev;
+        const nextSubject =
+          "studying_subject" in row
+            ? (row.studying_subject ?? null)
+            : (prev.studying_subject ?? null);
+        const nextStartedAt =
+          "studying_started_at" in row
+            ? (row.studying_started_at ?? null)
+            : (prev.studying_started_at ?? null);
+        const nextNowPlaying =
+          "now_playing" in row
+            ? (row.now_playing ?? null)
+            : (prev.now_playing ?? null);
+        const nextShare =
+          "share_listening" in row
+            ? (row.share_listening ?? true)
+            : (prev.share_listening ?? true);
+
+        const prevNpSig =
+          prev.now_playing == null ? "" : JSON.stringify(prev.now_playing);
+        const nextNpSig =
+          nextNowPlaying == null ? "" : JSON.stringify(nextNowPlaying);
+
+        if (
+          (prev.studying_subject ?? null) === nextSubject &&
+          (prev.studying_started_at ?? null) === nextStartedAt &&
+          prevNpSig === nextNpSig &&
+          (prev.share_listening ?? true) === nextShare
+        ) {
+          return prev;
+        }
+
+        return {
+          ...prev,
+          studying_subject: nextSubject,
+          studying_started_at: nextStartedAt,
+          now_playing: nextNowPlaying,
+          share_listening: nextShare,
+        };
+      });
+    };
+
+    const refreshLiveProfile = async (force = false) => {
+      if (refreshing) return;
+      const nowMs = Date.now();
+      if (!force && nowMs - lastRefreshAt < 2000) return;
+
+      refreshing = true;
+      lastRefreshAt = nowMs;
+      try {
+        const { data, error } = await supabase
+          .from("profiles")
+          .select(
+            "studying_subject, studying_started_at, now_playing, share_listening"
+          )
+          .eq("user_id", targetUserId)
+          .maybeSingle();
+
+        if (!error && data) {
+          patchLiveFields(data as Partial<TargetProfileRow>);
+        }
+      } catch {
+        // Ignore transient poll errors
+      } finally {
+        refreshing = false;
+      }
+    };
+
+    const channel = supabase
+      .channel(
+        `profile-live-${targetUserId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "profiles",
+          filter: `user_id=eq.${targetUserId}`,
+        },
+        (payload) => {
+          patchLiveFields(payload.new as Partial<TargetProfileRow>);
+        }
+      )
+      .subscribe();
+
+    const liveInterval = window.setInterval(() => {
+      if (document.visibilityState !== "hidden") {
+        void refreshLiveProfile(true);
+      }
+    }, 12000);
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState !== "hidden") {
+        void refreshLiveProfile(false);
+      }
+    };
+
+    const handleExtensionWindowMessage = (event: MessageEvent) => {
+      if (!isSelf) return;
+      if (event.source !== window || event.origin !== window.location.origin) {
+        return;
+      }
+      const data = event.data as
+        | {
+            type?: string;
+            payload?: { nowPlaying?: unknown; shareListening?: boolean };
+          }
+        | undefined;
+      if (data?.type !== "STUDYTRACKER_EXT_NOW_PLAYING" || !data.payload) {
+        return;
+      }
+      patchLiveFields({
+        now_playing: data.payload.nowPlaying ?? null,
+        ...(typeof data.payload.shareListening === "boolean"
+          ? { share_listening: data.payload.shareListening }
+          : {}),
+      });
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+    window.addEventListener("focus", handleVisibilityOrFocus);
+    if (isSelf) {
+      window.addEventListener("message", handleExtensionWindowMessage);
+    }
+
+    return () => {
+      window.clearInterval(liveInterval);
+      supabase.removeChannel(channel);
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+      if (isSelf) {
+        window.removeEventListener("message", handleExtensionWindowMessage);
+      }
+    };
+  }, [profile?.user_id, isSelf]);
+
+  useEffect(() => {
     if (!isGifLightboxOpen) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {

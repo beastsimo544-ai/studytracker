@@ -89,6 +89,7 @@ import {
 import { getStudyDayDate, getStudyDayStartDate, getStudyWeekStartDate, toCalendarDateKey, toStudyDayKey } from "@/lib/study-day";
 import { getFastSessionUser, supabase } from "@/lib/supabase";
 import { markSocialVisited } from "@/lib/app-guide";
+import { NOW_PLAYING_UPDATED_EVENT } from "@/lib/now-playing";
 import { resolveVisibleNowPlaying } from "@/lib/now-playing-math";
 
 type ProfileRow = {
@@ -626,6 +627,129 @@ export default function FriendsPage() {
   const myChallengeIdsRef = useRef<Set<number>>(new Set());
   const reloadDebounceRef = useRef<number | null>(null);
   const isFetchingFriendsRef = useRef(false);
+  const isRefreshingLiveRef = useRef(false);
+  const lastLiveRefreshAtRef = useRef(0);
+
+  const refreshLiveProfiles = useCallback(async (force = false) => {
+    const ids = Array.from(visibleUserIdsRef.current);
+    if (ids.length === 0 || isRefreshingLiveRef.current) return;
+    const nowMs = Date.now();
+    if (!force && nowMs - lastLiveRefreshAtRef.current < 2000) return;
+
+    isRefreshingLiveRef.current = true;
+    lastLiveRefreshAtRef.current = nowMs;
+    try {
+      const { data, error } = await supabase
+        .from("profiles")
+        .select(
+          "user_id, studying_subject, studying_started_at, now_playing, share_listening"
+        )
+        .in("user_id", ids);
+
+      if (error || !Array.isArray(data)) return;
+
+      const liveByUserId = new Map<
+        string,
+        {
+          studying_subject: string | null;
+          studying_started_at: string | null;
+          now_playing: unknown;
+          now_playing_sig: string;
+          share_listening: boolean;
+        }
+      >();
+
+      const checkNowMs = Date.now();
+      for (const row of data as Partial<ProfileRow>[]) {
+        if (!row.user_id) continue;
+        let subject: string | null = row.studying_subject ?? null;
+        let startedAt: string | null = row.studying_started_at ?? null;
+        if (subject && startedAt) {
+          const startedMs = new Date(startedAt).getTime();
+          if (
+            Number.isNaN(startedMs) ||
+            checkNowMs - startedMs < -60000 ||
+            checkNowMs - startedMs >= MAX_LIVE_SESSION_MS
+          ) {
+            subject = null;
+            startedAt = null;
+          }
+        } else {
+          subject = null;
+          startedAt = null;
+        }
+        const np = row.now_playing ?? null;
+        liveByUserId.set(row.user_id, {
+          studying_subject: subject,
+          studying_started_at: startedAt,
+          now_playing: np,
+          now_playing_sig: np === null ? "" : JSON.stringify(np),
+          share_listening: row.share_listening ?? true,
+        });
+      }
+
+      if (liveByUserId.size === 0) return;
+
+      setCachedProfileLookup((prev) => {
+        let changed = false;
+        const next: Record<string, ProfileMeta> = { ...prev };
+        for (const [uid, live] of liveByUserId.entries()) {
+          const existing = prev[uid];
+          if (!existing) continue;
+          const prevNpSig =
+            existing.nowPlaying == null ? "" : JSON.stringify(existing.nowPlaying);
+          if (
+            (existing.studyingSubject ?? null) === live.studying_subject &&
+            (existing.studyingStartedAt ?? null) === live.studying_started_at &&
+            prevNpSig === live.now_playing_sig &&
+            (existing.shareListening ?? true) === live.share_listening
+          ) {
+            continue;
+          }
+          changed = true;
+          next[uid] = {
+            ...existing,
+            studyingSubject: live.studying_subject,
+            studyingStartedAt: live.studying_started_at,
+            nowPlaying: live.now_playing,
+            shareListening: live.share_listening,
+          };
+        }
+        return changed ? next : prev;
+      });
+
+      setLeaderboard((prev) => {
+        let changed = false;
+        const next = prev.map((entry) => {
+          const live = liveByUserId.get(entry.user_id);
+          if (!live) return entry;
+          const prevNpSig =
+            entry.now_playing == null ? "" : JSON.stringify(entry.now_playing);
+          if (
+            (entry.studying_subject ?? null) === live.studying_subject &&
+            (entry.studying_started_at ?? null) === live.studying_started_at &&
+            prevNpSig === live.now_playing_sig &&
+            (entry.share_listening ?? true) === live.share_listening
+          ) {
+            return entry;
+          }
+          changed = true;
+          return {
+            ...entry,
+            studying_subject: live.studying_subject,
+            studying_started_at: live.studying_started_at,
+            now_playing: live.now_playing,
+            share_listening: live.share_listening,
+          };
+        });
+        return changed ? next : prev;
+      });
+    } catch {
+      // Ignore transient live presence poll errors
+    } finally {
+      isRefreshingLiveRef.current = false;
+    }
+  }, []);
 
   const loadFriendsData = useCallback(async (userId: string) => {
     if (isFetchingFriendsRef.current) return;
@@ -1267,6 +1391,11 @@ export default function FriendsPage() {
               setAvatarsById(parsed.avatarsById ?? {});
               setCachedProfileLookup(parsed.cachedProfileLookup ?? {});
               setLeaderboard(parsed.leaderboard);
+              if (visibleUserIdsRef.current.size === 0) {
+                visibleUserIdsRef.current = new Set(
+                  parsed.leaderboard.map((e) => e.user_id).filter(Boolean)
+                );
+              }
               setCachedSessions(parsed.cachedSessions ?? []);
               if (typeof parsed.snapshotTimestamp === "number") {
                 setSnapshotTimestamp(parsed.snapshotTimestamp);
@@ -1289,6 +1418,112 @@ export default function FriendsPage() {
         void loadFriendsData(activeUserId);
       }
     }, 600000);
+
+    const livePollInterval = setInterval(() => {
+      if (activeUserId && document.visibilityState !== "hidden") {
+        void refreshLiveProfiles(true);
+      }
+    }, 12000);
+
+    const handleVisibilityOrFocus = () => {
+      if (activeUserId && document.visibilityState !== "hidden") {
+        void refreshLiveProfiles(false);
+      }
+    };
+
+    const applySelfNowPlayingPatch = (
+      nextNowPlaying: unknown,
+      nextShareListening?: boolean
+    ) => {
+      if (!activeUserId) return;
+      const uid = activeUserId;
+      const normalized = nextNowPlaying ?? null;
+      const nextSig = normalized === null ? "" : JSON.stringify(normalized);
+
+      setCachedProfileLookup((prev) => {
+        const existing = prev[uid];
+        if (!existing) return prev;
+        const prevSig =
+          existing.nowPlaying == null ? "" : JSON.stringify(existing.nowPlaying);
+        const resolvedShare =
+          typeof nextShareListening === "boolean"
+            ? nextShareListening
+            : (existing.shareListening ?? true);
+        if (prevSig === nextSig && (existing.shareListening ?? true) === resolvedShare) {
+          return prev;
+        }
+        return {
+          ...prev,
+          [uid]: {
+            ...existing,
+            nowPlaying: normalized,
+            shareListening: resolvedShare,
+          },
+        };
+      });
+
+      setLeaderboard((prev) => {
+        let changed = false;
+        const next = prev.map((entry) => {
+          if (entry.user_id !== uid) return entry;
+          const prevSig =
+            entry.now_playing == null ? "" : JSON.stringify(entry.now_playing);
+          const resolvedShare =
+            typeof nextShareListening === "boolean"
+              ? nextShareListening
+              : (entry.share_listening ?? true);
+          if (prevSig === nextSig && (entry.share_listening ?? true) === resolvedShare) {
+            return entry;
+          }
+          changed = true;
+          return {
+            ...entry,
+            now_playing: normalized,
+            share_listening: resolvedShare,
+          };
+        });
+        return changed ? next : prev;
+      });
+    };
+
+    const handleExtensionWindowMessage = (event: MessageEvent) => {
+      if (event.source !== window || event.origin !== window.location.origin) {
+        return;
+      }
+      const data = event.data as
+        | {
+            type?: string;
+            payload?: { nowPlaying?: unknown; shareListening?: boolean };
+          }
+        | undefined;
+      if (data?.type !== "STUDYTRACKER_EXT_NOW_PLAYING" || !data.payload) {
+        return;
+      }
+      applySelfNowPlayingPatch(
+        data.payload.nowPlaying ?? null,
+        data.payload.shareListening
+      );
+    };
+
+    const handleLocalNowPlayingEvent = (event: Event) => {
+      const custom = event as CustomEvent<{
+        userId?: string;
+        nowPlaying?: unknown;
+        shareListening?: boolean;
+      }>;
+      if (custom.detail?.userId && activeUserId && custom.detail.userId !== activeUserId) {
+        return;
+      }
+      applySelfNowPlayingPatch(
+        custom.detail?.nowPlaying ?? null,
+        custom.detail?.shareListening
+      );
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+    window.addEventListener("focus", handleVisibilityOrFocus);
+    window.addEventListener("message", handleExtensionWindowMessage);
+    window.addEventListener(NOW_PLAYING_UPDATED_EVENT, handleLocalNowPlayingEvent);
 
     const channel = supabase
       .channel(
@@ -1573,18 +1808,23 @@ export default function FriendsPage() {
 
     return () => {
       clearInterval(pollInterval);
+      clearInterval(livePollInterval);
       if (reloadDebounceRef.current !== null) {
         window.clearTimeout(reloadDebounceRef.current);
         reloadDebounceRef.current = null;
       }
       supabase.removeChannel(channel);
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+      window.removeEventListener("message", handleExtensionWindowMessage);
+      window.removeEventListener(NOW_PLAYING_UPDATED_EVENT, handleLocalNowPlayingEvent);
       window.removeEventListener("profile-effect-updated", handleEffectUpdated);
       window.removeEventListener(
         "challenge-effects-updated",
         handleChallengeEffectsUpdate
       );
     };
-  }, [router, loadFriendsData]);
+  }, [router, loadFriendsData, refreshLiveProfiles]);
 
   const myAchievements = useMemo(() => {
     if (!currentUserId) return evaluateAchievements([]);

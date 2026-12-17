@@ -21,10 +21,20 @@ export default function NowPlayingPill({
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
-    const timer = window.setInterval(() => {
-      setNowMs(Date.now());
-    }, 30_000);
-    return () => window.clearInterval(timer);
+    const syncNow = () => setNowMs(Date.now());
+    const timer = window.setInterval(syncNow, 15_000);
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        syncNow();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("focus", syncNow);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("focus", syncNow);
+    };
   }, []);
 
   const visible = resolveVisibleNowPlaying(nowPlaying, shareListening, nowMs);

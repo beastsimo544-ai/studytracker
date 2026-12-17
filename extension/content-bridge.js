@@ -56,6 +56,28 @@
     }
   }
 
+  function nowPlayingSig(val) {
+    if (!val || !val.title) return "";
+    return `${val.source || ""}|${val.title}|${val.artist || ""}`;
+  }
+
+  function postNowPlaying(nowPlaying, shareListening) {
+    try {
+      window.postMessage(
+        {
+          type: "STUDYTRACKER_EXT_NOW_PLAYING",
+          payload: {
+            nowPlaying: nowPlaying || null,
+            shareListening: shareListening !== false,
+          },
+        },
+        window.location.origin
+      );
+    } catch {
+      // Ignore cross-origin post errors
+    }
+  }
+
   function forwardState(triggerSync) {
     if (!isExtensionAlive()) return;
     try {
@@ -67,6 +89,7 @@
             { type: "STUDYTRACKER_EXT_STATE", payload: res },
             window.location.origin
           );
+          postNowPlaying(res.nowPlaying, res.shareListening);
         }
       );
     } catch {
@@ -167,6 +190,35 @@
       pushTimerStatus(readLocalTimerStatus(), () => forwardState(false));
     }
   });
+
+  if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== "local" || !isExtensionAlive()) return;
+      const trackChanged =
+        Boolean(changes.currentNowPlaying) &&
+        nowPlayingSig(changes.currentNowPlaying.newValue) !==
+          nowPlayingSig(changes.currentNowPlaying.oldValue);
+      const shareChanged =
+        Boolean(changes.shareListening) &&
+        changes.shareListening.newValue !== changes.shareListening.oldValue;
+      if (!trackChanged && !shareChanged) return;
+
+      try {
+        chrome.storage.local.get(
+          ["currentNowPlaying", "shareListening"],
+          (items) => {
+            if (chrome.runtime.lastError) return;
+            postNowPlaying(
+              items?.currentNowPlaying || null,
+              items?.shareListening !== false
+            );
+          }
+        );
+      } catch {
+        // Ignore invalidated extension context
+      }
+    });
+  }
 
   // Sync timer status & initial browser usage when StudyTracker opens
   pushTimerStatus(readLocalTimerStatus(), () => forwardState(true));
