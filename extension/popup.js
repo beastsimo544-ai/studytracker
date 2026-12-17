@@ -315,4 +315,23 @@ document.getElementById("upgrade-pro-btn").addEventListener("click", () => {
   chrome.tabs.create({ url: pricingUrl });
 });
 
+function nowPlayingSig(val) {
+  if (!val || !val.title) return "";
+  return `${val.source || ""}|${val.title}|${val.artist || ""}`;
+}
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== "local") return;
+  const trackChanged =
+    Boolean(changes.currentNowPlaying) &&
+    nowPlayingSig(changes.currentNowPlaying.newValue) !==
+      nowPlayingSig(changes.currentNowPlaying.oldValue);
+  const shareChanged =
+    Boolean(changes.shareListening) &&
+    changes.shareListening.newValue !== changes.shareListening.oldValue;
+  if (trackChanged || shareChanged) {
+    void refresh();
+  }
+});
+
 refresh();

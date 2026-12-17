@@ -107,6 +107,7 @@
       ).toLowerCase();
       playing =
         label.includes("pause") ||
+        label.includes("mettre en pause") ||
         label.includes("pausa") ||
         label.includes("pausar") ||
         navigator.mediaSession?.playbackState === "playing";
@@ -124,10 +125,10 @@
     }
     if (!artist) {
       const bylineEl = document.querySelector(
-        "ytmusic-player-bar .byline-wrapper a, ytmusic-player-bar .byline.ytmusic-player-bar a, ytmusic-player-bar .byline"
+        "ytmusic-player-bar .byline-wrapper a, ytmusic-player-bar .byline.ytmusic-player-bar a, ytmusic-player-bar .subtitle a, ytmusic-player-bar .byline, ytmusic-player-bar .subtitle"
       );
       const rawByline = cleanText(bylineEl?.textContent || "");
-      artist = cleanText(rawByline.split("•")[0] || "");
+      artist = cleanText(rawByline.split(/[•·]/)[0] || "");
     }
     if (playing && !title) {
       const docTitle = cleanText(document.title || "")
@@ -262,6 +263,15 @@
       childList: true,
       attributes: true,
       attributeFilter: ["aria-label", "title", "class"],
+    });
+  }
+
+  const titleEl = document.querySelector("title");
+  if (titleEl) {
+    observer.observe(titleEl, {
+      childList: true,
+      characterData: true,
+      subtree: true,
     });
   }
 

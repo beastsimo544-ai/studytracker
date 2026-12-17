@@ -591,6 +591,10 @@ function detectMusicSourceFromUrl(url) {
   return null;
 }
 
+function normalizeTrackText(raw) {
+  return String(raw || "").toLowerCase().replace(/\s+/g, " ").trim();
+}
+
 function parseTrackFromTabTitle(rawTitle, source) {
   const cleaned = String(rawTitle || "").replace(/\s+/g, " ").trim();
   if (!cleaned) return null;
@@ -601,8 +605,9 @@ function parseTrackFromTabTitle(rawTitle, source) {
       .trim();
     if (
       !stripped ||
-      /^YouTube Music$/i.test(stripped) ||
-      /^Home$/i.test(stripped)
+      /^(YouTube Music|Home|Accueil|Explorer|Library|Bibliothèque)$/i.test(
+        stripped
+      )
     ) {
       return null;
     }
@@ -669,6 +674,7 @@ async function pruneAndPickActiveMusicTab(rawMusicTabs) {
     const existing = rawMusicTabs?.[key];
     const isFreshDomEntry = Boolean(
       existing &&
+        existing.fromDom === true &&
         existing.playing &&
         existing.title &&
         VALID_MUSIC_SOURCES.has(existing.source) &&
@@ -677,12 +683,23 @@ async function pruneAndPickActiveMusicTab(rawMusicTabs) {
 
     if (tab.audible) {
       const titleFallback = parseTrackFromTabTitle(tab.title, sourceFromUrl);
-      if (isFreshDomEntry) {
+      const tabTitleChanged = Boolean(
+        existing?.tabTitleAtReport &&
+          tab.title &&
+          existing.tabTitleAtReport !== tab.title
+      );
+      const fallbackDiffersFromDom = Boolean(
+        titleFallback?.title &&
+          existing?.title &&
+          normalizeTrackText(titleFallback.title) !==
+            normalizeTrackText(existing.title)
+      );
+
+      if (isFreshDomEntry && !(tabTitleChanged && fallbackDiffersFromDom)) {
         cleaned[key] = {
           ...existing,
           source: sourceFromUrl,
           audible: true,
-          receivedAt: now,
         };
       } else if (titleFallback && titleFallback.title) {
         cleaned[key] = {
@@ -691,7 +708,15 @@ async function pruneAndPickActiveMusicTab(rawMusicTabs) {
           artist: titleFallback.artist || "",
           source: sourceFromUrl,
           audible: true,
+          fromDom: false,
+          tabTitleAtReport: String(tab.title || ""),
           receivedAt: now,
+        };
+      } else if (isFreshDomEntry) {
+        cleaned[key] = {
+          ...existing,
+          source: sourceFromUrl,
+          audible: true,
         };
       }
       continue;
@@ -1078,12 +1103,14 @@ chrome.runtime.onInstalled.addListener(async () => {
   await ensureHeartbeat();
   const domain = await detectCurrentFocusedDomain();
   await flushElapsedTime(domain);
+  await syncNowPlayingFromExtension(false);
 });
 
 chrome.runtime.onStartup.addListener(async () => {
   await ensureHeartbeat();
   const domain = await detectCurrentFocusedDomain();
   await flushElapsedTime(domain);
+  await syncNowPlayingFromExtension(false);
 });
 
 chrome.tabs.onActivated.addListener(async (activeInfo) => {
@@ -1338,6 +1365,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           title: String(message.title).trim().slice(0, 160),
           artist: String(message.artist || "").trim().slice(0, 160),
           source,
+          fromDom: true,
+          tabTitleAtReport: String(_sender?.tab?.title || ""),
           receivedAt: Date.now(),
         };
       } else {
