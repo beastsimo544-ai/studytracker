@@ -6,6 +6,7 @@ import ProfileEffectOverlay, {
   ProfileEffectPill,
 } from "@/components/profile-effect-overlay";
 import UserAvatar from "@/components/user-avatar";
+import NowPlayingPill from "@/components/now-playing-pill";
 import { isLiveBreakStatus, parseLiveBreakStatus } from "@/lib/break-tracker";
 import { formatCountryBadge } from "@/lib/country-format";
 import { parseProfileEffectBundle } from "@/lib/profile-effects";
@@ -27,6 +28,7 @@ type PublicStudyProfilePayload = {
   daily_goal_minutes?: number;
   is_studying_now?: boolean;
   studying_subject?: string | null;
+  now_playing?: unknown;
   total_study_seconds?: number;
   today_study_seconds?: number;
   week_study_seconds?: number;
@@ -187,6 +189,11 @@ export default function PublicProfileClient({
                       Studying {profile.studying_subject}
                     </span>
                   ))}
+                <NowPlayingPill
+                  nowPlaying={profile.now_playing}
+                  shareListening={true}
+                  compact
+                />
               </div>
               {profile.profile_quote && (
                 <p className="mt-1.5 max-w-md text-xs italic text-white/75 sm:text-sm">

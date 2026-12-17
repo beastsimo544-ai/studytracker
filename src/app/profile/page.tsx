@@ -42,7 +42,13 @@ const OwnerUserInsightsCard = dynamic(
   { ssr: false }
 );
 import { useEffectsDisabled } from "@/components/use-effects-disabled";
+import NowPlayingPill from "@/components/now-playing-pill";
 import UserAvatar from "@/components/user-avatar";
+import {
+  loadLocalShareListening,
+  NOW_PLAYING_UPDATED_EVENT,
+  saveShareListeningSetting,
+} from "@/lib/now-playing";
 import { evaluateAchievements } from "@/lib/achievements";
 import { isLiveBreakStatus, parseLiveBreakStatus } from "@/lib/break-tracker";
 import {
@@ -119,6 +125,8 @@ type TargetProfileRow = {
   plan?: string | null;
   is_comped?: boolean | null;
   premium_expires_at?: string | null;
+  now_playing?: unknown;
+  share_listening?: boolean | null;
 };
 
 type StudySession = {
@@ -249,6 +257,8 @@ function ProfilePageContent() {
   const [notFound, setNotFound] = useState(false);
   const [viewerIsPro, setViewerIsPro] = useState(false);
   const [viewerIsAdmin, setViewerIsAdmin] = useState(false);
+  const [shareListening, setShareListening] = useState(true);
+  const [isSavingShareListening, setIsSavingShareListening] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const loadProfileData = useCallback(async () => {
@@ -263,6 +273,7 @@ function ProfilePageContent() {
 
     const resolveTargetRow = async (): Promise<TargetProfileRow | null> => {
       const selectAttempts = [
+        "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, profile_effect, profile_quote, unlocked_effects, plan, is_comped, premium_expires_at, country_code, now_playing, share_listening",
         "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, profile_effect, profile_quote, unlocked_effects, plan, is_comped, premium_expires_at, country_code",
         "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, profile_effect, profile_quote, unlocked_effects, plan, is_comped, premium_expires_at",
         "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, profile_effect, unlocked_effects, plan, is_comped, premium_expires_at",
@@ -344,6 +355,13 @@ function ProfilePageContent() {
     setProfile(resolvedProfile);
 
     const targetIsSelf = resolvedProfile.user_id === user.id;
+    if (targetIsSelf) {
+      setShareListening(
+        typeof resolvedProfile.share_listening === "boolean"
+          ? resolvedProfile.share_listening
+          : loadLocalShareListening(user.id)
+      );
+    }
     if (targetIsSelf && !resolvedProfile.country_code) {
       void syncUserCountryFromIp(user.id, { force: true });
     }
@@ -763,9 +781,37 @@ function ProfilePageContent() {
       }
     };
 
+    const handleNowPlayingUpdated = (event: Event) => {
+      const custom = event as CustomEvent<{
+        userId?: string;
+        shareListening?: boolean;
+        nowPlaying?: unknown;
+      }>;
+      if (custom.detail?.userId && viewerId && custom.detail.userId !== viewerId) {
+        return;
+      }
+      if (typeof custom.detail?.shareListening === "boolean") {
+        setShareListening(custom.detail.shareListening);
+      }
+      setProfile((prev) =>
+        prev
+          ? {
+              ...prev,
+              ...(typeof custom.detail?.shareListening === "boolean"
+                ? { share_listening: custom.detail.shareListening }
+                : {}),
+              ...("nowPlaying" in (custom.detail || {})
+                ? { now_playing: custom.detail?.nowPlaying ?? null }
+                : {}),
+            }
+          : prev
+      );
+    };
+
     window.addEventListener("profile-effect-updated", handleEffectUpdated);
     window.addEventListener("challenge-effects-updated", handleChallengeUpdate);
     window.addEventListener(PROFILE_QUOTE_UPDATED_EVENT, handleQuoteUpdated);
+    window.addEventListener(NOW_PLAYING_UPDATED_EVENT, handleNowPlayingUpdated);
     return () => {
       window.removeEventListener("profile-effect-updated", handleEffectUpdated);
       window.removeEventListener(
@@ -776,8 +822,12 @@ function ProfilePageContent() {
         PROFILE_QUOTE_UPDATED_EVENT,
         handleQuoteUpdated
       );
+      window.removeEventListener(
+        NOW_PLAYING_UPDATED_EVENT,
+        handleNowPlayingUpdated
+      );
     };
-  }, [isSelf]);
+  }, [isSelf, viewerId]);
 
   useEffect(() => {
     if (!isGifLightboxOpen) return;
@@ -1428,6 +1478,16 @@ function ProfilePageContent() {
                     </div>
                   ))}
 
+                <NowPlayingPill
+                  nowPlaying={profile.now_playing}
+                  shareListening={
+                    isSelf
+                      ? shareListening
+                      : (profile.share_listening ?? true)
+                  }
+                  className="mt-2"
+                />
+
                 {isEditingQuote && isSelf ? (
                   <form
                     onSubmit={(e) => {
@@ -1540,6 +1600,46 @@ function ProfilePageContent() {
                       🔗 Public Card
                     </Link>
                   )}
+                  <div className="mt-1 flex w-full items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-[#09090b]/75 px-3 py-2">
+                    <div className="min-w-0">
+                      <p className="truncate text-[11px] font-semibold text-white">
+                        🎵 Share what I&apos;m listening to
+                      </p>
+                      <p className="truncate text-[10px] text-white/45">
+                        Show live Spotify, YT Music &amp; SoundCloud status
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={shareListening}
+                      disabled={isSavingShareListening || !viewerId}
+                      onClick={async () => {
+                        if (!viewerId || isSavingShareListening) return;
+                        const next = !shareListening;
+                        setShareListening(next);
+                        setIsSavingShareListening(true);
+                        const res = await saveShareListeningSetting(viewerId, next);
+                        setIsSavingShareListening(false);
+                        if (!res.ok && res.error) {
+                          toast.info("Listening toggle saved locally", res.error);
+                        } else {
+                          toast.success(
+                            next
+                              ? "Listening status sharing enabled"
+                              : "Listening status hidden"
+                          );
+                        }
+                      }}
+                      className={`h-7 min-w-[44px] shrink-0 rounded-full px-2.5 text-[11px] font-semibold transition disabled:opacity-50 ${
+                        shareListening
+                          ? "bg-emerald-400 text-black"
+                          : "border border-white/15 bg-[#111113] text-white/55"
+                      }`}
+                    >
+                      {shareListening ? "On" : "Off"}
+                    </button>
+                  </div>
                 </>
               ) : (
                 <>

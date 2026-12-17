@@ -95,6 +95,14 @@ import {
   formatTimeRange,
   resolveSessionStartMs,
 } from "../src/lib/session-time-range.ts";
+import {
+  formatNowPlayingDisplay,
+  getNowPlayingSourceMeta,
+  isNowPlayingFresh,
+  NOW_PLAYING_STALE_MS,
+  parseNowPlaying,
+  resolveVisibleNowPlaying,
+} from "../src/lib/now-playing-math.ts";
 
 test("country helpers normalize ISO codes, build flags, and reject placeholders", () => {
   assert.equal(normalizeCountryCode(" ma "), "MA");
@@ -1126,4 +1134,33 @@ test("session time range helpers compute subject and whole-day start-to-finish s
   const formatted = formatTimeRange(dayRange.startMs, dayRange.endMs);
   assert.ok(formatted && formatted.includes("→"));
   assert.equal(formatTimeRange(null, dayRange.endMs), null);
+});
+
+test("now-playing helpers parse tracks, enforce 5-minute staleness, and respect share_listening", () => {
+  const nowMs = Date.parse("2026-12-17T08:00:00.000Z");
+  const freshTrack = {
+    title: "Lofi Study Beats",
+    artist: "ChilledCow",
+    source: "spotify",
+    updated_at: "2026-12-17T07:57:00.000Z",
+  };
+  const parsed = parseNowPlaying(freshTrack);
+  assert.ok(parsed);
+  assert.equal(parsed.source, "spotify");
+  assert.equal(formatNowPlayingDisplay(parsed), "Lofi Study Beats - ChilledCow");
+  assert.equal(isNowPlayingFresh(parsed, nowMs), true);
+  assert.ok(resolveVisibleNowPlaying(freshTrack, true, nowMs));
+  assert.equal(resolveVisibleNowPlaying(freshTrack, false, nowMs), null);
+
+  const staleTrack = {
+    ...freshTrack,
+    updated_at: new Date(nowMs - NOW_PLAYING_STALE_MS - 1000).toISOString(),
+  };
+  assert.equal(resolveVisibleNowPlaying(staleTrack, true, nowMs), null);
+  assert.equal(
+    parseNowPlaying({ title: "No Source", artist: "A", source: "apple", updated_at: freshTrack.updated_at }),
+    null
+  );
+  assert.equal(getNowPlayingSourceMeta("youtube_music").label, "YouTube Music");
+  assert.equal(getNowPlayingSourceMeta("soundcloud").label, "SoundCloud");
 });

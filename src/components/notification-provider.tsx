@@ -52,6 +52,14 @@ import {
   isAndroidNative,
 } from "@/lib/android-screen-time";
 import {
+  addAndroidNowPlayingListener,
+  getAndroidNowPlaying,
+  loadLocalShareListening,
+  NOW_PLAYING_UPDATED_EVENT,
+  syncNowPlayingToSupabase,
+  type NowPlayingData,
+} from "@/lib/now-playing";
+import {
   attachGlobalAudioUnlock,
   playSubtleCue,
   triggerHaptic,
@@ -3202,6 +3210,74 @@ export default function NotificationProvider({
       document.removeEventListener("visibilitychange", handleVisibility);
     };
   }, [router]);
+
+  // Android native "Listening to" (Spotify / YouTube Music / SoundCloud) sync
+  useEffect(() => {
+    if (!isAndroidNative() || !userId) return;
+    let active = true;
+    let lastSig = "";
+    let latestTrack: NowPlayingData | null = null;
+
+    const pushTrack = async (track: NowPlayingData | null, force = false) => {
+      if (!active) return;
+      const enabled = loadLocalShareListening(userId);
+      const effectiveTrack = enabled ? track : null;
+      const sig = effectiveTrack
+        ? `${effectiveTrack.source}|${effectiveTrack.title}|${effectiveTrack.artist}`
+        : "";
+      if (!force && sig === lastSig && effectiveTrack === null) return;
+      if (!force && sig === lastSig && lastSig !== "") {
+        return;
+      }
+      lastSig = sig;
+      await syncNowPlayingToSupabase(userId, effectiveTrack);
+    };
+
+    const refreshFromNative = async (force = false) => {
+      const current = await getAndroidNowPlaying();
+      latestTrack = current;
+      await pushTrack(current, force);
+    };
+
+    void refreshFromNative(true);
+
+    const removeListener = addAndroidNowPlayingListener((nextTrack) => {
+      latestTrack = nextTrack;
+      void pushTrack(nextTrack, true);
+    });
+
+    const handleSharePrefChanged = () => {
+      void pushTrack(latestTrack, true);
+    };
+    window.addEventListener(NOW_PLAYING_UPDATED_EVENT, handleSharePrefChanged);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void refreshFromNative(false);
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    // Keep updated_at fresh (<5 min) while music continues playing
+    const heartbeat = window.setInterval(() => {
+      if (!active || !latestTrack || !loadLocalShareListening(userId)) return;
+      void getAndroidNowPlaying().then((fresh) => {
+        latestTrack = fresh;
+        void pushTrack(fresh, true);
+      });
+    }, 120_000);
+
+    return () => {
+      active = false;
+      removeListener();
+      window.removeEventListener(
+        NOW_PLAYING_UPDATED_EVENT,
+        handleSharePrefChanged
+      );
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.clearInterval(heartbeat);
+    };
+  }, [userId]);
 
   const unreadCount = useMemo(
     () => notifications.filter((n) => !n.read).length,

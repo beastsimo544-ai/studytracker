@@ -227,6 +227,9 @@ async function getStore() {
     "strictBlockerEnabled",
     "strictSnoozeUntil",
     "isPro",
+    "shareListening",
+    "musicTabs",
+    "lastNowPlayingSync",
   ]);
   return {
     dailyUsage: data.dailyUsage || {},
@@ -249,6 +252,10 @@ async function getStore() {
     strictBlockerEnabled: Boolean(data.strictBlockerEnabled),
     strictSnoozeUntil: Number(data.strictSnoozeUntil) || 0,
     isPro: Boolean(data.isPro),
+    shareListening: data.shareListening !== false,
+    musicTabs:
+      data.musicTabs && typeof data.musicTabs === "object" ? data.musicTabs : {},
+    lastNowPlayingSync: data.lastNowPlayingSync || null,
   };
 }
 
@@ -531,9 +538,16 @@ async function fetchProfileRow(auth) {
   };
   const encodedId = encodeURIComponent(auth.userId);
   let res = await fetch(
-    `${CONFIG.SUPABASE_URL}/rest/v1/profiles?select=daily_goal_minutes,studying_subject,studying_started_at,plan,is_comped,premium_expires_at&user_id=eq.${encodedId}`,
+    `${CONFIG.SUPABASE_URL}/rest/v1/profiles?select=daily_goal_minutes,studying_subject,studying_started_at,plan,is_comped,premium_expires_at,share_listening&user_id=eq.${encodedId}`,
     { headers }
   );
+
+  if (!res.ok && res.status === 400) {
+    res = await fetch(
+      `${CONFIG.SUPABASE_URL}/rest/v1/profiles?select=daily_goal_minutes,studying_subject,studying_started_at,plan,is_comped,premium_expires_at&user_id=eq.${encodedId}`,
+      { headers }
+    );
+  }
 
   if (!res.ok && res.status === 400) {
     res = await fetch(
@@ -552,6 +566,106 @@ async function fetchProfileRow(auth) {
   if (!res.ok) return null;
   const rows = await res.json().catch(() => []);
   return Array.isArray(rows) && rows[0] ? rows[0] : null;
+}
+
+const VALID_MUSIC_SOURCES = new Set(["spotify", "youtube_music", "soundcloud"]);
+const MUSIC_HEARTBEAT_MS = 2 * 60 * 1000;
+const MUSIC_TAB_STALE_MS = 3 * 60 * 1000;
+
+async function pruneAndPickActiveMusicTab(rawMusicTabs) {
+  const now = Date.now();
+  const cleaned = {};
+  const tabIds = Object.keys(rawMusicTabs || {});
+
+  for (const rawId of tabIds) {
+    const entry = rawMusicTabs[rawId];
+    if (!entry || !entry.playing || !entry.title || !VALID_MUSIC_SOURCES.has(entry.source)) {
+      continue;
+    }
+    if (now - (entry.receivedAt || 0) > MUSIC_TAB_STALE_MS) {
+      continue;
+    }
+    const numericId = Number(rawId);
+    if (Number.isInteger(numericId) && numericId > 0) {
+      const tab = await chrome.tabs.get(numericId).catch(() => null);
+      if (!tab) continue;
+      cleaned[rawId] = {
+        ...entry,
+        audible: Boolean(tab.audible),
+      };
+    } else {
+      cleaned[rawId] = entry;
+    }
+  }
+
+  const candidates = Object.values(cleaned).sort((a, b) => {
+    if (Boolean(b.audible) !== Boolean(a.audible)) {
+      return b.audible ? 1 : -1;
+    }
+    return (b.receivedAt || 0) - (a.receivedAt || 0);
+  });
+
+  return { cleaned, best: candidates[0] || null };
+}
+
+async function syncNowPlayingFromExtension(force = false) {
+  const store = await getStore();
+  if (!store.auth) return;
+
+  const { cleaned, best } = await pruneAndPickActiveMusicTab(store.musicTabs);
+  const now = Date.now();
+  const shareEnabled = store.shareListening !== false;
+  const targetTrack =
+    shareEnabled && best
+      ? {
+          title: String(best.title).trim().slice(0, 160),
+          artist: String(best.artist || "").trim().slice(0, 160),
+          source: best.source,
+          updated_at: new Date(now).toISOString(),
+        }
+      : null;
+
+  const nextSig = targetTrack
+    ? `${targetTrack.source}|${targetTrack.title}|${targetTrack.artist}`
+    : "";
+  const prevSync = store.lastNowPlayingSync || { sig: "", syncedAt: 0 };
+
+  const shouldPush = force
+    ? true
+    : nextSig !== prevSync.sig ||
+      (nextSig !== "" && now - (prevSync.syncedAt || 0) >= MUSIC_HEARTBEAT_MS);
+
+  await chrome.storage.local.set({ musicTabs: cleaned });
+
+  if (!shouldPush) return;
+  if (!force && nextSig === "" && prevSync.sig === "") return;
+
+  const auth = await ensureValidAccessToken(store.auth);
+  if (!auth) return;
+
+  const encodedId = encodeURIComponent(auth.userId);
+  try {
+    const res = await fetch(
+      `${CONFIG.SUPABASE_URL}/rest/v1/profiles?user_id=eq.${encodedId}`,
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          apikey: CONFIG.SUPABASE_ANON_KEY,
+          Authorization: `Bearer ${auth.accessToken}`,
+        },
+        body: JSON.stringify({ now_playing: targetTrack }),
+      }
+    );
+
+    if (res.ok) {
+      await chrome.storage.local.set({
+        lastNowPlayingSync: { sig: nextSig, syncedAt: now },
+      });
+    }
+  } catch {
+    // Retry on next heartbeat
+  }
 }
 
 function isProfilePro(profileRow) {
@@ -659,6 +773,9 @@ async function checkCloudTimerStatus(force = false) {
     const patch = {
       lastCloudCheckAt: now,
       isPro: isProfilePro(profileRow),
+      ...(Object.prototype.hasOwnProperty.call(profileRow, "share_listening")
+        ? { shareListening: profileRow.share_listening !== false }
+        : {}),
     };
     if (cloudTimerUpdate) {
       patch.cloudTimer = cloudTimerUpdate;
@@ -889,12 +1006,24 @@ chrome.idle.onStateChanged.addListener(async (newState) => {
   }
 });
 
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  const store = await getStore();
+  const key = String(tabId);
+  if (store.musicTabs && Object.prototype.hasOwnProperty.call(store.musicTabs, key)) {
+    const nextMusicTabs = { ...store.musicTabs };
+    delete nextMusicTabs[key];
+    await chrome.storage.local.set({ musicTabs: nextMusicTabs });
+    await syncNowPlayingFromExtension(false);
+  }
+});
+
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name !== ALARM_NAME) return;
   await checkCloudTimerStatus(false);
   const domain = await detectCurrentFocusedDomain();
   await flushElapsedTime(domain);
   await syncTodayToSupabase(false);
+  await syncNowPlayingFromExtension(false);
 });
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
@@ -1043,7 +1172,36 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         "lastCloudCheckAt",
         "isPro",
         "strictBlockerEnabled",
+        "shareListening",
+        "musicTabs",
+        "lastNowPlayingSync",
       ]);
+      sendResponse({ ok: true });
+      return;
+    }
+
+    if (message?.type === "NOW_PLAYING_UPDATE") {
+      const tabKey = String(_sender?.tab?.id ?? "unknown");
+      const store = await getStore();
+      const nextMusicTabs = { ...(store.musicTabs || {}) };
+      const source = VALID_MUSIC_SOURCES.has(message.source)
+        ? message.source
+        : null;
+
+      if (message.playing && source && message.title) {
+        nextMusicTabs[tabKey] = {
+          playing: true,
+          title: String(message.title).trim().slice(0, 160),
+          artist: String(message.artist || "").trim().slice(0, 160),
+          source,
+          receivedAt: Date.now(),
+        };
+      } else {
+        delete nextMusicTabs[tabKey];
+      }
+
+      await chrome.storage.local.set({ musicTabs: nextMusicTabs });
+      await syncNowPlayingFromExtension(false);
       sendResponse({ ok: true });
       return;
     }

@@ -1,8 +1,8 @@
 {
-  "version": "2.2.24",
-  "buildCode": 60,
+  "version": "2.2.25",
+  "buildCode": 61,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Added Start → Finish timestamps for individual subjects/sessions and the whole study day across Session Rapport, Story Card, Shareable Study Card, and Dashboard.",
-  "releasedAt": "2026-12-17T07:15:00Z"
+  "notes": "Added automatic Listening to (Now Playing) status for Spotify, YouTube Music & SoundCloud on Profile & Friends leaderboards via Android NotificationListenerService and Chrome Extension.",
+  "releasedAt": "2026-12-17T08:00:00Z"
 }

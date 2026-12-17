@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import ChampionQuoteBanner from "@/components/champion-quote-banner";
 import { LiveElapsedText } from "@/components/live-elapsed-text";
+import NowPlayingPill from "@/components/now-playing-pill";
 import { useNotifications } from "@/components/notification-provider";
 import { FriendsSkeleton } from "@/components/page-skeletons";
 import ProfileEffectOverlay, {
@@ -88,6 +89,7 @@ import {
 import { getStudyDayDate, getStudyDayStartDate, getStudyWeekStartDate, toCalendarDateKey, toStudyDayKey } from "@/lib/study-day";
 import { getFastSessionUser, supabase } from "@/lib/supabase";
 import { markSocialVisited } from "@/lib/app-guide";
+import { resolveVisibleNowPlaying } from "@/lib/now-playing-math";
 
 type ProfileRow = {
   user_id: string;
@@ -102,6 +104,8 @@ type ProfileRow = {
   plan?: string | null;
   is_comped?: boolean | null;
   premium_expires_at?: string | null;
+  now_playing?: unknown;
+  share_listening?: boolean | null;
 };
 
 type FriendshipRow = {
@@ -152,6 +156,8 @@ type ProfileMeta = {
   profileEffect: string | null;
   unlockedEffects?: ProfileEffectId[];
   isPro?: boolean;
+  nowPlaying?: unknown;
+  shareListening?: boolean | null;
 };
 
 type LeaderboardEntry = {
@@ -173,6 +179,8 @@ type LeaderboardEntry = {
   studying_subject: string | null;
   studying_started_at: string | null;
   champion_quote: string | null;
+  now_playing?: unknown;
+  share_listening?: boolean | null;
   today_subjects: SubjectSummary[];
   week_subjects: SubjectSummary[];
 };
@@ -434,6 +442,8 @@ function buildLeaderboardEntries(
       studying_subject: activeStudyingSubject,
       studying_started_at: activeStudyingStartedAt,
       champion_quote: meta?.championQuote ?? null,
+      now_playing: meta?.nowPlaying ?? null,
+      share_listening: meta?.shareListening ?? true,
       today_subjects: todaySubjects,
       week_subjects: weekSubjects,
     };
@@ -625,6 +635,21 @@ export default function FriendsPage() {
         profile: ProfileRow | null;
         setupMissing: boolean;
       }> => {
+        const listeningProfileRes = await supabase
+          .from("profiles")
+          .select(
+            "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, champion_quote, profile_effect, plan, is_comped, premium_expires_at, country_code, now_playing, share_listening"
+          )
+          .eq("user_id", userId)
+          .maybeSingle();
+
+        if (!listeningProfileRes.error) {
+          return {
+            profile: listeningProfileRes.data as ProfileRow | null,
+            setupMissing: false,
+          };
+        }
+
         const countryProfileRes = await supabase
           .from("profiles")
           .select(
@@ -931,11 +956,24 @@ export default function FriendsPage() {
             resolvedMyBundle.customGifUrl
           ),
           isPro: isProfileRowPro(myProfile),
+          nowPlaying: myProfile?.now_playing ?? null,
+          shareListening: myProfile?.share_listening ?? true,
         },
       };
 
       const fetchRelatedProfiles = async (): Promise<ProfileRow[]> => {
         if (otherUserIds.length === 0) return [];
+        const listeningRelatedRes = await supabase
+          .from("profiles")
+          .select(
+            "user_id, username, avatar_url, studying_subject, studying_started_at, champion_quote, profile_effect, plan, is_comped, premium_expires_at, country_code, now_playing, share_listening"
+          )
+          .in("user_id", otherUserIds);
+
+        if (!listeningRelatedRes.error) {
+          return (listeningRelatedRes.data || []) as ProfileRow[];
+        }
+
         const countryRelatedRes = await supabase
           .from("profiles")
           .select(
@@ -1073,6 +1111,8 @@ export default function FriendsPage() {
           championQuote: p.champion_quote ?? null,
           profileEffect: p.profile_effect ?? null,
           isPro: isProfileRowPro(p),
+          nowPlaying: p.now_playing ?? null,
+          shareListening: p.share_listening ?? true,
         };
       });
 
@@ -1287,6 +1327,8 @@ export default function FriendsPage() {
           const hasStudyingStartedAt = "studying_started_at" in row;
           const hasChampionQuote = "champion_quote" in row;
           const hasProfileEffect = "profile_effect" in row;
+          const hasNowPlaying = "now_playing" in row;
+          const hasShareListening = "share_listening" in row;
           const hasProFields =
             "plan" in row ||
             "is_comped" in row ||
@@ -1337,6 +1379,12 @@ export default function FriendsPage() {
                 isPro: hasProFields
                   ? isProfileRowPro(row as ProfileRow)
                   : existing.isPro,
+                nowPlaying: hasNowPlaying
+                  ? (row.now_playing ?? null)
+                  : existing.nowPlaying,
+                shareListening: hasShareListening
+                  ? (row.share_listening ?? true)
+                  : existing.shareListening,
               },
             };
           });
@@ -1387,6 +1435,12 @@ export default function FriendsPage() {
                   : entry.champion_quote,
                 active_effect: nextActiveEffect,
                 custom_gif_url: nextCustomGifUrl,
+                now_playing: hasNowPlaying
+                  ? (row.now_playing ?? null)
+                  : entry.now_playing,
+                share_listening: hasShareListening
+                  ? (row.share_listening ?? true)
+                  : entry.share_listening,
               };
             })
           );
@@ -2628,7 +2682,12 @@ export default function FriendsPage() {
                   entry.first_place_days > 0 ||
                   entry.current_streak > 0 ||
                   (!effectsDisabled && Boolean(cardEffect)) ||
-                  (isStudyingNow && Boolean(entry.studying_started_at))) && (
+                  (isStudyingNow && Boolean(entry.studying_started_at)) ||
+                  (!isViewingPastDay &&
+                    resolveVisibleNowPlaying(
+                      entry.now_playing,
+                      entry.share_listening
+                    ) !== null)) && (
                   <div className="mt-2 flex flex-wrap items-center gap-1.5 sm:mt-1.5 sm:pl-[92px]">
                     {isWeeklyChampion && (
                       <span className="rounded-full border border-amber-400/35 bg-amber-400/12 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
@@ -2683,6 +2742,13 @@ export default function FriendsPage() {
                           </span>
                         </div>
                       ))}
+                    {!isViewingPastDay && (
+                      <NowPlayingPill
+                        nowPlaying={entry.now_playing}
+                        shareListening={entry.share_listening}
+                        compact
+                      />
+                    )}
                   </div>
                 )}
               </div>

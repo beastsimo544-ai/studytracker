@@ -100,6 +100,19 @@ import {
   type PrivacyPrefs,
 } from "@/lib/privacy-prefs";
 import { clearUserCountry, syncUserCountryFromIp } from "@/lib/country-sync";
+import { isAndroidNative } from "@/lib/android-screen-time";
+import {
+  checkAndroidNotificationListenerPermission,
+  formatNowPlayingDisplay,
+  getAndroidNowPlaying,
+  getNowPlayingSourceMeta,
+  loadLocalShareListening,
+  NOW_PLAYING_UPDATED_EVENT,
+  openAndroidNotificationListenerSettings,
+  saveLocalShareListening,
+  saveShareListeningSetting,
+  type NowPlayingData,
+} from "@/lib/now-playing";
 import {
   DEFAULT_WEEKDAY_GOAL_SCHEDULE,
   loadWeekdayGoalSchedule,
@@ -250,6 +263,13 @@ export default function SettingsPage() {
   );
   const [hapticsEnabled, setHapticsEnabled] = useState(true);
   const [soundCuesEnabled, setSoundCuesEnabled] = useState(true);
+  const [shareListening, setShareListening] = useState(true);
+  const [isSavingShareListening, setIsSavingShareListening] = useState(false);
+  const [isAndroidApp, setIsAndroidApp] = useState(false);
+  const [androidNotifListenerGranted, setAndroidNotifListenerGranted] =
+    useState(false);
+  const [androidDetectedTrack, setAndroidDetectedTrack] =
+    useState<NowPlayingData | null>(null);
 
   const handleSignOut = async () => {
     if (isSigningOut) return;
@@ -434,7 +454,9 @@ export default function SettingsPage() {
       const [initialProfileRes, sessionsSyncRes] = await Promise.all([
         supabase
           .from("profiles")
-          .select("username, avatar_url, profile_effect, profile_quote, is_public_profile")
+          .select(
+            "username, avatar_url, profile_effect, profile_quote, is_public_profile, share_listening"
+          )
           .eq("user_id", user.id)
           .maybeSingle(),
         syncUserSessionsDelta(user.id, { includeNote: false }),
@@ -447,6 +469,7 @@ export default function SettingsPage() {
           profile_effect?: string | null;
           profile_quote?: string | null;
           is_public_profile?: boolean | null;
+          share_listening?: boolean | null;
         } | null;
         error: { message: string } | null;
       } = initialProfileRes as {
@@ -456,9 +479,21 @@ export default function SettingsPage() {
           profile_effect?: string | null;
           profile_quote?: string | null;
           is_public_profile?: boolean | null;
+          share_listening?: boolean | null;
         } | null;
         error: { message: string } | null;
       };
+
+      if (
+        fullRes.error &&
+        fullRes.error.message.includes("share_listening")
+      ) {
+        fullRes = (await supabase
+          .from("profiles")
+          .select("username, avatar_url, profile_effect, profile_quote, is_public_profile")
+          .eq("user_id", user.id)
+          .maybeSingle()) as typeof fullRes;
+      }
 
       if (
         fullRes.error &&
@@ -540,6 +575,24 @@ export default function SettingsPage() {
         profileEffectRaw = fullRes.data.profile_effect ?? null;
         profileQuoteRaw = fullRes.data.profile_quote ?? null;
         setIsPublicProfile(Boolean(fullRes.data.is_public_profile));
+        const resolvedShareListening =
+          typeof fullRes.data.share_listening === "boolean"
+            ? fullRes.data.share_listening
+            : loadLocalShareListening(user.id);
+        setShareListening(resolvedShareListening);
+        saveLocalShareListening(user.id, resolvedShareListening);
+      } else {
+        setShareListening(loadLocalShareListening(user.id));
+      }
+
+      if (isAndroidNative()) {
+        setIsAndroidApp(true);
+        const [granted, track] = await Promise.all([
+          checkAndroidNotificationListenerPermission(),
+          getAndroidNowPlaying(),
+        ]);
+        setAndroidNotifListenerGranted(granted);
+        setAndroidDetectedTrack(track);
       }
 
       if (foundProfile) {
@@ -640,6 +693,31 @@ export default function SettingsPage() {
       handleAppearanceSync
     );
 
+    const handleNowPlayingSync = (event: Event) => {
+      const custom = event as CustomEvent<{ shareListening?: boolean }>;
+      if (typeof custom.detail?.shareListening === "boolean") {
+        setShareListening(custom.detail.shareListening);
+      }
+    };
+    window.addEventListener(NOW_PLAYING_UPDATED_EVENT, handleNowPlayingSync);
+
+    const refreshAndroidListenerStatus = async () => {
+      if (!isAndroidNative()) return;
+      const [granted, track] = await Promise.all([
+        checkAndroidNotificationListenerPermission(),
+        getAndroidNowPlaying(),
+      ]);
+      setAndroidNotifListenerGranted(granted);
+      setAndroidDetectedTrack(track);
+    };
+    window.addEventListener("focus", refreshAndroidListenerStatus);
+    const handleVisibilityRefresh = () => {
+      if (document.visibilityState === "visible") {
+        void refreshAndroidListenerStatus();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityRefresh);
+
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
@@ -671,6 +749,9 @@ export default function SettingsPage() {
         AMBIENT_BACKGROUND_UPDATED_EVENT,
         handleAppearanceSync
       );
+      window.removeEventListener(NOW_PLAYING_UPDATED_EVENT, handleNowPlayingSync);
+      window.removeEventListener("focus", refreshAndroidListenerStatus);
+      document.removeEventListener("visibilitychange", handleVisibilityRefresh);
       window.removeEventListener(BILLING_UPDATED_EVENT, handleBillingUpdated);
     };
   }, [router, toast, userId, refreshSyncMeta]);
@@ -2941,6 +3022,90 @@ export default function SettingsPage() {
               </div>
             );
           })}
+        </div>
+
+        {/* LISTENING STATUS (NOW PLAYING — SPOTIFY / YOUTUBE MUSIC / SOUNDCLOUD) */}
+        <div className="mt-3 rounded-xl border border-white/[0.08] bg-[#09090b] p-3.5">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-white">
+                🎵 Share what I&apos;m listening to
+              </p>
+              <p className="mt-0.5 text-[11px] leading-snug text-white/45">
+                Automatically show your live Spotify, YouTube Music, or SoundCloud track on your Profile card &amp; Friends leaderboard (auto-hides when paused or idle &gt;5 min).
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={shareListening}
+              disabled={isSavingShareListening || !userId}
+              onClick={async () => {
+                if (!userId || isSavingShareListening) return;
+                triggerHaptic("light");
+                const next = !shareListening;
+                setShareListening(next);
+                setIsSavingShareListening(true);
+                const res = await saveShareListeningSetting(userId, next);
+                setIsSavingShareListening(false);
+                if (!res.ok && res.error) {
+                  toast.info("Saved locally", res.error);
+                } else {
+                  toast.success(
+                    next
+                      ? "Listening status enabled"
+                      : "Listening status turned off"
+                  );
+                }
+              }}
+              className={`h-7 min-w-[46px] shrink-0 rounded-full px-2.5 text-[11px] font-semibold transition disabled:opacity-50 ${
+                shareListening
+                  ? "bg-emerald-400 text-black"
+                  : "border border-white/15 bg-[#111113] text-white/55"
+              }`}
+            >
+              {shareListening ? "On" : "Off"}
+            </button>
+          </div>
+
+          {isAndroidApp ? (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 border-t border-white/[0.06] pt-3">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-[11px] font-semibold text-white">
+                    Android Media Notification Access
+                  </p>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                      androidNotifListenerGranted
+                        ? "bg-emerald-500/15 text-emerald-300"
+                        : "bg-amber-500/15 text-amber-200"
+                    }`}
+                  >
+                    {androidNotifListenerGranted ? "Granted ✓" : "Permission Needed"}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[11px] text-white/45">
+                  {androidDetectedTrack
+                    ? `Detected now: ${formatNowPlayingDisplay(androidDetectedTrack)} (${getNowPlayingSourceMeta(androidDetectedTrack.source).label})`
+                    : "Reads active media playback notifications from Spotify, YouTube Music & SoundCloud."}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void openAndroidNotificationListenerSettings()}
+                className="inline-flex h-8 shrink-0 items-center rounded-xl border border-white/15 bg-[#111113] px-3 text-[11px] font-semibold text-white/85 transition hover:border-white/30 hover:text-white"
+              >
+                {androidNotifListenerGranted
+                  ? "Notification Settings"
+                  : "Enable Notification Access"}
+              </button>
+            </div>
+          ) : (
+            <p className="mt-2 border-t border-white/[0.06] pt-2 text-[10px] text-white/40">
+              Web detection runs automatically through the StudyTracker Chrome Extension on open Spotify, YouTube Music &amp; SoundCloud tabs.
+            </p>
+          )}
         </div>
       </section>
 
