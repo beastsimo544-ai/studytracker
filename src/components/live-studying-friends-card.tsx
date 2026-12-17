@@ -82,7 +82,7 @@ function isActiveSession(
   const startMs = new Date(startedAtIso).getTime();
   if (Number.isNaN(startMs)) return false;
   const diff = nowMs - startMs;
-  return diff >= -60_000 && diff <= MAX_LIVE_SESSION_MS;
+  return diff >= -300_000 && diff <= MAX_LIVE_SESSION_MS;
 }
 
 function getProfileHref(
@@ -114,6 +114,7 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
   const [hasLoadedGlobal, setHasLoadedGlobal] = useState(false);
   const [showAllGlobal, setShowAllGlobal] = useState(false);
   const [showSelfOnGlobalLive, setShowSelfOnGlobalLive] = useState(true);
+  const [isRefreshingManual, setIsRefreshingManual] = useState(false);
   const [nowMs, setNowMs] = useState(0);
   const effectsDisabled = useEffectsDisabled();
 
@@ -140,7 +141,10 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
   const lastFetchAtRef = useRef<number>(0);
   const lastGlobalFetchAtRef = useRef<number>(0);
   const realtimeDebounceRef = useRef<number | null>(null);
+  const retryTimerRef = useRef<number | null>(null);
   const lastLiveSignatureByUserRef = useRef<Map<string, string>>(new Map());
+  const loadLiveFriendsRef = useRef<(retryCount?: number) => Promise<void>>(null);
+  const loadLiveGlobalRef = useRef<(retryCount?: number) => Promise<void>>(null);
 
   const friendIdsKey = useMemo(() => [...friendIds].sort().join(","), [friendIds]);
   const friendIdSet = useMemo(() => new Set(friendIds), [friendIds]);
@@ -205,142 +209,206 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
     []
   );
 
-  const loadLiveFriends = useCallback(async () => {
-    if (!userId) return;
-    lastFetchAtRef.current = Date.now();
+  const loadLiveFriends = useCallback(
+    async (retryCount = 0) => {
+      if (!userId) return;
 
-    try {
-      const { data: friendshipRows, error: friendshipError } = await supabase
-        .from("friendships")
-        .select("requester_id, addressee_id, status")
-        .eq("status", "accepted")
-        .or(`requester_id.eq.${userId},addressee_id.eq.${userId}`);
+      try {
+        const { data: friendshipRows, error: friendshipError } = await supabase
+          .from("friendships")
+          .select("requester_id, addressee_id, status")
+          .eq("status", "accepted")
+          .or(`requester_id.eq.${userId},addressee_id.eq.${userId}`);
 
-      if (friendshipError || !Array.isArray(friendshipRows)) {
+        if (friendshipError || !Array.isArray(friendshipRows)) {
+          if (retryCount < 1 && document.visibilityState === "visible") {
+            if (retryTimerRef.current !== null) {
+              window.clearTimeout(retryTimerRef.current);
+            }
+            retryTimerRef.current = window.setTimeout(() => {
+              retryTimerRef.current = null;
+              void loadLiveFriendsRef.current?.(retryCount + 1);
+            }, 2500);
+          }
+          setIsLoading(false);
+          return;
+        }
+
+        const uniqueFriendIds = Array.from(
+          new Set(
+            (friendshipRows as RawFriendshipRow[])
+              .filter(
+                (row) =>
+                  row.requester_id === userId || row.addressee_id === userId
+              )
+              .map((row) =>
+                row.requester_id === userId ? row.addressee_id : row.requester_id
+              )
+              .filter((id): id is string => Boolean(id && id !== userId))
+          )
+        );
+
+        friendIdsRef.current = new Set(uniqueFriendIds);
+        setFriendIds(uniqueFriendIds);
+
+        if (uniqueFriendIds.length === 0) {
+          lastFetchAtRef.current = Date.now();
+          lastLiveSignatureByUserRef.current.clear();
+          setLiveFriends([]);
+          setIsLoading(false);
+          return;
+        }
+
+        // Lightweight status query — excludes heavy avatar_url blobs on every poll
+        const fullStatusRes = await supabase
+          .from("profiles")
+          .select(
+            "user_id, studying_subject, studying_started_at, now_playing, share_listening"
+          )
+          .in("user_id", uniqueFriendIds)
+          .not("studying_started_at", "is", null);
+
+        const statusRes = fullStatusRes.error
+          ? await supabase
+              .from("profiles")
+              .select("user_id, studying_subject, studying_started_at")
+              .in("user_id", uniqueFriendIds)
+              .not("studying_started_at", "is", null)
+          : fullStatusRes;
+
+        if (statusRes.error || !Array.isArray(statusRes.data)) {
+          if (retryCount < 1 && document.visibilityState === "visible") {
+            if (retryTimerRef.current !== null) {
+              window.clearTimeout(retryTimerRef.current);
+            }
+            retryTimerRef.current = window.setTimeout(() => {
+              retryTimerRef.current = null;
+              void loadLiveFriendsRef.current?.(retryCount + 1);
+            }, 2500);
+          }
+          setIsLoading(false);
+          return;
+        }
+
+        const now = Date.now();
+        lastFetchAtRef.current = now;
+        const liveRows = (statusRes.data as RawProfileRow[]).filter((row) => {
+          const subject = (row.studying_subject || "").trim();
+          return Boolean(
+            subject && isActiveSession(row.studying_started_at, now)
+          );
+        });
+
+        const nextSignatures = new Map<string, string>();
+        for (const row of liveRows) {
+          const npSig =
+            row.now_playing == null ? "" : JSON.stringify(row.now_playing);
+          const shareSig = row.share_listening === false ? "0" : "1";
+          nextSignatures.set(
+            row.user_id,
+            `${(row.studying_subject || "").trim()}::${row.studying_started_at || ""}::${shareSig}::${npSig}`
+          );
+        }
+        lastLiveSignatureByUserRef.current = nextSignatures;
+
+        const activeList = await hydrateProfiles(liveRows);
+        setNowMs(now);
+        setLiveFriends(activeList);
+      } catch {
+        if (retryCount < 1 && document.visibilityState === "visible") {
+          if (retryTimerRef.current !== null) {
+            window.clearTimeout(retryTimerRef.current);
+          }
+          retryTimerRef.current = window.setTimeout(() => {
+            retryTimerRef.current = null;
+            void loadLiveFriendsRef.current?.(retryCount + 1);
+          }, 2500);
+        }
+      } finally {
         setIsLoading(false);
-        return;
       }
+    },
+    [hydrateProfiles, userId]
+  );
 
-      const uniqueFriendIds = Array.from(
-        new Set(
-          (friendshipRows as RawFriendshipRow[])
-            .filter(
-              (row) => row.requester_id === userId || row.addressee_id === userId
-            )
-            .map((row) =>
-              row.requester_id === userId ? row.addressee_id : row.requester_id
-            )
-            .filter((id): id is string => Boolean(id && id !== userId))
-        )
-      );
+  const loadLiveGlobal = useCallback(
+    async (retryCount = 0) => {
+      if (!userId) return;
 
-      friendIdsRef.current = new Set(uniqueFriendIds);
-      setFriendIds(uniqueFriendIds);
+      try {
+        const cutoffIso = new Date(
+          Date.now() - MAX_LIVE_SESSION_MS
+        ).toISOString();
+        const fullStatusRes = await supabase
+          .from("profiles")
+          .select(
+            "user_id, studying_subject, studying_started_at, now_playing, share_listening"
+          )
+          .not("studying_subject", "is", null)
+          .not("studying_started_at", "is", null)
+          .gte("studying_started_at", cutoffIso)
+          .order("studying_started_at", { ascending: true })
+          .limit(60);
 
-      if (uniqueFriendIds.length === 0) {
-        lastLiveSignatureByUserRef.current.clear();
-        setLiveFriends([]);
-        setIsLoading(false);
-        return;
+        const statusRes = fullStatusRes.error
+          ? await supabase
+              .from("profiles")
+              .select("user_id, studying_subject, studying_started_at")
+              .not("studying_subject", "is", null)
+              .not("studying_started_at", "is", null)
+              .gte("studying_started_at", cutoffIso)
+              .order("studying_started_at", { ascending: true })
+              .limit(60)
+          : fullStatusRes;
+
+        if (statusRes.error || !Array.isArray(statusRes.data)) {
+          if (retryCount < 1 && document.visibilityState === "visible") {
+            if (retryTimerRef.current !== null) {
+              window.clearTimeout(retryTimerRef.current);
+            }
+            retryTimerRef.current = window.setTimeout(() => {
+              retryTimerRef.current = null;
+              void loadLiveGlobalRef.current?.(retryCount + 1);
+            }, 2500);
+          }
+          setIsLoadingGlobal(false);
+          return;
+        }
+
+        const now = Date.now();
+        lastGlobalFetchAtRef.current = now;
+        const liveRows = (statusRes.data as RawProfileRow[]).filter((row) => {
+          const subject = (row.studying_subject || "").trim();
+          return Boolean(
+            subject && isActiveSession(row.studying_started_at, now)
+          );
+        });
+
+        const activeList = await hydrateProfiles(liveRows);
+        setNowMs(now);
+        setLiveGlobal(activeList);
+        setHasLoadedGlobal(true);
+      } catch {
+        if (retryCount < 1 && document.visibilityState === "visible") {
+          if (retryTimerRef.current !== null) {
+            window.clearTimeout(retryTimerRef.current);
+          }
+          retryTimerRef.current = window.setTimeout(() => {
+            retryTimerRef.current = null;
+            void loadLiveGlobalRef.current?.(retryCount + 1);
+          }, 2500);
+        }
+      } finally {
+        setIsLoadingGlobal(false);
       }
+    },
+    [hydrateProfiles, userId]
+  );
 
-      // Lightweight status query — excludes heavy avatar_url blobs on every poll
-      const fullStatusRes = await supabase
-        .from("profiles")
-        .select(
-          "user_id, studying_subject, studying_started_at, now_playing, share_listening"
-        )
-        .in("user_id", uniqueFriendIds)
-        .not("studying_started_at", "is", null);
-
-      const statusRes = fullStatusRes.error
-        ? await supabase
-            .from("profiles")
-            .select("user_id, studying_subject, studying_started_at")
-            .in("user_id", uniqueFriendIds)
-            .not("studying_started_at", "is", null)
-        : fullStatusRes;
-
-      const now = Date.now();
-      const liveRows = (
-        (!statusRes.error && Array.isArray(statusRes.data)
-          ? (statusRes.data as RawProfileRow[])
-          : []) as RawProfileRow[]
-      ).filter((row) => {
-        const subject = (row.studying_subject || "").trim();
-        return Boolean(
-          subject && isActiveSession(row.studying_started_at, now)
-        );
-      });
-
-      const nextSignatures = new Map<string, string>();
-      for (const row of liveRows) {
-        const npSig =
-          row.now_playing == null ? "" : JSON.stringify(row.now_playing);
-        const shareSig = row.share_listening === false ? "0" : "1";
-        nextSignatures.set(
-          row.user_id,
-          `${(row.studying_subject || "").trim()}::${row.studying_started_at || ""}::${shareSig}::${npSig}`
-        );
-      }
-      lastLiveSignatureByUserRef.current = nextSignatures;
-
-      const activeList = await hydrateProfiles(liveRows);
-      setNowMs(now);
-      setLiveFriends(activeList);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [hydrateProfiles, userId]);
-
-  const loadLiveGlobal = useCallback(async () => {
-    if (!userId) return;
-    lastGlobalFetchAtRef.current = Date.now();
-
-    try {
-      const cutoffIso = new Date(Date.now() - MAX_LIVE_SESSION_MS).toISOString();
-      const fullStatusRes = await supabase
-        .from("profiles")
-        .select(
-          "user_id, studying_subject, studying_started_at, now_playing, share_listening"
-        )
-        .not("studying_subject", "is", null)
-        .not("studying_started_at", "is", null)
-        .gte("studying_started_at", cutoffIso)
-        .order("studying_started_at", { ascending: true })
-        .limit(60);
-
-      const statusRes = fullStatusRes.error
-        ? await supabase
-            .from("profiles")
-            .select("user_id, studying_subject, studying_started_at")
-            .not("studying_subject", "is", null)
-            .not("studying_started_at", "is", null)
-            .gte("studying_started_at", cutoffIso)
-            .order("studying_started_at", { ascending: true })
-            .limit(60)
-        : fullStatusRes;
-
-      const now = Date.now();
-      const liveRows = (
-        (!statusRes.error && Array.isArray(statusRes.data)
-          ? (statusRes.data as RawProfileRow[])
-          : []) as RawProfileRow[]
-      ).filter((row) => {
-        const subject = (row.studying_subject || "").trim();
-        return Boolean(
-          subject && isActiveSession(row.studying_started_at, now)
-        );
-      });
-
-      const activeList = await hydrateProfiles(liveRows);
-      setNowMs(now);
-      setLiveGlobal(activeList);
-      setHasLoadedGlobal(true);
-    } finally {
-      setIsLoadingGlobal(false);
-    }
-  }, [hydrateProfiles, userId]);
+  useEffect(() => {
+    loadLiveFriendsRef.current = loadLiveFriends;
+    loadLiveGlobalRef.current = loadLiveGlobal;
+  }, [loadLiveFriends, loadLiveGlobal]);
 
   const handleSwitchScope = useCallback(
     (nextScope: "friends" | "global") => {
@@ -350,13 +418,29 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
         if (!hasLoadedGlobal) {
           setIsLoadingGlobal(true);
           void loadLiveGlobal();
-        } else if (Date.now() - lastGlobalFetchAtRef.current >= 60_000) {
+        } else if (Date.now() - lastGlobalFetchAtRef.current >= 3_000) {
           void loadLiveGlobal();
         }
+      } else if (Date.now() - lastFetchAtRef.current >= 3_000) {
+        void loadLiveFriends();
       }
     },
-    [hasLoadedGlobal, loadLiveGlobal]
+    [hasLoadedGlobal, loadLiveFriends, loadLiveGlobal]
   );
+
+  const handleManualRefresh = useCallback(async () => {
+    if (isRefreshingManual) return;
+    setIsRefreshingManual(true);
+    try {
+      if (scopeRef.current === "global") {
+        await loadLiveGlobal();
+      } else {
+        await loadLiveFriends();
+      }
+    } finally {
+      setIsRefreshingManual(false);
+    }
+  }, [isRefreshingManual, loadLiveFriends, loadLiveGlobal]);
 
   useEffect(() => {
     if (!userId) return;
@@ -374,27 +458,48 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
           void loadLiveFriends();
         }
       }
-    }, 20_000);
+    }, 15_000);
 
-    const handleVisibilityOrFocus = () => {
-      if (document.visibilityState !== "visible") return;
+    const refreshActiveScope = (minGapMs: number) => {
+      if (document.visibilityState === "hidden") return;
+      const now = Date.now();
       if (scopeRef.current === "global") {
-        if (Date.now() - lastGlobalFetchAtRef.current >= 5_000) {
+        if (minGapMs === 0 || now - lastGlobalFetchAtRef.current >= minGapMs) {
           void loadLiveGlobal();
         }
-      } else if (Date.now() - lastFetchAtRef.current >= 5_000) {
+      } else if (minGapMs === 0 || now - lastFetchAtRef.current >= minGapMs) {
         void loadLiveFriends();
       }
     };
 
-    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
-    window.addEventListener("focus", handleVisibilityOrFocus);
+    const handleWakeOrFocus = () => refreshActiveScope(3_000);
+    const handleOnline = () => refreshActiveScope(0);
+
+    const {
+      data: { subscription: authSubscription },
+    } = supabase.auth.onAuthStateChange((event) => {
+      if (event === "TOKEN_REFRESHED" || event === "SIGNED_IN") {
+        refreshActiveScope(0);
+      }
+    });
+
+    document.addEventListener("visibilitychange", handleWakeOrFocus);
+    window.addEventListener("focus", handleWakeOrFocus);
+    window.addEventListener("pageshow", handleWakeOrFocus);
+    window.addEventListener("online", handleOnline);
 
     return () => {
       window.clearTimeout(initialTimer);
       window.clearInterval(refreshInterval);
-      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
-      window.removeEventListener("focus", handleVisibilityOrFocus);
+      if (retryTimerRef.current !== null) {
+        window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+      authSubscription.unsubscribe();
+      document.removeEventListener("visibilitychange", handleWakeOrFocus);
+      window.removeEventListener("focus", handleWakeOrFocus);
+      window.removeEventListener("pageshow", handleWakeOrFocus);
+      window.removeEventListener("online", handleOnline);
     };
   }, [loadLiveFriends, loadLiveGlobal, userId]);
 
@@ -686,7 +791,30 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-2.5">
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleManualRefresh()}
+            disabled={isRefreshingManual}
+            aria-label="Refresh live studying list"
+            title="Refresh"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-lg border border-white/10 bg-[#09090b] text-white/60 transition hover:border-white/25 hover:text-white disabled:opacity-50"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className={`h-3 w-3 ${isRefreshingManual ? "animate-spin" : ""}`}
+              aria-hidden="true"
+            >
+              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+              <polyline points="21 3 21 9 15 9" />
+            </svg>
+          </button>
+
           <div className="inline-flex items-center rounded-lg border border-white/10 bg-[#09090b] p-0.5 text-[11px]">
             <button
               type="button"

@@ -1,8 +1,8 @@
 {
-  "version": "2.2.27",
-  "buildCode": 63,
+  "version": "2.2.28",
+  "buildCode": 64,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Fixed Android 'App not installed' Play Protect block by removing BIND_NOTIFICATION_LISTENER_SERVICE from the sideloaded APK while keeping live Now Playing & Pro music nameplate effects.",
-  "releasedAt": "2026-12-17T17:25:00Z"
+  "notes": "Fixed stale Studying Now list on Android wake-up/reconnect with 15s live polling, token-refresh & online auto-sync, and a manual refresh button.",
+  "releasedAt": "2026-12-17T19:02:00Z"
 }
