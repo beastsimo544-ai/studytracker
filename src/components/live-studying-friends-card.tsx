@@ -2,7 +2,12 @@
 
 import Link from "next/link";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import MusicNameplateEffect, {
+  getMusicAvatarRingClass,
+  getMusicNameplateBorderClass,
+} from "@/components/music-nameplate-effect";
 import { ProBadge } from "@/components/pro-gate-badge";
+import { useEffectsDisabled } from "@/components/use-effects-disabled";
 import UserAvatar from "@/components/user-avatar";
 import { isProfileRowPro } from "@/lib/billing";
 import { isLiveBreakStatus, parseLiveBreakStatus } from "@/lib/break-tracker";
@@ -110,6 +115,7 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
   const [showAllGlobal, setShowAllGlobal] = useState(false);
   const [showSelfOnGlobalLive, setShowSelfOnGlobalLive] = useState(true);
   const [nowMs, setNowMs] = useState(0);
+  const effectsDisabled = useEffectsDisabled();
 
   useEffect(() => {
     if (!userId || typeof window === "undefined") return;
@@ -742,21 +748,38 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
               const musicMeta = visibleNowPlaying
                 ? getNowPlayingSourceMeta(visibleNowPlaying.source)
                 : null;
+              const musicEffectSource =
+                !effectsDisabled && entry.isPro && visibleNowPlaying
+                  ? visibleNowPlaying.source
+                  : null;
+              const musicBorderClass =
+                getMusicNameplateBorderClass(musicEffectSource);
+              const musicAvatarRingClass =
+                getMusicAvatarRingClass(musicEffectSource);
 
               return (
                 <Link
                   key={entry.userId}
                   href={getProfileHref(entry, userId)}
-                  className={`flex items-center justify-between gap-3 rounded-xl border bg-[#09090b] px-3 ${
+                  className={`relative flex items-center justify-between gap-3 overflow-hidden rounded-xl border bg-[#09090b] px-3 ${
                     visibleNowPlaying ? "py-2" : "py-2.5"
                   } transition ${
-                    entry.isOnBreak
-                      ? "border-blue-500/30 hover:border-blue-400/50"
-                      : "border-emerald-500/20 hover:border-emerald-400/40"
+                    musicBorderClass
+                      ? musicBorderClass
+                      : entry.isOnBreak
+                        ? "border-blue-500/30 hover:border-blue-400/50"
+                        : "border-emerald-500/20 hover:border-emerald-400/40"
                   }`}
                 >
-                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                    <div className="relative shrink-0">
+                  <MusicNameplateEffect
+                    source={musicEffectSource}
+                    variant="tile"
+                  />
+
+                  <div className="relative z-10 flex min-w-0 flex-1 items-center gap-2.5">
+                    <div
+                      className={`relative shrink-0 rounded-full ${musicAvatarRingClass}`}
+                    >
                       <UserAvatar
                         avatarUrl={entry.avatarUrl}
                         name={entry.username}
@@ -837,7 +860,7 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
 
                   {elapsedText && (
                     <span
-                      className={`shrink-0 font-mono text-[11px] font-semibold tabular-nums ${
+                      className={`relative z-10 shrink-0 font-mono text-[11px] font-semibold tabular-nums ${
                         entry.isOnBreak ? "text-blue-400" : "text-emerald-300"
                       }`}
                     >

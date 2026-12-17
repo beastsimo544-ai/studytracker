@@ -710,7 +710,88 @@ textarea {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .st-ambient-bg * {
+  .st-ambient-bg *,
+  .st-music-effect * {
     animation: none !important;
+  }
+}
+
+/* Pro Music Nameplate Effects (GPU-composited transform + opacity only) */
+@keyframes st-music-eq {
+  0%,
+  100% {
+    transform: scaleY(0.28);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes st-music-ripple {
+  0% {
+    transform: scale(0.42);
+    opacity: 0.7;
+  }
+  70% {
+    opacity: 0.18;
+  }
+  100% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+}
+
+@keyframes st-music-ember {
+  0% {
+    transform: translate3d(0, 6px, 0) scale(0.55);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.9;
+  }
+  75% {
+    opacity: 0.55;
+  }
+  100% {
+    transform: translate3d(var(--drift-x, 8px), -34px, 0) scale(1.05);
+    opacity: 0;
+  }
+}
+
+@keyframes st-music-flame-flicker {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scaleY(0.95);
+    opacity: 0.72;
+  }
+  45% {
+    transform: translate3d(-2px, -1px, 0) scaleY(1.06);
+    opacity: 0.92;
+  }
+  75% {
+    transform: translate3d(1px, 0, 0) scaleY(0.98);
+    opacity: 0.8;
+  }
+}
+
+@keyframes st-music-wave-drift {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(-18px, -2px, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes st-music-glow-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.85;
   }
 }

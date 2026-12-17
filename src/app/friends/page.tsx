@@ -6,6 +6,9 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import ChampionQuoteBanner from "@/components/champion-quote-banner";
 import { LiveElapsedText } from "@/components/live-elapsed-text";
+import MusicNameplateEffect, {
+  getMusicNameplateBorderClass,
+} from "@/components/music-nameplate-effect";
 import NowPlayingPill from "@/components/now-playing-pill";
 import { useNotifications } from "@/components/notification-provider";
 import { FriendsSkeleton } from "@/components/page-skeletons";
@@ -2798,6 +2801,17 @@ export default function FriendsPage() {
         Boolean(entry.studying_subject && entry.studying_started_at);
       const isWeeklyChampion = championUserId === entry.user_id;
       const cardEffect = getProfileEffectById(entry.active_effect);
+      const visibleEntryNowPlaying = !isViewingPastDay
+        ? resolveVisibleNowPlaying(entry.now_playing, entry.share_listening)
+        : null;
+      const musicFallbackSource =
+        !effectsDisabled &&
+        !cardEffect &&
+        entry.is_pro &&
+        visibleEntryNowPlaying
+          ? visibleEntryNowPlaying.source
+          : null;
+      const musicBorderClass = getMusicNameplateBorderClass(musicFallbackSource);
 
       return (
         <div
@@ -2807,12 +2821,19 @@ export default function FriendsPage() {
               ? `${cardEffect.borderClass} ${
                   entry.is_self ? "bg-[#151518]" : "bg-[#111113]"
                 }`
-              : entry.is_self
-                ? "border-white/25 bg-[#151518]"
-                : "border-white/[0.08] bg-[#111113]"
+              : musicBorderClass
+                ? `${musicBorderClass} ${
+                    entry.is_self ? "bg-[#151518]" : "bg-[#111113]"
+                  }`
+                : entry.is_self
+                  ? "border-white/25 bg-[#151518]"
+                  : "border-white/[0.08] bg-[#111113]"
           }`}
         >
           <ProfileEffectOverlay effectId={entry.active_effect} />
+          {!cardEffect && (
+            <MusicNameplateEffect source={musicFallbackSource} variant="card" />
+          )}
 
           <div className="relative z-10 p-4 sm:p-5">
             {/* Top Row: Identity + Desktop Stats + Actions */}

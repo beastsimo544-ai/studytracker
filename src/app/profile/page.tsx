@@ -42,6 +42,9 @@ const OwnerUserInsightsCard = dynamic(
   { ssr: false }
 );
 import { useEffectsDisabled } from "@/components/use-effects-disabled";
+import MusicNameplateEffect, {
+  getMusicNameplateBorderClass,
+} from "@/components/music-nameplate-effect";
 import NowPlayingPill from "@/components/now-playing-pill";
 import UserAvatar from "@/components/user-avatar";
 import {
@@ -49,6 +52,7 @@ import {
   NOW_PLAYING_UPDATED_EVENT,
   saveShareListeningSetting,
 } from "@/lib/now-playing";
+import { resolveVisibleNowPlaying } from "@/lib/now-playing-math";
 import { evaluateAchievements } from "@/lib/achievements";
 import { isLiveBreakStatus, parseLiveBreakStatus } from "@/lib/break-tracker";
 import {
@@ -1488,6 +1492,20 @@ function ProfilePageContent() {
     },
   ];
 
+  const visibleProfileNowPlaying = resolveVisibleNowPlaying(
+    profile.now_playing,
+    profile.share_listening,
+    nowMs
+  );
+  const musicFallbackSource =
+    !effectsDisabled &&
+    !activeEffect &&
+    isProfileRowPro(profile) &&
+    visibleProfileNowPlaying
+      ? visibleProfileNowPlaying.source
+      : null;
+  const musicBorderClass = getMusicNameplateBorderClass(musicFallbackSource);
+
   return (
     <main className="mx-auto w-full max-w-6xl overflow-x-clip px-4 py-5 sm:px-6 sm:py-10">
       {/* TOP GRID: COMPACT DISCORD PROFILE CARD (TOP-LEFT) + STATS & GOAL (TOP-RIGHT) */}
@@ -1497,13 +1515,16 @@ function ProfilePageContent() {
           className={`relative flex flex-col overflow-hidden rounded-2xl border bg-[#111113] ${
             !effectsDisabled && activeEffect
               ? activeEffect.borderClass
-              : "border-white/[0.08]"
+              : musicBorderClass || "border-white/[0.08]"
           }`}
         >
           <ProfileEffectOverlay
             effectId={activeEffect?.id ?? null}
             intensity="normal"
           />
+          {!activeEffect && (
+            <MusicNameplateEffect source={musicFallbackSource} variant="card" />
+          )}
 
           {/* Compact Crisp Banner Background */}
           <div className="relative h-36 w-full shrink-0 overflow-hidden">
