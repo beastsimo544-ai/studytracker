@@ -9,14 +9,6 @@ type MusicNameplateEffectProps = {
   variant?: "tile" | "card";
 };
 
-const SPOTIFY_BARS = [
-  { delay: "0s", dur: "0.85s", height: "14px" },
-  { delay: "0.22s", dur: "0.68s", height: "22px" },
-  { delay: "0.08s", dur: "0.95s", height: "18px" },
-  { delay: "0.34s", dur: "0.74s", height: "24px" },
-  { delay: "0.16s", dur: "0.9s", height: "15px" },
-];
-
 const SPOTIFY_MOTES = [
   { right: "14%", bottom: "16%", size: 3, dur: "3.1s", delay: "0s", drift: "-6px" },
   { right: "26%", bottom: "10%", size: 4, dur: "3.8s", delay: "1.1s", drift: "7px" },
@@ -30,16 +22,6 @@ const YT_EMBERS = [
   { right: "29%", bottom: "8%", size: 4, dur: "3.4s", delay: "0.3s", drift: "9px" },
   { right: "11%", bottom: "18%", size: 2.5, dur: "2.2s", delay: "1.5s", drift: "-6px" },
   { right: "24%", bottom: "14%", size: 3.5, dur: "2.9s", delay: "0.9s", drift: "5px" },
-];
-
-const SOUNDCLOUD_BARS = [
-  { delay: "0.1s", dur: "1.05s", height: "9px" },
-  { delay: "0.32s", dur: "0.82s", height: "15px" },
-  { delay: "0.04s", dur: "0.94s", height: "21px" },
-  { delay: "0.45s", dur: "0.78s", height: "13px" },
-  { delay: "0.18s", dur: "0.88s", height: "19px" },
-  { delay: "0.36s", dur: "1.02s", height: "12px" },
-  { delay: "0.12s", dur: "0.85s", height: "16px" },
 ];
 
 const SOUNDCLOUD_DUST = [
@@ -135,24 +117,6 @@ const MusicNameplateEffect = memo(function MusicNameplateEffect({
             animation: "st-music-ripple 3.2s cubic-bezier(0.2, 0.7, 0.4, 1) 1.6s infinite",
           }}
         />
-
-        {/* Equalizer bars tucked beside timer / card corner */}
-        <div
-          className={`absolute bottom-1.5 flex items-end gap-[2.5px] opacity-80 ${
-            isTile ? "right-14" : "right-4"
-          }`}
-        >
-          {SPOTIFY_BARS.map((bar, idx) => (
-            <span
-              key={idx}
-              className="w-[2.5px] origin-bottom rounded-t-full bg-gradient-to-t from-[#1DB954]/90 via-emerald-300/85 to-emerald-100/90"
-              style={{
-                height: isTile ? bar.height : `calc(${bar.height} * 1.25)`,
-                animation: `st-music-eq ${bar.dur} ease-in-out ${bar.delay} infinite`,
-              }}
-            />
-          ))}
-        </div>
 
         {/* Subtle emerald floating motes */}
         {SPOTIFY_MOTES.map((mote, idx) => (
@@ -308,24 +272,6 @@ const MusicNameplateEffect = memo(function MusicNameplateEffect({
           fill={`url(#${scFrontId})`}
         />
       </svg>
-
-      {/* SoundCloud signature vertical waveform cluster */}
-      <div
-        className={`absolute bottom-1.5 flex items-end gap-[2px] opacity-85 ${
-          isTile ? "right-14" : "right-4"
-        }`}
-      >
-        {SOUNDCLOUD_BARS.map((bar, idx) => (
-          <span
-            key={idx}
-            className="w-[2px] origin-bottom rounded-t-full bg-gradient-to-t from-[#FF5500]/95 via-orange-400/90 to-amber-200/90"
-            style={{
-              height: isTile ? bar.height : `calc(${bar.height} * 1.2)`,
-              animation: `st-music-eq ${bar.dur} ease-in-out ${bar.delay} infinite`,
-            }}
-          />
-        ))}
-      </div>
 
       {/* Drifting amber stardust */}
       {SOUNDCLOUD_DUST.map((mote, idx) => (

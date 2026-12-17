@@ -717,16 +717,6 @@ textarea {
 }
 
 /* Pro Music Nameplate Effects (GPU-composited transform + opacity only) */
-@keyframes st-music-eq {
-  0%,
-  100% {
-    transform: scaleY(0.28);
-  }
-  50% {
-    transform: scaleY(1);
-  }
-}
-
 @keyframes st-music-ripple {
   0% {
     transform: scale(0.42);
