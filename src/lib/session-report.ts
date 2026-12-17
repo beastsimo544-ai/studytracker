@@ -13,6 +13,7 @@ import {
 } from "@/lib/screen-time";
 import { supabase } from "@/lib/supabase";
 import { getStudyDayStartDate } from "@/lib/study-day";
+import { computeSessionTimeRange } from "@/lib/session-time-range";
 
 export { computeSessionFocusScore, getStudyDayStartDate };
 
@@ -50,7 +51,10 @@ export type SessionReportData = {
   mode: "stopwatch" | "pomodoro" | "focus";
   pomodoroMinutes?: number;
   note: string | null;
+  startedAtIso?: string;
   completedAtIso: string;
+  dayFirstStartIso?: string | null;
+  dayLastFinishIso?: string | null;
   sessionsTodayCount: number;
   todayStudySeconds: number;
   beforeSessionStudySeconds: number;
@@ -392,6 +396,7 @@ export async function buildSessionReport({
   breakMinutes = 5,
   trackDistractions = true,
   sessionCreatedAtIso,
+  sessionStartedAtIso,
   todayContributionSeconds,
   pauseCount = null,
   avgPausesPerSession = null,
@@ -409,6 +414,7 @@ export async function buildSessionReport({
   breakMinutes?: number;
   trackDistractions?: boolean;
   sessionCreatedAtIso?: string;
+  sessionStartedAtIso?: string | null;
   todayContributionSeconds?: number;
   pauseCount?: number | null;
   avgPausesPerSession?: number | null;
@@ -559,6 +565,33 @@ export async function buildSessionReport({
     distractionTracked,
   });
 
+  const resolvedCompletedAtIso = sessionCreatedAtIso || now.toISOString();
+  const completedAtMs = Date.parse(resolvedCompletedAtIso);
+  const safeCompletedMs = Number.isFinite(completedAtMs)
+    ? completedAtMs
+    : now.getTime();
+  const parsedExplicitStartMs = sessionStartedAtIso
+    ? Date.parse(sessionStartedAtIso)
+    : Number.NaN;
+  const resolvedStartedAtIso =
+    Number.isFinite(parsedExplicitStartMs) &&
+    parsedExplicitStartMs <= safeCompletedMs
+      ? new Date(parsedExplicitStartMs).toISOString()
+      : new Date(safeCompletedMs - safeDuration * 1000).toISOString();
+
+  const dayRangeEntries = todayRows.map((row) => ({
+    created_at: String(row.created_at),
+    duration: Math.max(0, Number(row.duration) || 0),
+  }));
+  if (isSessionForToday) {
+    dayRangeEntries.push({
+      created_at: resolvedCompletedAtIso,
+      duration: safeDuration,
+      ...(sessionStartedAtIso ? { started_at: resolvedStartedAtIso } : {}),
+    });
+  }
+  const dayRange = computeSessionTimeRange(dayRangeEntries);
+
   return {
     subject,
     subjectColor,
@@ -566,7 +599,10 @@ export async function buildSessionReport({
     mode,
     pomodoroMinutes,
     note,
-    completedAtIso: sessionCreatedAtIso || now.toISOString(),
+    startedAtIso: resolvedStartedAtIso,
+    completedAtIso: resolvedCompletedAtIso,
+    dayFirstStartIso: dayRange?.startIso ?? null,
+    dayLastFinishIso: dayRange?.endIso ?? null,
     sessionsTodayCount,
     todayStudySeconds,
     beforeSessionStudySeconds,

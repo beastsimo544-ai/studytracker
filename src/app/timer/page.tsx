@@ -133,6 +133,7 @@ import {
   type StudyPreset,
 } from "@/lib/study-presets";
 import { getStudyDayStartDate } from "@/lib/session-report";
+import { computeSessionTimeRange } from "@/lib/session-time-range";
 import { resolveSubjectColor } from "@/lib/subject-colors";
 import {
   clampTrackedBreakSeconds,
@@ -3161,6 +3162,21 @@ export default function TimerPage() {
         );
       }
 
+      const reportCreatedAtMs = Date.parse(reportCreatedAtIso);
+      const safeReportCreatedMs = Number.isFinite(reportCreatedAtMs)
+        ? reportCreatedAtMs
+        : finishedAt;
+      const sessionStartSnapshotMs =
+        sessionStartedAtRef.current ??
+        studySegmentsRef.current[0]?.startMs ??
+        null;
+      const sessionStartedAtIso =
+        sessionStartSnapshotMs !== null &&
+        Number.isFinite(sessionStartSnapshotMs) &&
+        sessionStartSnapshotMs <= safeReportCreatedMs
+          ? new Date(sessionStartSnapshotMs).toISOString()
+          : new Date(safeReportCreatedMs - finalSeconds * 1000).toISOString();
+
       const isPomodoroCompletedFocus =
         timerMode === "pomodoro" &&
         pomodoroPhase === "focus" &&
@@ -3248,6 +3264,7 @@ export default function TimerPage() {
             breakMinutes,
             trackDistractions: isProRef.current,
             sessionCreatedAtIso: reportCreatedAtIso,
+            sessionStartedAtIso,
             todayContributionSeconds: todaySliceSeconds,
             pauseCount: sessionPauseCount,
             avgPausesPerSession,
@@ -3321,6 +3338,19 @@ export default function TimerPage() {
           splitLabel || `${finishedSubject} · ${formatTime(finalSeconds)}`
         );
         if (savedOffline) {
+          const studyDayStartMs = getStudyDayStartDate(new Date()).getTime();
+          const offlineTodayEntries = [
+            ...cachedForPauses.filter(
+              (item) => Date.parse(item.created_at) >= studyDayStartMs
+            ),
+            {
+              created_at: reportCreatedAtIso,
+              duration: finalSeconds,
+              started_at: sessionStartedAtIso,
+            },
+          ];
+          const offlineDayRange = computeSessionTimeRange(offlineTodayEntries);
+
           setSessionReport({
             subject: finishedSubject,
             subjectColor: finishedColor,
@@ -3328,7 +3358,10 @@ export default function TimerPage() {
             mode: finishedMode,
             pomodoroMinutes: finishedPomodoroMinutes,
             note: encodedNote,
+            startedAtIso: sessionStartedAtIso,
             completedAtIso: reportCreatedAtIso,
+            dayFirstStartIso: offlineDayRange?.startIso ?? sessionStartedAtIso,
+            dayLastFinishIso: offlineDayRange?.endIso ?? reportCreatedAtIso,
             sessionsTodayCount: 1,
             todayStudySeconds: todayPriorSeconds + todaySliceSeconds,
             beforeSessionStudySeconds: todayPriorSeconds,

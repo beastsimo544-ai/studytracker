@@ -1,8 +1,8 @@
 {
-  "version": "2.2.23",
-  "buildCode": 59,
+  "version": "2.2.24",
+  "buildCode": 60,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Fixed desktop Navbar spacing/right-edge clipping, Settings preset card text containment, and Focus Mode z-index stacking above the Nature Background.",
-  "releasedAt": "2026-12-16T23:25:00Z"
+  "notes": "Added Start → Finish timestamps for individual subjects/sessions and the whole study day across Session Rapport, Story Card, Shareable Study Card, and Dashboard.",
+  "releasedAt": "2026-12-17T07:15:00Z"
 }

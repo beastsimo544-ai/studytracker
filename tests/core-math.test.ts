@@ -89,6 +89,12 @@ import {
   isValidAmbientBackgroundId,
   resolveAmbientBackgroundId,
 } from "../src/lib/ambient-background-math.ts";
+import {
+  computeSessionTimeRange,
+  computeSubjectTimeRanges,
+  formatTimeRange,
+  resolveSessionStartMs,
+} from "../src/lib/session-time-range.ts";
 
 test("country helpers normalize ISO codes, build flags, and reject placeholders", () => {
   assert.equal(normalizeCountryCode(" ma "), "MA");
@@ -1075,4 +1081,49 @@ test("ambient background helpers validate nature presets, default to snow, migra
   assert.equal(resolveAmbientBackgroundId("nebula", false), "storm");
   assert.equal(resolveAmbientBackgroundId("ember", false), "fireflies");
   assert.equal(resolveAmbientBackgroundId("rain", true), "off");
+});
+
+test("session time range helpers compute subject and whole-day start-to-finish spans", () => {
+  const mathStart = "2026-12-17T08:15:00.000Z";
+  const mathEnd = "2026-12-17T09:00:00.000Z";
+  const physEnd = "2026-12-17T11:30:00.000Z";
+
+  assert.equal(
+    resolveSessionStartMs({
+      created_at: mathEnd,
+      duration: 2700,
+    }),
+    Date.parse(mathStart)
+  );
+  assert.equal(
+    resolveSessionStartMs({
+      created_at: mathEnd,
+      duration: 2700,
+      started_at: "2026-12-17T08:10:00.000Z",
+    }),
+    Date.parse("2026-12-17T08:10:00.000Z")
+  );
+
+  const sampleSessions = [
+    { subject: "Math", created_at: mathEnd, duration: 2700 },
+    { subject: "Physics", created_at: physEnd, duration: 3600 },
+    { subject: "Math", created_at: "2026-12-17T13:00:00.000Z", duration: 1800 },
+  ];
+
+  const dayRange = computeSessionTimeRange(sampleSessions);
+  assert.ok(dayRange);
+  assert.equal(dayRange.startIso, mathStart);
+  assert.equal(dayRange.endIso, "2026-12-17T13:00:00.000Z");
+  assert.equal(dayRange.count, 3);
+
+  const bySubject = computeSubjectTimeRanges(sampleSessions);
+  assert.equal(bySubject.Math.startIso, mathStart);
+  assert.equal(bySubject.Math.endIso, "2026-12-17T13:00:00.000Z");
+  assert.equal(bySubject.Physics.startIso, "2026-12-17T10:30:00.000Z");
+  assert.equal(bySubject.Physics.endIso, physEnd);
+
+  assert.equal(computeSessionTimeRange([]), null);
+  const formatted = formatTimeRange(dayRange.startMs, dayRange.endMs);
+  assert.ok(formatted && formatted.includes("→"));
+  assert.equal(formatTimeRange(null, dayRange.endMs), null);
 });

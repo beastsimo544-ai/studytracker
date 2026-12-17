@@ -7,6 +7,7 @@ export type StudyCardSubject = {
   subject: string;
   seconds: number;
   color: string;
+  timeRangeLabel?: string;
 };
 
 export type StudyCardDay = {
@@ -42,6 +43,7 @@ export type StudyCardData = {
   todaySubjects: StudyCardSubject[];
   weekSubjects: StudyCardSubject[];
   weekDays: StudyCardDay[];
+  todayTimeRangeLabel?: string | null;
   monthWrapped?: MonthlyWrappedData;
 };
 
@@ -397,6 +399,18 @@ async function renderCardCanvas(
     cursorY + (isStory ? 38 : 26)
   );
 
+  if (period === "today" && data.todayTimeRangeLabel) {
+    ctx.textAlign = "right";
+    ctx.font = `600 ${isStory ? 22 : 18}px ${fontMono}`;
+    ctx.fillStyle = theme.accent;
+    ctx.fillText(
+      `🕒 ${data.todayTimeRangeLabel}`,
+      padX + innerW - 40,
+      cursorY + (isStory ? 38 : 26)
+    );
+    ctx.textAlign = "left";
+  }
+
   ctx.font = `700 ${isStory ? 112 : 84}px ${fontMono}`;
   ctx.fillStyle = "#ffffff";
   ctx.fillText(
@@ -621,22 +635,34 @@ async function renderCardCanvas(
       ctx.fillStyle = sub.color || theme.accent;
       ctx.fill();
 
+      // Duration + optional Today Start → Finish range
+      const durationText = formatDuration(sub.seconds);
+      ctx.font = `700 ${isStory ? 26 : 22}px ${fontMono}`;
+      const durationW = ctx.measureText(durationText).width;
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "rgba(244, 244, 245, 0.85)";
+      ctx.fillText(durationText, padX + innerW - 40, rowY + 15);
+
+      let rangeReserveW = 0;
+      if (period === "today" && sub.timeRangeLabel) {
+        ctx.font = `500 ${isStory ? 20 : 17}px ${fontMono}`;
+        ctx.fillStyle = "rgba(244, 244, 245, 0.52)";
+        const rangeText = sub.timeRangeLabel;
+        rangeReserveW = ctx.measureText(rangeText).width + 18;
+        ctx.fillText(rangeText, padX + innerW - 40 - durationW - 18, rowY + 15);
+      }
+
       // Subject name
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
       ctx.font = `600 ${isStory ? 28 : 24}px ${fontSans}`;
       ctx.fillStyle = "#ffffff";
       ctx.fillText(
-        truncateText(ctx, sub.subject, innerW - 260),
+        truncateText(ctx, sub.subject, innerW - 260 - rangeReserveW),
         padX + 74,
         rowY + 15
       );
-
-      // Duration
-      ctx.textAlign = "right";
-      ctx.font = `700 ${isStory ? 26 : 22}px ${fontMono}`;
-      ctx.fillStyle = "rgba(244, 244, 245, 0.85)";
-      ctx.fillText(formatDuration(sub.seconds), padX + innerW - 40, rowY + 15);
 
       // Progress track + fill
       const barY = rowY + (isStory ? 44 : 36);

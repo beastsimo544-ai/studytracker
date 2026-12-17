@@ -12,6 +12,7 @@ import {
   formatReportDuration,
   type SessionReportData,
 } from "@/lib/session-report";
+import { formatTimeRange } from "@/lib/session-time-range";
 import { triggerHaptic } from "@/lib/haptics-audio";
 import { scheduleReviewItem } from "@/lib/review-queue";
 import {
@@ -200,6 +201,23 @@ function SessionReportModalContent({
     Math.min(100 - beforeWidth, report.goalPercentAfter - beforeWidth)
   );
 
+  const completedMs = Date.parse(report.completedAtIso);
+  const resolvedStartIso =
+    report.startedAtIso ??
+    (Number.isFinite(completedMs)
+      ? new Date(
+          completedMs - Math.max(0, report.durationSeconds) * 1000
+        ).toISOString()
+      : undefined);
+  const sessionRangeLabel = formatTimeRange(
+    resolvedStartIso,
+    report.completedAtIso
+  );
+  const dayRangeLabel = formatTimeRange(
+    report.dayFirstStartIso,
+    report.dayLastFinishIso
+  );
+
   return (
     <div
       onClick={onClose}
@@ -237,7 +255,7 @@ function SessionReportModalContent({
             <div className="flex flex-wrap items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-white/50">
               <span className="text-emerald-300">Session Rapport</span>
               <span aria-hidden="true">&middot;</span>
-              <span>{formatCompactTime(report.completedAtIso)}</span>
+              <span>{sessionRangeLabel || formatCompactTime(report.completedAtIso)}</span>
               <span aria-hidden="true">&middot;</span>
               <span>Session #{report.sessionsTodayCount} today</span>
             </div>
@@ -318,7 +336,12 @@ function SessionReportModalContent({
               <p className="mt-1 font-mono text-2xl font-bold tracking-tight text-white tabular-nums sm:text-3xl">
                 {formatReportDuration(report.durationSeconds)}
               </p>
-              <p className="mt-1.5 text-[11px] text-white/55">
+              {sessionRangeLabel && (
+                <p className="mt-1 font-mono text-[11px] font-medium text-emerald-300/90 tabular-nums">
+                  🕒 {sessionRangeLabel}
+                </p>
+              )}
+              <p className="mt-1 text-[11px] text-white/55">
                 {report.distractionTracked ? (
                   <>
                     Pure focus:{" "}
@@ -530,6 +553,14 @@ function SessionReportModalContent({
                 </>
               )}
             </p>
+            {dayRangeLabel && (
+              <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-2 text-[11px]">
+                <span className="text-white/45">Whole Day Span</span>
+                <span className="font-mono font-medium text-white/80 tabular-nums">
+                  🕒 {dayRangeLabel}
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Distractions Breakdown / Screen Time Guard Strip */}
@@ -880,6 +911,9 @@ function SessionReportModalContent({
                   goalPercentAfter: report.goalPercentAfter,
                   sessionsTodayCount: report.sessionsTodayCount,
                   completedAtIso: report.completedAtIso,
+                  startedAtIso: resolvedStartIso,
+                  dayFirstStartIso: report.dayFirstStartIso,
+                  dayLastFinishIso: report.dayLastFinishIso,
                   reflectionTags: selectedTags,
                   pauseCount:
                     typeof report.pauseCount === "number"

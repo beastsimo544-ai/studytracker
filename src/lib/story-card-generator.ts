@@ -1,3 +1,5 @@
+import { formatTimeRange } from "@/lib/session-time-range";
+
 export interface StoryCardInput {
   subject: string;
   subjectColor: string;
@@ -11,7 +13,10 @@ export interface StoryCardInput {
   todayStudySeconds: number;
   goalPercentAfter: number;
   sessionsTodayCount: number;
+  startedAtIso?: string;
   completedAtIso: string;
+  dayFirstStartIso?: string | null;
+  dayLastFinishIso?: string | null;
   reflectionTags?: string[];
   pauseCount?: number | null;
 }
@@ -189,7 +194,26 @@ export async function renderStoryCardCanvas(
 
   ctx.fillStyle = "rgba(52, 211, 153, 0.9)";
   ctx.font = "700 28px system-ui, -apple-system, BlinkMacSystemFont, sans-serif";
-  ctx.fillText("SESSION COMPLETED", width / 2, 685);
+  ctx.fillText("SESSION COMPLETED", width / 2, 680);
+
+  const completedMs = Date.parse(input.completedAtIso);
+  const resolvedStartIso =
+    input.startedAtIso ??
+    (Number.isFinite(completedMs)
+      ? new Date(
+          completedMs - Math.max(0, input.durationSeconds) * 1000
+        ).toISOString()
+      : undefined);
+  const sessionTimeRange = formatTimeRange(
+    resolvedStartIso,
+    input.completedAtIso
+  );
+  if (sessionTimeRange) {
+    ctx.fillStyle = "rgba(255, 255, 255, 0.68)";
+    ctx.font =
+      "600 26px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+    ctx.fillText(`🕒 ${sessionTimeRange}`, width / 2, 730);
+  }
 
   // 5. Grade & Focus Purity Glass Card
   const cardX = 96;
@@ -282,6 +306,11 @@ export async function renderStoryCardCanvas(
     },
   ];
 
+  const dayTimeRange = formatTimeRange(
+    input.dayFirstStartIso,
+    input.dayLastFinishIso
+  );
+
   tiles.forEach((tile, idx) => {
     const tx = cardX + idx * (tileW + tileGap);
     drawRoundedRect(ctx, tx, tileY, tileW, tileH, 32);
@@ -293,11 +322,18 @@ export async function renderStoryCardCanvas(
 
     ctx.fillStyle = "rgba(255,255,255,0.5)";
     ctx.font = "700 22px system-ui, -apple-system, BlinkMacSystemFont, sans-serif";
-    ctx.fillText(tile.label, tx + 36, tileY + 60);
+    ctx.fillText(tile.label, tx + 36, tileY + 52);
 
     ctx.fillStyle = "#ffffff";
-    ctx.font = "800 58px system-ui, -apple-system, BlinkMacSystemFont, sans-serif";
-    ctx.fillText(tile.value, tx + 36, tileY + 132);
+    ctx.font = "800 56px system-ui, -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.fillText(tile.value, tx + 36, tileY + 118);
+
+    if (idx === 0 && dayTimeRange) {
+      ctx.fillStyle = "rgba(52, 211, 153, 0.85)";
+      ctx.font =
+        "600 21px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+      ctx.fillText(dayTimeRange, tx + 36, tileY + 168);
+    }
   });
 
   // 7. Optional Reflection Tags Row

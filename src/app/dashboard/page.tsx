@@ -191,6 +191,13 @@ import {
   type ProfileEffectPreference,
 } from "@/lib/profile-effects";
 import { resolveSubjectColor } from "@/lib/subject-colors";
+import {
+  computeSessionTimeRange,
+  computeSubjectTimeRanges,
+  formatTimeRange,
+  resolveSessionStartMs,
+  type SessionTimeRange,
+} from "@/lib/session-time-range";
 import { getFastSessionUser, supabase } from "@/lib/supabase";
 
 type StudySession = {
@@ -1174,6 +1181,8 @@ export default function Dashboard() {
     weekData,
     maxDaySeconds,
     totalAllTimeSeconds,
+    todayTimeRange,
+    todaySubjectTimeRanges,
   } = useMemo(() => {
     const now = new Date();
     const todayDateKey = toStudyDayKey(now);
@@ -1268,6 +1277,8 @@ export default function Dashboard() {
       weekData: nextWeekData,
       maxDaySeconds: nextMaxDaySeconds,
       totalAllTimeSeconds: nextTotalAllTimeSeconds,
+      todayTimeRange: computeSessionTimeRange(todaySessionsList),
+      todaySubjectTimeRanges: computeSubjectTimeRanges(todaySessionsList),
     };
   }, [sessions, sessionsByDay, colorBySubject]);
 
@@ -1709,6 +1720,7 @@ export default function Dashboard() {
           subject: string;
           seconds: number;
           color: string;
+          timeRangeLabel?: string;
         }>,
         weekSubjectSummary: [] as Array<{
           subject: string;
@@ -1755,7 +1767,17 @@ export default function Dashboard() {
     return {
       todaySubjectSummary: summarizePeriodSubjects(
         sessionsByDay.get(todayDateKey) ?? []
-      ),
+      ).map((item) => {
+        const range: SessionTimeRange | undefined =
+          todaySubjectTimeRanges[item.subject];
+        const rangeLabel = range
+          ? formatTimeRange(range.startMs, range.endMs)
+          : null;
+        return {
+          ...item,
+          ...(rangeLabel ? { timeRangeLabel: rangeLabel } : {}),
+        };
+      }),
       weekSubjectSummary: summarizePeriodSubjects(
         sessions.filter((session) => {
           const sessionDate = new Date(session.created_at);
@@ -1795,14 +1817,25 @@ export default function Dashboard() {
     peakFocusHour,
     bestDay,
     deepWorkInsights,
+    todaySubjectTimeRanges,
   ]);
 
   const breakSummary = useMemo(() => getBreakSummary(breakMap), [breakMap]);
 
-  const stats: Array<{ label: string; value: string; sub?: string }> = [
+  const todayTimeRangeLabel = todayTimeRange
+    ? formatTimeRange(todayTimeRange.startMs, todayTimeRange.endMs)
+    : null;
+
+  const stats: Array<{
+    label: string;
+    value: string;
+    sub?: string;
+    meta?: string;
+  }> = [
     {
       label: "Today",
       value: formatDuration(todaySeconds),
+      meta: todayTimeRangeLabel ? `🕒 ${todayTimeRangeLabel}` : undefined,
       sub:
         breakSummary.todaySeconds > 0
           ? `☕ ${formatDuration(breakSummary.todaySeconds)} break`
@@ -2193,6 +2226,11 @@ export default function Dashboard() {
               <p className="mt-1 text-base font-semibold tracking-tight tabular-nums text-white">
                 {stat.value}
               </p>
+              {stat.meta && (
+                <p className="mt-0.5 truncate font-mono text-[10px] font-medium text-emerald-300/85 tabular-nums">
+                  {stat.meta}
+                </p>
+              )}
               {stat.sub && (
                 <p className="mt-0.5 truncate text-[10px] text-white/38">
                   {stat.sub}
@@ -2212,6 +2250,11 @@ export default function Dashboard() {
               <p className="mt-2 text-2xl font-bold tracking-tight tabular-nums">
                 {stat.value}
               </p>
+              {stat.meta && (
+                <p className="mt-1 truncate font-mono text-[11px] font-medium text-emerald-300/85 tabular-nums">
+                  {stat.meta}
+                </p>
+              )}
               {stat.sub && (
                 <p className="mt-1 text-[11px] text-white/40">{stat.sub}</p>
               )}
@@ -4413,39 +4456,53 @@ export default function Dashboard() {
               No study data yet.
             </div>
           ) : (
-            subjectData.map(({ subject, seconds, color, sharePercent }) => (
-              <div
-                key={subject}
-                className="border-b border-white/[0.07] px-4 py-3.5 last:border-b-0 sm:px-5"
-              >
-                <div className="flex items-center justify-between gap-3 text-sm">
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <span
-                      className="h-2.5 w-2.5 shrink-0 rounded-full"
-                      style={{ backgroundColor: color }}
-                    />
-                    <p className="truncate font-medium">{subject}</p>
+            subjectData.map(({ subject, seconds, color, sharePercent }) => {
+              const subjectTodayRange = todaySubjectTimeRanges[subject];
+              const subjectTodayRangeLabel = subjectTodayRange
+                ? formatTimeRange(
+                    subjectTodayRange.startMs,
+                    subjectTodayRange.endMs
+                  )
+                : null;
+              return (
+                <div
+                  key={subject}
+                  className="border-b border-white/[0.07] px-4 py-3.5 last:border-b-0 sm:px-5"
+                >
+                  <div className="flex items-center justify-between gap-3 text-sm">
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                      <span
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: color }}
+                      />
+                      <p className="truncate font-medium">{subject}</p>
+                      {subjectTodayRangeLabel && (
+                        <span className="rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] font-medium text-emerald-300/90 tabular-nums">
+                          Today {subjectTodayRangeLabel}
+                        </span>
+                      )}
+                    </div>
+
+                    <p className="shrink-0 font-semibold tabular-nums">
+                      {formatDuration(seconds)}{" "}
+                      <span className="ml-1 text-xs font-normal text-white/45">
+                        ({sharePercent}%)
+                      </span>
+                    </p>
                   </div>
 
-                  <p className="shrink-0 font-semibold tabular-nums">
-                    {formatDuration(seconds)}{" "}
-                    <span className="ml-1 text-xs font-normal text-white/45">
-                      ({sharePercent}%)
-                    </span>
-                  </p>
+                  <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/[0.08]">
+                    <div
+                      className="h-full rounded-full transition-all"
+                      style={{
+                        width: `${Math.max(sharePercent, 3)}%`,
+                        backgroundColor: color,
+                      }}
+                    />
+                  </div>
                 </div>
-
-                <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/[0.08]">
-                  <div
-                    className="h-full rounded-full transition-all"
-                    style={{
-                      width: `${Math.max(sharePercent, 3)}%`,
-                      backgroundColor: color,
-                    }}
-                  />
-                </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       </section>
@@ -4528,7 +4585,14 @@ export default function Dashboard() {
           mobileDashTab === "overview" ? "block" : "hidden md:block"
         }`}
       >
-        <h2 className="text-sm font-semibold sm:text-lg">Recent sessions</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold sm:text-lg">Recent sessions</h2>
+          {todayTimeRangeLabel && (
+            <span className="rounded-full border border-white/10 bg-[#111113] px-2.5 py-1 font-mono text-[11px] font-medium text-emerald-300/90 tabular-nums">
+              Today&apos;s span: 🕒 {todayTimeRangeLabel}
+            </span>
+          )}
+        </div>
 
         <div className="st-glass-card mt-2.5 overflow-hidden rounded-2xl border sm:mt-3">
           {sessions.length === 0 ? (
@@ -4541,6 +4605,9 @@ export default function Dashboard() {
                 session.subject,
                 colorBySubject
               );
+              const finishedDate = new Date(session.created_at);
+              const startMs = resolveSessionStartMs(session);
+              const timeRange = formatTimeRange(startMs, session.created_at);
 
               return (
                 <div
@@ -4562,8 +4629,15 @@ export default function Dashboard() {
                         {session.note}
                       </p>
                     )}
-                    <p className="mt-0.5 text-[11px] text-white/40 tabular-nums">
-                      {new Date(session.created_at).toLocaleString()}
+                    <p className="mt-0.5 text-[11px] text-white/45 tabular-nums">
+                      {finishedDate.toLocaleDateString()}
+                      {timeRange ? (
+                        <span className="ml-1.5 font-mono text-white/65">
+                          · {timeRange}
+                        </span>
+                      ) : (
+                        ` · ${finishedDate.toLocaleTimeString()}`
+                      )}
                     </p>
                   </div>
 
@@ -4599,6 +4673,7 @@ export default function Dashboard() {
             todaySubjects: todaySubjectSummary,
             weekSubjects: weekSubjectSummary,
             weekDays: weekCardDays,
+            todayTimeRangeLabel,
             monthWrapped,
           }}
         />
