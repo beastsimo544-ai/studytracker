@@ -74,7 +74,7 @@ export default function DownloadPage() {
                 Android App &middot; v{displayVersion}
               </span>
               <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[11px] text-white/60">
-                Android 7.0+ &middot; ~6.7 MB
+                Android 7.0+ &middot; ~3.7 MB
               </span>
             </div>
 
@@ -131,6 +131,11 @@ export default function DownloadPage() {
                   Copy Link for a Friend
                 </button>
               </div>
+              <p className="mt-2.5 text-[11px] leading-relaxed text-amber-200/85">
+                Updating from a much older build? If Android shows{" "}
+                <strong>&ldquo;App not installed&rdquo;</strong>, uninstall the old
+                app once and install the new APK (your cloud data stays safe).
+              </p>
             </div>
           ) : (
             <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-4">
@@ -276,6 +281,27 @@ export default function DownloadPage() {
             </span>
           </li>
         </ol>
+
+        <div className="mt-4 rounded-xl border border-amber-500/25 bg-amber-500/[0.07] p-3.5 text-xs leading-relaxed text-amber-100/85">
+          <p className="font-semibold text-amber-200">
+            Seeing &ldquo;App not installed&rdquo;?
+          </p>
+          <ul className="mt-1.5 list-disc space-y-1 pl-4 text-white/75">
+            <li>
+              <strong>Updating from an older version:</strong> Uninstall your
+              previous StudyTracker app first (all your study history, subjects,
+              and streaks stay safely saved to your account), then tap{" "}
+              <code>StudyTracker.apk</code> again. Future updates install
+              directly without uninstalling.
+            </li>
+            <li>
+              <strong>Samsung phones:</strong> Temporarily turn off{" "}
+              <strong>Settings &rarr; Security and privacy &rarr; Auto Blocker</strong>{" "}
+              and allow <strong>Install unknown apps</strong> for Chrome or My
+              Files.
+            </li>
+          </ul>
+        </div>
       </section>
 
       {/* IPHONE & IPAD IOS PWA INSTALL */}

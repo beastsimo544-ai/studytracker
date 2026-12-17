@@ -1,8 +1,8 @@
 {
-  "version": "2.2.25",
-  "buildCode": 61,
+  "version": "2.2.26",
+  "buildCode": 62,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Added automatic Listening to (Now Playing) status for Spotify, YouTube Music & SoundCloud on Profile & Friends leaderboards via Android NotificationListenerService and Chrome Extension.",
-  "releasedAt": "2026-12-17T08:00:00Z"
+  "notes": "Hardened v1+v2+v3 APK signing compatibility, live auto-updating Now Playing status across Friends/Profile/Studying Now, and Discord-style Pro music nameplate effects.",
+  "releasedAt": "2026-12-17T17:05:00Z"
 }
