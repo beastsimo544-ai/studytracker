@@ -73,6 +73,7 @@ import {
 } from "@/lib/exam-focus-check";
 import {
   CURRENT_APP_VERSION,
+  IS_PLAY_STORE_BUILD,
   fetchLatestAppVersion,
   isNewerAppVersion,
   markUpdateReminded,
@@ -1253,6 +1254,20 @@ export default function NotificationProvider({
   const checkForAppUpdate = useCallback(
     async (options?: { manual?: boolean }): Promise<AppVersionManifest | null> => {
       if (typeof window === "undefined") return null;
+
+      if (IS_PLAY_STORE_BUILD && Capacitor.isNativePlatform()) {
+        setAvailableUpdate(null);
+        if (options?.manual) {
+          pushToast(
+            "info",
+            "Managed by Google Play",
+            "StudyTracker updates are delivered automatically through Google Play.",
+            undefined,
+            { bypassMute: true }
+          );
+        }
+        return null;
+      }
 
       const now = Date.now();
       if (!options?.manual && now - lastUpdateCheckAtRef.current < 15 * 60 * 1000) {

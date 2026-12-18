@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
+import { IS_PLAY_STORE_BUILD } from "@/lib/app-version";
 import {
   DEFAULT_BILLING_PROFILE,
   dispatchBillingUpdated,
@@ -179,11 +180,15 @@ export default function PricingPlans({
   const [isRedeemingCode, setIsRedeemingCode] = useState(false);
   const [isMorocco, setIsMorocco] = useState(false);
   const [copiedMoroccoCode, setCopiedMoroccoCode] = useState(false);
+  const [isPlayStoreNative, setIsPlayStoreNative] = useState(false);
 
   useEffect(() => {
     let mounted = true;
 
     const loadInitialPricingState = async () => {
+      await Promise.resolve();
+      if (!mounted) return;
+      setIsPlayStoreNative(IS_PLAY_STORE_BUILD && Capacitor.isNativePlatform());
       let qCode = "";
       if (typeof window !== "undefined") {
         const params = new URLSearchParams(window.location.search);
@@ -823,24 +828,45 @@ export default function PricingPlans({
             )}
           </form>
 
-          <button
-            type="button"
-            disabled={openingCheckout}
-            onClick={handleProClick}
-            className="mt-4 flex h-11 w-full items-center justify-center rounded-xl bg-white px-5 text-sm font-semibold text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {openingCheckout
-              ? "Opening Checkout..."
-              : billingCycle === "lifetime"
-                ? `Upgrade to Pro — ${PRICING.pro.lifetimePriceLabel} lifetime`
-                : billingCycle === "monthly"
-                  ? isDiscountApplied
-                    ? `Upgrade to Pro — ${PRICING.pro.discountedMonthlyPriceLabel}/mo`
-                    : `Upgrade to Pro — ${PRICING.pro.monthlyPriceLabel}/mo`
-                  : isDiscountApplied
-                    ? `Upgrade to Pro — ${PRICING.pro.discountedYearlyPriceLabel}/yr`
-                    : `Upgrade to Pro — ${PRICING.pro.yearlyPriceLabel}/yr`}
-          </button>
+          {isPlayStoreNative ? (
+            <div className="mt-4 space-y-2.5">
+              {billingProfile.isPro ? (
+                <div className="flex h-11 w-full items-center justify-center rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-5 text-sm font-semibold text-emerald-200">
+                  StudyTracker Pro Active ✓
+                </div>
+              ) : (
+                <Link
+                  href="/invite"
+                  className="flex h-11 w-full items-center justify-center rounded-xl bg-white px-5 text-sm font-semibold text-black transition hover:bg-white/90"
+                >
+                  Unlock Free Pro Month &amp; Rewards &rarr;
+                </Link>
+              )}
+              <p className="text-center text-[11px] leading-relaxed text-white/55">
+                Your StudyTracker Pro membership and free rewards sync
+                automatically to your account across devices.
+              </p>
+            </div>
+          ) : (
+            <button
+              type="button"
+              disabled={openingCheckout}
+              onClick={handleProClick}
+              className="mt-4 flex h-11 w-full items-center justify-center rounded-xl bg-white px-5 text-sm font-semibold text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {openingCheckout
+                ? "Opening Checkout..."
+                : billingCycle === "lifetime"
+                  ? `Upgrade to Pro — ${PRICING.pro.lifetimePriceLabel} lifetime`
+                  : billingCycle === "monthly"
+                    ? isDiscountApplied
+                      ? `Upgrade to Pro — ${PRICING.pro.discountedMonthlyPriceLabel}/mo`
+                      : `Upgrade to Pro — ${PRICING.pro.monthlyPriceLabel}/mo`
+                    : isDiscountApplied
+                      ? `Upgrade to Pro — ${PRICING.pro.discountedYearlyPriceLabel}/yr`
+                      : `Upgrade to Pro — ${PRICING.pro.yearlyPriceLabel}/yr`}
+            </button>
+          )}
 
           {userId && !billingProfile.freeTrialClaimed && !billingProfile.isPro && (
             <Link
@@ -860,17 +886,19 @@ export default function PricingPlans({
       </div>
 
       {/* Billing & refund clarity line */}
-      <p className="mt-5 text-center text-xs text-white/50">
-        Cancel anytime. Covered by our{" "}
-        <Link href="/refund" className="text-white/75 underline hover:text-white">
-          14-day Refund Policy
-        </Link>
-        . Secure checkout powered by Paddle &middot;{" "}
-        <Link href="/terms" className="text-white/75 underline hover:text-white">
-          Terms &amp; Conditions
-        </Link>
-        .
-      </p>
+      {!isPlayStoreNative && (
+        <p className="mt-5 text-center text-xs text-white/50">
+          Cancel anytime. Covered by our{" "}
+          <Link href="/refund" className="text-white/75 underline hover:text-white">
+            14-day Refund Policy
+          </Link>
+          . Secure checkout powered by Paddle &middot;{" "}
+          <Link href="/terms" className="text-white/75 underline hover:text-white">
+            Terms &amp; Conditions
+          </Link>
+          .
+        </p>
+      )}
     </div>
   );
 }

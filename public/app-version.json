@@ -1,8 +1,8 @@
 {
-  "version": "2.2.28",
-  "buildCode": 64,
+  "version": "2.2.29",
+  "buildCode": 65,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Fixed stale Studying Now list on Android wake-up/reconnect with 15s live polling, token-refresh & online auto-sync, and a manual refresh button.",
-  "releasedAt": "2026-12-17T19:02:00Z"
+  "notes": "Google Play Console release build: removed unused storage permissions, Play Store compliance polish, plus all latest web features (live Now Playing, Pro music nameplate effects, nature backgrounds, session time spans, and offline sync).",
+  "releasedAt": "2026-12-18T16:30:00Z"
 }

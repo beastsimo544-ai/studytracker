@@ -12,14 +12,17 @@ if (modeArg !== "apk" && modeArg !== "aab") {
 
 const isWin = process.platform === "win32";
 
-function runCommand(command, args, cwd) {
+function runCommand(command, args, cwd, extraEnv = {}) {
+  const env = { ...process.env, ...extraEnv };
   const res = isWin
     ? spawnSync("cmd.exe", ["/c", command, ...args], {
         cwd,
+        env,
         stdio: "inherit",
       })
     : spawnSync(command, args, {
         cwd,
+        env,
         stdio: "inherit",
       });
 
@@ -33,7 +36,12 @@ function runCommand(command, args, cwd) {
 }
 
 console.log("[android-release] Syncing web bundle with Capacitor Android...");
-runCommand(isWin ? "npm.cmd" : "npm", ["run", "mobile:sync"], process.cwd());
+runCommand(
+  isWin ? "npm.cmd" : "npm",
+  ["run", "mobile:sync"],
+  process.cwd(),
+  { NEXT_PUBLIC_PLAY_STORE_BUILD: modeArg === "aab" ? "true" : "false" }
+);
 
 const androidDir = path.resolve("android");
 const gradleCmd = isWin ? "gradlew.bat" : "./gradlew";

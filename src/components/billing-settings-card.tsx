@@ -4,6 +4,7 @@ import { Capacitor } from "@capacitor/core";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
+import { IS_PLAY_STORE_BUILD } from "@/lib/app-version";
 import {
   BILLING_UPDATED_EVENT,
   DEFAULT_BILLING_PROFILE,
@@ -203,7 +204,9 @@ export default function BillingSettingsCard({ userId }: { userId: string }) {
                     ? formattedReferralEndDate
                       ? `Free StudyTracker Pro active until ${formattedReferralEndDate} (no card required).`
                       : "Free StudyTracker Pro active (no card required)."
-                    : `You are on the Free plan. Upgrade anytime to ${PRICING.pro.name} (${regionalPricing.monthlyPriceLabel}/mo or ${regionalPricing.yearlyPriceLabel}/yr) on the web.`}
+                    : IS_PLAY_STORE_BUILD && isNativeApp
+                      ? "You are on the Free plan. Activate your free trial, invite friends, or redeem a gift code below."
+                      : `You are on the Free plan. Upgrade anytime to ${PRICING.pro.name} (${regionalPricing.monthlyPriceLabel}/mo or ${regionalPricing.yearlyPriceLabel}/yr) on the web.`}
           </p>
 
           {!isLoading &&

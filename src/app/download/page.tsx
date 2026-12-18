@@ -6,7 +6,11 @@ import { useEffect, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
 import { ProBadge } from "@/components/pro-gate-badge";
 import SiteFooter from "@/components/site-footer";
-import { CURRENT_APP_VERSION } from "@/lib/app-version";
+import {
+  CURRENT_APP_VERSION,
+  IS_PLAY_STORE_BUILD,
+  PLAY_STORE_URL,
+} from "@/lib/app-version";
 import {
   detectIosInAppBrowser,
   openIosInstallPrompt,
@@ -91,7 +95,36 @@ export default function DownloadPage() {
         </div>
 
         {isNativeApp ? (
-          availableUpdate ? (
+          IS_PLAY_STORE_BUILD ? (
+            <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-4">
+              <div>
+                <p className="text-xs font-semibold text-emerald-300 sm:text-sm">
+                  You&apos;re using StudyTracker v{CURRENT_APP_VERSION} ✓
+                </p>
+                <p className="mt-0.5 text-xs text-white/70">
+                  Updates are delivered automatically through Google Play.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href={PLAY_STORE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex h-10 items-center rounded-xl border border-white/15 bg-[#09090b] px-3.5 text-xs font-semibold text-white/85 transition hover:border-white/30 hover:text-white"
+                >
+                  Open on Google Play
+                </a>
+                <button
+                  type="button"
+                  onClick={handleCopyDownloadLink}
+                  className="h-10 rounded-xl bg-white px-4 text-xs font-semibold text-black transition hover:bg-white/90 sm:text-sm"
+                >
+                  Copy Link for a Friend
+                </button>
+              </div>
+            </div>
+          ) : availableUpdate ? (
             <div className="mt-6 rounded-xl border border-sky-400/35 bg-sky-500/10 p-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0 flex-1">
@@ -246,6 +279,7 @@ export default function DownloadPage() {
       </section>
 
       {/* 3-STEP INSTALL INSTRUCTIONS */}
+      {!(IS_PLAY_STORE_BUILD && isNativeApp) && (
       <section className="mt-4 rounded-2xl border border-white/[0.08] bg-[#111113] p-5 sm:p-6">
         <h2 className="text-base font-semibold">How to Install on Android</h2>
 
@@ -303,6 +337,7 @@ export default function DownloadPage() {
           </ul>
         </div>
       </section>
+      )}
 
       {/* IPHONE & IPAD IOS PWA INSTALL */}
       <section

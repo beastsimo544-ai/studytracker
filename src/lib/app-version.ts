@@ -11,6 +11,12 @@ export interface AppVersionManifest {
   releasedAt?: string;
 }
 
+export const PLAY_STORE_URL =
+  "https://play.google.com/store/apps/details?id=com.studytracker.app";
+
+export const IS_PLAY_STORE_BUILD =
+  process.env.NEXT_PUBLIC_PLAY_STORE_BUILD === "true";
+
 export const CURRENT_APP_VERSION: string =
   typeof bundledVersion.version === "string" && bundledVersion.version.trim()
     ? bundledVersion.version.trim()
