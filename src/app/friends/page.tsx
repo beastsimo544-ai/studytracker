@@ -35,6 +35,9 @@ import { playSubtleCue, triggerHaptic } from "@/lib/haptics-audio";
 const ChallengesPanel = dynamic(() => import("@/components/challenges-panel"), {
   ssr: false,
 });
+const CourseHubPanel = dynamic(() => import("@/components/course-hub-panel"), {
+  ssr: false,
+});
 const GlobalDailyLeaderboard = dynamic(
   () => import("@/components/global-daily-leaderboard"),
   { ssr: false }
@@ -57,7 +60,7 @@ const WeeklyPledgeCard = dynamic(
   () => import("@/components/weekly-pledge-card"),
   { ssr: false }
 );
-import { isProfileRowPro } from "@/lib/billing";
+import { isProfileRowPro, loadUserBillingProfile } from "@/lib/billing";
 import { formatCountryBadge } from "@/lib/country-format";
 import { evaluateAchievements, type Achievement } from "@/lib/achievements";
 import { notifyAvatarUpdated, resizeAvatarFile } from "@/lib/avatar";
@@ -526,7 +529,7 @@ export default function FriendsPage() {
   const avatarInputId = useId();
 
   const [activeTab, setActiveTab] = useState<
-    "friends" | "groups" | "rooms" | "global"
+    "friends" | "groups" | "rooms" | "courses" | "global"
   >("friends");
   const [initialRoomCode, setInitialRoomCode] = useState<string | null>(null);
 
@@ -541,7 +544,8 @@ export default function FriendsPage() {
       if (
         tabParam === "global" ||
         tabParam === "groups" ||
-        tabParam === "rooms"
+        tabParam === "rooms" ||
+        tabParam === "courses"
       ) {
         setActiveTab(tabParam);
       }
@@ -556,6 +560,7 @@ export default function FriendsPage() {
     };
   }, []);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [isCurrentUserAdmin, setIsCurrentUserAdmin] = useState(false);
   const [myUsername, setMyUsername] = useState<string | null>(null);
   const [myAvatarUrl, setMyAvatarUrl] = useState<string | null>(null);
   const [hasProfileRow, setHasProfileRow] = useState(false);
@@ -1369,6 +1374,9 @@ export default function FriendsPage() {
       activeUserId = user.id;
       markSocialVisited(user.id);
       setCurrentUserId(user.id);
+      void loadUserBillingProfile(user.id).then((b) =>
+        setIsCurrentUserAdmin(b.isAdmin)
+      );
 
       if (typeof window !== "undefined") {
         try {
@@ -3241,12 +3249,12 @@ export default function FriendsPage() {
 
           <div
             data-tour="friends-social"
-            className="grid h-8 w-full shrink-0 grid-cols-4 items-center rounded-xl border border-white/[0.06] bg-[#111114] p-0.5 sm:inline-flex sm:h-9 sm:w-auto sm:border-white/10 sm:bg-[#111113] sm:p-1"
+            className="grid h-8 w-full shrink-0 grid-cols-5 items-center rounded-xl border border-white/[0.06] bg-[#111114] p-0.5 sm:inline-flex sm:h-9 sm:w-auto sm:border-white/10 sm:bg-[#111113] sm:p-1"
           >
             <button
               type="button"
               onClick={() => setActiveTab("friends")}
-              className={`h-7 whitespace-nowrap rounded-[10px] px-2 text-center text-[11px] font-semibold transition sm:rounded-lg sm:px-3.5 sm:text-xs ${
+              className={`h-7 whitespace-nowrap rounded-[10px] px-1.5 text-center text-[10.5px] font-semibold transition sm:rounded-lg sm:px-3.5 sm:text-xs ${
                 activeTab === "friends"
                   ? "bg-white/[0.12] text-white sm:bg-white sm:text-black"
                   : "text-white/50 hover:text-white sm:text-white/60"
@@ -3258,7 +3266,7 @@ export default function FriendsPage() {
             <button
               type="button"
               onClick={() => setActiveTab("groups")}
-              className={`h-7 whitespace-nowrap rounded-[10px] px-2 text-center text-[11px] font-semibold transition sm:rounded-lg sm:px-3.5 sm:text-xs ${
+              className={`h-7 whitespace-nowrap rounded-[10px] px-1.5 text-center text-[10.5px] font-semibold transition sm:rounded-lg sm:px-3.5 sm:text-xs ${
                 activeTab === "groups"
                   ? "bg-white/[0.12] text-white sm:bg-white sm:text-black"
                   : "text-white/50 hover:text-white sm:text-white/60"
@@ -3269,8 +3277,20 @@ export default function FriendsPage() {
 
             <button
               type="button"
+              onClick={() => setActiveTab("courses")}
+              className={`h-7 whitespace-nowrap rounded-[10px] px-1.5 text-center text-[10.5px] font-semibold transition sm:rounded-lg sm:px-3.5 sm:text-xs ${
+                activeTab === "courses"
+                  ? "bg-white/[0.12] text-white sm:bg-white sm:text-black"
+                  : "text-white/50 hover:text-white sm:text-white/60"
+              }`}
+            >
+              Courses
+            </button>
+
+            <button
+              type="button"
               onClick={() => setActiveTab("rooms")}
-              className={`h-7 whitespace-nowrap rounded-[10px] px-2 text-center text-[11px] font-semibold transition sm:rounded-lg sm:px-3.5 sm:text-xs ${
+              className={`h-7 whitespace-nowrap rounded-[10px] px-1.5 text-center text-[10.5px] font-semibold transition sm:rounded-lg sm:px-3.5 sm:text-xs ${
                 activeTab === "rooms"
                   ? "bg-white/[0.12] text-white sm:bg-white sm:text-black"
                   : "text-white/50 hover:text-white sm:text-white/60"
@@ -3282,7 +3302,7 @@ export default function FriendsPage() {
             <button
               type="button"
               onClick={() => setActiveTab("global")}
-              className={`h-7 whitespace-nowrap rounded-[10px] px-2 text-center text-[11px] font-semibold transition sm:rounded-lg sm:px-3.5 sm:text-xs ${
+              className={`h-7 whitespace-nowrap rounded-[10px] px-1.5 text-center text-[10.5px] font-semibold transition sm:rounded-lg sm:px-3.5 sm:text-xs ${
                 activeTab === "global"
                   ? "bg-white/[0.12] text-white sm:bg-white sm:text-black"
                   : "text-white/50 hover:text-white sm:text-white/60"
@@ -3784,6 +3804,18 @@ export default function FriendsPage() {
             )}
           </section>
         </>
+      ) : activeTab === "courses" ? (
+        currentUserId ? (
+          <CourseHubPanel
+            userId={currentUserId}
+            isAdmin={isCurrentUserAdmin}
+            friendUserIds={friendUserIds}
+            pendingUserIds={pendingUserIds}
+            onSendFriendRequest={async (targetUserId) => {
+              await sendFriendRequest(targetUserId);
+            }}
+          />
+        ) : null
       ) : activeTab === "rooms" ? (
         <StudyRoomsPanel
           currentUserId={currentUserId}

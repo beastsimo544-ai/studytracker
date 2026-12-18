@@ -99,6 +99,15 @@ import {
   savePrivacyPrefs,
   type PrivacyPrefs,
 } from "@/lib/privacy-prefs";
+import {
+  COURSE_PROFILE_UPDATED_EVENT,
+  STUDY_FIELDS,
+  getResourcePlatformMeta,
+  loadUserCourseProfile,
+  saveUserCourseProfile,
+  validateAndNormalizeResourceUrl,
+  type StudyFieldId,
+} from "@/lib/course-hub";
 import { clearUserCountry, syncUserCountryFromIp } from "@/lib/country-sync";
 import {
   loadLocalShareListening,
@@ -258,6 +267,10 @@ export default function SettingsPage() {
   const [soundCuesEnabled, setSoundCuesEnabled] = useState(true);
   const [shareListening, setShareListening] = useState(true);
   const [isSavingShareListening, setIsSavingShareListening] = useState(false);
+  const [studyField, setStudyField] = useState<StudyFieldId | null>(null);
+  const [studyMajor, setStudyMajor] = useState("");
+  const [notionUrl, setNotionUrl] = useState("");
+  const [isSavingCourseProfile, setIsSavingCourseProfile] = useState(false);
 
   const handleSignOut = async () => {
     if (isSigningOut) return;
@@ -573,6 +586,12 @@ export default function SettingsPage() {
         setShareListening(loadLocalShareListening(user.id));
       }
 
+      void loadUserCourseProfile(user.id).then((course) => {
+        setStudyField(course.studyField);
+        setStudyMajor(course.studyMajor || "");
+        setNotionUrl(course.notionUrl || "");
+      });
+
       if (foundProfile) {
         setHasProfileRow(true);
         setUsername(profileUsername);
@@ -679,6 +698,25 @@ export default function SettingsPage() {
     };
     window.addEventListener(NOW_PLAYING_UPDATED_EVENT, handleNowPlayingSync);
 
+    const handleCourseProfileSync = (event: Event) => {
+      const custom = event as CustomEvent<{
+        studyField?: StudyFieldId | null;
+        studyMajor?: string | null;
+        notionUrl?: string | null;
+      }>;
+      if (!custom.detail) return;
+      if ("studyField" in custom.detail) {
+        setStudyField(custom.detail.studyField ?? null);
+      }
+      if ("studyMajor" in custom.detail) {
+        setStudyMajor(custom.detail.studyMajor || "");
+      }
+      if ("notionUrl" in custom.detail) {
+        setNotionUrl(custom.detail.notionUrl || "");
+      }
+    };
+    window.addEventListener(COURSE_PROFILE_UPDATED_EVENT, handleCourseProfileSync);
+
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
@@ -711,6 +749,10 @@ export default function SettingsPage() {
         handleAppearanceSync
       );
       window.removeEventListener(NOW_PLAYING_UPDATED_EVENT, handleNowPlayingSync);
+      window.removeEventListener(
+        COURSE_PROFILE_UPDATED_EVENT,
+        handleCourseProfileSync
+      );
       window.removeEventListener(BILLING_UPDATED_EVENT, handleBillingUpdated);
     };
   }, [router, toast, userId, refreshSyncMeta]);
@@ -2981,6 +3023,116 @@ export default function SettingsPage() {
               </div>
             );
           })}
+        </div>
+
+        {/* COURSE & PINNED NOTION STUDY HUB */}
+        <div className="mt-3 rounded-xl border border-white/[0.08] bg-[#09090b] p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-semibold text-white">
+                🎓 Course &amp; Study Notes Link (Notion / Drive)
+              </p>
+              <p className="mt-0.5 text-[11px] leading-snug text-white/45">
+                Pick your field of study to match classmates &amp; shared summaries, and optionally pin your Notion/Drive notes on your Profile.
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-2.5 flex flex-wrap gap-1.5">
+            {STUDY_FIELDS.map((field) => {
+              const active = studyField === field.id;
+              return (
+                <button
+                  key={field.id}
+                  type="button"
+                  onClick={() =>
+                    setStudyField((prev) =>
+                      prev === field.id ? null : field.id
+                    )
+                  }
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                    active
+                      ? "border-emerald-400/55 bg-emerald-500/20 text-emerald-100"
+                      : "border-white/12 bg-[#111113] text-white/65 hover:border-white/25 hover:text-white"
+                  }`}
+                >
+                  <span aria-hidden="true">{field.emoji}</span>
+                  <span>{field.shortLabel}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <input
+              type="text"
+              value={studyMajor}
+              onChange={(e) => setStudyMajor(e.target.value)}
+              maxLength={60}
+              placeholder="Major / Year (e.g. 2nd Year Medicine)"
+              aria-label="Specific major or year"
+              className="h-9 rounded-lg border border-white/10 bg-[#111113] px-3 text-xs text-white outline-none placeholder:text-white/30 focus:border-white/25"
+            />
+            <div className="flex items-center gap-2">
+              <input
+                type="url"
+                value={notionUrl}
+                onChange={(e) => setNotionUrl(e.target.value)}
+                maxLength={500}
+                placeholder="https://notion.site/your-notes (optional)"
+                aria-label="Pinned Notion or study resources URL"
+                className="h-9 min-w-0 flex-1 rounded-lg border border-white/10 bg-[#111113] px-3 text-xs text-white outline-none placeholder:text-white/30 focus:border-white/25"
+              />
+              {(() => {
+                const trimmed = notionUrl.trim();
+                if (!trimmed) return null;
+                const check = validateAndNormalizeResourceUrl(trimmed);
+                if (!check.ok) return null;
+                const pMeta = getResourcePlatformMeta(check.platform);
+                return (
+                  <span
+                    className={`hidden shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-medium sm:inline-flex ${pMeta.badgeClass}`}
+                  >
+                    {pMeta.emoji} {pMeta.label}
+                  </span>
+                );
+              })()}
+            </div>
+          </div>
+
+          <div className="mt-2.5 flex justify-end">
+            <button
+              type="button"
+              disabled={isSavingCourseProfile || !userId}
+              onClick={async () => {
+                if (!userId || isSavingCourseProfile) return;
+                setIsSavingCourseProfile(true);
+                const res = await saveUserCourseProfile(userId, {
+                  studyField,
+                  studyMajor,
+                  notionUrl,
+                });
+                setIsSavingCourseProfile(false);
+                if (!res.ok) {
+                  if (res.schemaMissing) {
+                    toast.info("Saved locally", res.error);
+                  } else {
+                    toast.error("Could not save course", res.error || "");
+                  }
+                } else {
+                  setNotionUrl(res.profile.notionUrl || "");
+                  setStudyMajor(res.profile.studyMajor || "");
+                  toast.success(
+                    "Course & notes saved!",
+                    "Your profile and Courses tab are updated."
+                  );
+                }
+              }}
+              className="inline-flex h-8 items-center rounded-lg bg-white px-3.5 text-xs font-semibold text-black transition hover:bg-white/90 disabled:opacity-50"
+            >
+              {isSavingCourseProfile ? "Saving..." : "Save Course & Notes"}
+            </button>
+          </div>
         </div>
 
         {/* LISTENING STATUS (NOW PLAYING — SPOTIFY / YOUTUBE MUSIC / SOUNDCLOUD) */}

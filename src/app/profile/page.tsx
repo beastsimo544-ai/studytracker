@@ -105,6 +105,13 @@ import {
 import { resolveSubjectColor } from "@/lib/subject-colors";
 import { getFastSessionUser, supabase } from "@/lib/supabase";
 import {
+  COURSE_PROFILE_UPDATED_EVENT,
+  formatCourseLabel,
+  getResourcePlatformMeta,
+  getStudyFieldMeta,
+  validateAndNormalizeResourceUrl,
+} from "@/lib/course-hub";
+import {
   formatCountryBadge,
   loadCachedCountryCode,
   PROFILE_COUNTRY_UPDATED_EVENT,
@@ -131,6 +138,9 @@ type TargetProfileRow = {
   premium_expires_at?: string | null;
   now_playing?: unknown;
   share_listening?: boolean | null;
+  study_field?: string | null;
+  study_major?: string | null;
+  notion_url?: string | null;
 };
 
 type StudySession = {
@@ -277,6 +287,7 @@ function ProfilePageContent() {
 
     const resolveTargetRow = async (): Promise<TargetProfileRow | null> => {
       const selectAttempts = [
+        "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, profile_effect, profile_quote, unlocked_effects, plan, is_comped, premium_expires_at, country_code, now_playing, share_listening, study_field, study_major, notion_url",
         "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, profile_effect, profile_quote, unlocked_effects, plan, is_comped, premium_expires_at, country_code, now_playing, share_listening",
         "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, profile_effect, profile_quote, unlocked_effects, plan, is_comped, premium_expires_at, country_code",
         "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, profile_effect, profile_quote, unlocked_effects, plan, is_comped, premium_expires_at",
@@ -812,10 +823,39 @@ function ProfilePageContent() {
       );
     };
 
+    const handleCourseProfileUpdated = (event: Event) => {
+      const custom = event as CustomEvent<{
+        userId?: string;
+        studyField?: string | null;
+        studyMajor?: string | null;
+        notionUrl?: string | null;
+      }>;
+      if (custom.detail?.userId && viewerId && custom.detail.userId !== viewerId) {
+        return;
+      }
+      setProfile((prev) =>
+        prev
+          ? {
+              ...prev,
+              ...("studyField" in (custom.detail || {})
+                ? { study_field: custom.detail?.studyField ?? null }
+                : {}),
+              ...("studyMajor" in (custom.detail || {})
+                ? { study_major: custom.detail?.studyMajor ?? null }
+                : {}),
+              ...("notionUrl" in (custom.detail || {})
+                ? { notion_url: custom.detail?.notionUrl ?? null }
+                : {}),
+            }
+          : prev
+      );
+    };
+
     window.addEventListener("profile-effect-updated", handleEffectUpdated);
     window.addEventListener("challenge-effects-updated", handleChallengeUpdate);
     window.addEventListener(PROFILE_QUOTE_UPDATED_EVENT, handleQuoteUpdated);
     window.addEventListener(NOW_PLAYING_UPDATED_EVENT, handleNowPlayingUpdated);
+    window.addEventListener(COURSE_PROFILE_UPDATED_EVENT, handleCourseProfileUpdated);
     return () => {
       window.removeEventListener("profile-effect-updated", handleEffectUpdated);
       window.removeEventListener(
@@ -829,6 +869,10 @@ function ProfilePageContent() {
       window.removeEventListener(
         NOW_PLAYING_UPDATED_EVENT,
         handleNowPlayingUpdated
+      );
+      window.removeEventListener(
+        COURSE_PROFILE_UPDATED_EVENT,
+        handleCourseProfileUpdated
       );
     };
   }, [isSelf, viewerId]);
@@ -1614,6 +1658,53 @@ function ProfilePageContent() {
 
                   <ProfileEffectPill effectId={activeEffect?.id ?? null} />
                 </div>
+
+                {(() => {
+                  const fieldMeta = getStudyFieldMeta(profile.study_field);
+                  const courseText = formatCourseLabel(
+                    profile.study_field,
+                    profile.study_major
+                  );
+                  const notionCheck = profile.notion_url
+                    ? validateAndNormalizeResourceUrl(profile.notion_url)
+                    : null;
+                  if (!courseText && !notionCheck?.ok) return null;
+                  const pMeta =
+                    notionCheck && notionCheck.ok
+                      ? getResourcePlatformMeta(notionCheck.platform)
+                      : null;
+
+                  return (
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                      {courseText && (
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+                            fieldMeta
+                              ? fieldMeta.badgeClass
+                              : "border-white/15 bg-white/[0.06] text-white/80"
+                          }`}
+                        >
+                          {fieldMeta && (
+                            <span aria-hidden="true">{fieldMeta.emoji}</span>
+                          )}
+                          <span className="truncate">{courseText}</span>
+                        </span>
+                      )}
+                      {notionCheck && notionCheck.ok && pMeta && (
+                        <a
+                          href={notionCheck.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title={`${pMeta.label} (${notionCheck.hostname})`}
+                          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold transition hover:brightness-110 ${pMeta.badgeClass}`}
+                        >
+                          <span aria-hidden="true">{pMeta.emoji}</span>
+                          <span>Study Notes ↗</span>
+                        </a>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {canViewStats && (
                   <p className="mt-1 text-xs text-white/55 tabular-nums">

@@ -43,6 +43,13 @@ import {
   encodeSessionNoteWithTags,
   parseSessionNoteAndTags,
 } from "../src/lib/session-tags.ts";
+import {
+  formatCourseLabel,
+  getResourcePlatformMeta,
+  getStudyFieldMeta,
+  normalizeStudyField,
+  validateAndNormalizeResourceUrl,
+} from "../src/lib/course-hub-math.ts";
 import { computeExamReadinessScore } from "../src/lib/study-insights.ts";
 import {
   AUTO_PAUSE_UNATTENDED_MS,
@@ -1163,4 +1170,46 @@ test("now-playing helpers parse tracks, enforce 5-minute staleness, and respect 
   );
   assert.equal(getNowPlayingSourceMeta("youtube_music").label, "YouTube Music");
   assert.equal(getNowPlayingSourceMeta("soundcloud").label, "SoundCloud");
+});
+
+test("course-hub-math normalizes study fields, formats labels, and validates Notion/resource URLs", () => {
+  assert.equal(normalizeStudyField("Medicine"), "medicine");
+  assert.equal(normalizeStudyField("computer-science"), "computer_science");
+  assert.equal(normalizeStudyField("unknown_field"), null);
+  assert.equal(getStudyFieldMeta("medicine")?.emoji, "🩺");
+  assert.equal(
+    formatCourseLabel("medicine", "2nd Year"),
+    "Medicine · 2nd Year"
+  );
+
+  const notionOk = validateAndNormalizeResourceUrl(
+    "https://www.notion.so/study-notes-123"
+  );
+  assert.equal(notionOk.ok, true);
+  if (notionOk.ok) {
+    assert.equal(notionOk.platform, "notion");
+    assert.equal(notionOk.isTrustedHost, true);
+    assert.equal(getResourcePlatformMeta(notionOk.platform).label, "Notion");
+  }
+
+  const autoHttps = validateAndNormalizeResourceUrl(
+    "drive.google.com/file/d/abc/view"
+  );
+  assert.equal(autoHttps.ok, true);
+  if (autoHttps.ok) {
+    assert.equal(autoHttps.platform, "google_drive");
+    assert.equal(autoHttps.url.startsWith("https://"), true);
+  }
+
+  const pdfOk = validateAndNormalizeResourceUrl(
+    "https://example.edu/notes/anatomie.pdf"
+  );
+  assert.equal(pdfOk.ok, true);
+  if (pdfOk.ok) {
+    assert.equal(pdfOk.platform, "pdf");
+  }
+
+  assert.equal(validateAndNormalizeResourceUrl("javascript:alert(1)").ok, false);
+  assert.equal(validateAndNormalizeResourceUrl("http://notion.so/abc").ok, false);
+  assert.equal(validateAndNormalizeResourceUrl("https://localhost:3000/a").ok, false);
 });

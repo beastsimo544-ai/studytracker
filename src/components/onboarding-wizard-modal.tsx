@@ -3,6 +3,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
 import {
+  STUDY_FIELDS,
+  dispatchCourseProfileUpdated,
+  formatCourseLabel,
+  getStudyFieldMeta,
+  saveLocalCourseProfile,
+  type StudyFieldId,
+} from "@/lib/course-hub";
+import {
   claimFreeTrial,
   dispatchBillingUpdated,
   loadUserBillingProfile,
@@ -195,6 +203,8 @@ function OnboardingWizardContent({
       : "idle"
   );
   const [usernameError, setUsernameError] = useState("");
+  const [studyField, setStudyField] = useState<StudyFieldId | null>(null);
+  const [studyMajor, setStudyMajor] = useState("");
   const [personalQuote, setPersonalQuote] = useState("");
 
   // Step 2: Subjects with colors
@@ -466,11 +476,14 @@ function OnboardingWizardContent({
     );
 
     try {
+      const cleanStudyMajor = sanitizeText(studyMajor, 60) || null;
       const profilePayload: {
         user_id: string;
         username?: string;
         daily_goal_minutes: number;
         profile_quote?: string | null;
+        study_field?: string | null;
+        study_major?: string | null;
       } = {
         user_id: userId,
         daily_goal_minutes: resolvedDailyGoalMinutes,
@@ -481,6 +494,20 @@ function OnboardingWizardContent({
       if (cleanQuote) {
         profilePayload.profile_quote = cleanQuote;
       }
+      if (studyField) {
+        profilePayload.study_field = studyField;
+      }
+      if (cleanStudyMajor) {
+        profilePayload.study_major = cleanStudyMajor;
+      }
+
+      const courseProfilePayload = {
+        studyField,
+        studyMajor: cleanStudyMajor,
+        notionUrl: null,
+      };
+      saveLocalCourseProfile(userId, courseProfilePayload);
+      dispatchCourseProfileUpdated(userId, courseProfilePayload);
 
       let profileRes = await supabase
         .from("profiles")
@@ -488,15 +515,29 @@ function OnboardingWizardContent({
 
       if (
         profileRes.error &&
-        profileRes.error.message.includes("profile_quote")
+        (profileRes.error.message.includes("profile_quote") ||
+          profileRes.error.message.includes("study_field") ||
+          profileRes.error.message.includes("study_major") ||
+          profileRes.error.code === "42703")
       ) {
-        const fallbackPayload = {
+        const fallbackPayload: {
+          user_id: string;
+          daily_goal_minutes: number;
+          username?: string;
+          profile_quote?: string | null;
+        } = {
           user_id: userId,
           daily_goal_minutes: resolvedDailyGoalMinutes,
           ...(USERNAME_REGEX.test(cleanUsername)
             ? { username: cleanUsername }
             : {}),
         };
+        if (
+          cleanQuote &&
+          !profileRes.error.message.includes("profile_quote")
+        ) {
+          fallbackPayload.profile_quote = cleanQuote;
+        }
         profileRes = await supabase
           .from("profiles")
           .upsert(fallbackPayload, { onConflict: "user_id" });
@@ -718,6 +759,54 @@ function OnboardingWizardContent({
               </div>
 
               <div>
+                <div className="flex items-center justify-between">
+                  <label className="text-[11px] font-medium text-white/70">
+                    What are you studying? (optional)
+                  </label>
+                  {studyField && (
+                    <span className="text-[10px] font-medium text-emerald-300">
+                      Matches you with classmates &amp; notes
+                    </span>
+                  )}
+                </div>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {STUDY_FIELDS.map((field) => {
+                    const active = studyField === field.id;
+                    return (
+                      <button
+                        key={field.id}
+                        type="button"
+                        onClick={() =>
+                          setStudyField((prev) =>
+                            prev === field.id ? null : field.id
+                          )
+                        }
+                        className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                          active
+                            ? "border-emerald-400/55 bg-emerald-500/20 text-emerald-100"
+                            : "border-white/12 bg-[#09090b] text-white/65 hover:border-white/25 hover:text-white"
+                        }`}
+                      >
+                        <span aria-hidden="true">{field.emoji}</span>
+                        <span>{field.shortLabel}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {studyField && (
+                  <input
+                    type="text"
+                    value={studyMajor}
+                    onChange={(e) => setStudyMajor(e.target.value)}
+                    maxLength={60}
+                    placeholder="Specific major or year (e.g. 2nd Year Medicine, Génie Info)"
+                    className="mt-2 h-9 w-full rounded-xl border border-white/12 bg-[#09090b] px-3 text-xs text-white outline-none placeholder:text-white/30 focus:border-emerald-400/40"
+                  />
+                )}
+              </div>
+
+              <div>
                 <label className="text-[11px] font-medium text-white/70">
                   Personal profile quote (optional)
                 </label>
@@ -736,10 +825,24 @@ function OnboardingWizardContent({
                   <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-500/20 text-xs font-bold uppercase text-emerald-200">
                     {cleanUsername[0]}
                   </div>
-                  <div className="min-w-0">
-                    <p className="truncate text-xs font-semibold text-white">
-                      @{cleanUsername}
-                    </p>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="truncate text-xs font-semibold text-white">
+                        @{cleanUsername}
+                      </p>
+                      {studyField && (() => {
+                        const meta = getStudyFieldMeta(studyField);
+                        const label = formatCourseLabel(studyField, studyMajor);
+                        return meta ? (
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${meta.badgeClass}`}
+                          >
+                            <span aria-hidden="true">{meta.emoji}</span>
+                            <span className="truncate">{label}</span>
+                          </span>
+                        ) : null;
+                      })()}
+                    </div>
                     <p className="truncate text-[11px] text-white/45">
                       {personalQuote.trim() || "Ready to start tracking"}
                     </p>
