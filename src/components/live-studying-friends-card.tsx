@@ -6,12 +6,23 @@ import MusicNameplateEffect, {
   getMusicAvatarRingClass,
   getMusicNameplateBorderClass,
 } from "@/components/music-nameplate-effect";
+import NameplateEffect, {
+  getNameplateAvatarRingClass,
+  getNameplateBorderClass,
+} from "@/components/nameplate-effect";
 import { ProBadge } from "@/components/pro-gate-badge";
 import { useEffectsDisabled } from "@/components/use-effects-disabled";
 import UserAvatar from "@/components/user-avatar";
 import { isProfileRowPro } from "@/lib/billing";
 import { isLiveBreakStatus, parseLiveBreakStatus } from "@/lib/break-tracker";
 import { CLOUD_PREFS_HYDRATED_EVENT } from "@/lib/cloud-prefs-sync";
+import {
+  NAMEPLATE_EFFECT_UPDATED_EVENT,
+  resolveDisplayNameplateFromBundleFields,
+  resolveDisplayNameplateFromProfileEffect,
+  type NameplateEffectId,
+  type NameplateEffectPreference,
+} from "@/lib/nameplate-effects";
 import { NOW_PLAYING_UPDATED_EVENT } from "@/lib/now-playing";
 import {
   formatNowPlayingDisplay,
@@ -35,6 +46,7 @@ type LiveStudyingFriend = {
   isOnBreak: boolean;
   startedAtIso: string;
   isPro: boolean;
+  nameplateEffectId: NameplateEffectId | null;
   nowPlaying?: unknown;
   shareListening?: boolean | null;
 };
@@ -54,6 +66,7 @@ type RawProfileRow = {
   plan?: string | null;
   is_comped?: boolean | null;
   premium_expires_at?: string | null;
+  profile_effect?: string | null;
   now_playing?: unknown;
   share_listening?: boolean | null;
 };
@@ -136,7 +149,15 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
   const scopeRef = useRef<"friends" | "global">("global");
   const friendIdsRef = useRef<Set<string>>(new Set());
   const profileMetaCacheRef = useRef<
-    Map<string, { username: string; avatarUrl: string | null; isPro: boolean }>
+    Map<
+      string,
+      {
+        username: string;
+        avatarUrl: string | null;
+        isPro: boolean;
+        nameplateEffectId: NameplateEffectId | null;
+      }
+    >
   >(new Map());
   const lastFetchAtRef = useRef<number>(0);
   const lastGlobalFetchAtRef = useRef<number>(0);
@@ -162,7 +183,7 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
         const fullMetaRes = await supabase
           .from("profiles")
           .select(
-            "user_id, username, avatar_url, plan, is_comped, premium_expires_at"
+            "user_id, username, avatar_url, plan, is_comped, premium_expires_at, profile_effect"
           )
           .in("user_id", missingMetaIds);
 
@@ -179,6 +200,9 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
               username: (m.username || "").trim() || "student",
               avatarUrl: m.avatar_url ?? null,
               isPro: isProfileRowPro(m),
+              nameplateEffectId: resolveDisplayNameplateFromProfileEffect(
+                m.profile_effect
+              ),
             });
           }
         }
@@ -196,6 +220,7 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
             isOnBreak: isLiveBreakStatus(rawSubject),
             startedAtIso: row.studying_started_at as string,
             isPro: cachedMeta?.isPro ?? false,
+            nameplateEffectId: cachedMeta?.nameplateEffectId ?? null,
             nowPlaying: row.now_playing ?? null,
             shareListening: row.share_listening ?? true,
           };
@@ -586,6 +611,57 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
   }, [userId]);
 
   useEffect(() => {
+    if (!userId || typeof window === "undefined") return;
+
+    const patchSelfNameplate = (nextNameplateId: NameplateEffectId | null) => {
+      const cached = profileMetaCacheRef.current.get(userId);
+      if (cached) {
+        profileMetaCacheRef.current.set(userId, {
+          ...cached,
+          nameplateEffectId: nextNameplateId,
+        });
+      }
+      const patchList = (prev: LiveStudyingFriend[]) => {
+        let changed = false;
+        const next = prev.map((entry) => {
+          if (entry.userId !== userId) return entry;
+          if (entry.nameplateEffectId === nextNameplateId) return entry;
+          changed = true;
+          return { ...entry, nameplateEffectId: nextNameplateId };
+        });
+        return changed ? next : prev;
+      };
+      setLiveGlobal(patchList);
+      setLiveFriends(patchList);
+    };
+
+    const handleNameplateUpdated = (event: Event) => {
+      const custom = event as CustomEvent<{
+        preference?: NameplateEffectPreference;
+        resolvedNameplateId?: NameplateEffectId | null;
+      }>;
+      if (!custom.detail) return;
+      patchSelfNameplate(
+        resolveDisplayNameplateFromBundleFields(
+          custom.detail.preference,
+          custom.detail.resolvedNameplateId
+        )
+      );
+    };
+
+    window.addEventListener(
+      NAMEPLATE_EFFECT_UPDATED_EVENT,
+      handleNameplateUpdated
+    );
+    return () => {
+      window.removeEventListener(
+        NAMEPLATE_EFFECT_UPDATED_EVENT,
+        handleNameplateUpdated
+      );
+    };
+  }, [userId]);
+
+  useEffect(() => {
     if (!userId) return;
 
     const scheduleRealtimeRefresh = () => {
@@ -633,10 +709,26 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
           user_id?: string;
           studying_subject?: string | null;
           studying_started_at?: string | null;
+          profile_effect?: string | null;
           now_playing?: unknown;
           share_listening?: boolean | null;
         } | null;
         if (!row?.user_id || !friendIdsRef.current.has(row.user_id)) return;
+
+        let nameplateChanged = false;
+        if ("profile_effect" in row) {
+          const nextNp = resolveDisplayNameplateFromProfileEffect(
+            row.profile_effect
+          );
+          const cached = profileMetaCacheRef.current.get(row.user_id);
+          if (cached && cached.nameplateEffectId !== nextNp) {
+            profileMetaCacheRef.current.set(row.user_id, {
+              ...cached,
+              nameplateEffectId: nextNp,
+            });
+            nameplateChanged = true;
+          }
+        }
 
         const npSig =
           row.now_playing == null ? "" : JSON.stringify(row.now_playing);
@@ -644,7 +736,7 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
         const nextSig = `${(row.studying_subject || "").trim()}::${row.studying_started_at || ""}::${shareSig}::${npSig}`;
         const prevSig =
           lastLiveSignatureByUserRef.current.get(row.user_id) ?? "::1::";
-        if (nextSig === prevSig) return;
+        if (nextSig === prevSig && !nameplateChanged) return;
 
         if (!(row.studying_subject || "").trim() && !row.studying_started_at) {
           lastLiveSignatureByUserRef.current.delete(row.user_id);
@@ -876,14 +968,21 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
               const musicMeta = visibleNowPlaying
                 ? getNowPlayingSourceMeta(visibleNowPlaying.source)
                 : null;
+              const activeNameplateId =
+                !effectsDisabled ? entry.nameplateEffectId : null;
               const musicEffectSource =
-                !effectsDisabled && entry.isPro && visibleNowPlaying
+                !effectsDisabled &&
+                !activeNameplateId &&
+                entry.isPro &&
+                visibleNowPlaying
                   ? visibleNowPlaying.source
                   : null;
-              const musicBorderClass =
-                getMusicNameplateBorderClass(musicEffectSource);
-              const musicAvatarRingClass =
-                getMusicAvatarRingClass(musicEffectSource);
+              const tileBorderClass = activeNameplateId
+                ? getNameplateBorderClass(activeNameplateId)
+                : getMusicNameplateBorderClass(musicEffectSource);
+              const tileAvatarRingClass = activeNameplateId
+                ? getNameplateAvatarRingClass(activeNameplateId)
+                : getMusicAvatarRingClass(musicEffectSource);
 
               return (
                 <Link
@@ -892,21 +991,28 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
                   className={`relative flex items-center justify-between gap-3 overflow-hidden rounded-xl border bg-[#09090b] px-3 ${
                     visibleNowPlaying ? "py-2" : "py-2.5"
                   } transition ${
-                    musicBorderClass
-                      ? musicBorderClass
+                    tileBorderClass
+                      ? tileBorderClass
                       : entry.isOnBreak
                         ? "border-blue-500/30 hover:border-blue-400/50"
                         : "border-emerald-500/20 hover:border-emerald-400/40"
                   }`}
                 >
-                  <MusicNameplateEffect
-                    source={musicEffectSource}
-                    variant="tile"
-                  />
+                  {activeNameplateId ? (
+                    <NameplateEffect
+                      effectId={activeNameplateId}
+                      variant="tile"
+                    />
+                  ) : (
+                    <MusicNameplateEffect
+                      source={musicEffectSource}
+                      variant="tile"
+                    />
+                  )}
 
                   <div className="relative z-10 flex min-w-0 flex-1 items-center gap-2.5">
                     <div
-                      className={`relative shrink-0 rounded-full ${musicAvatarRingClass}`}
+                      className={`relative shrink-0 rounded-full ${tileAvatarRingClass}`}
                     >
                       <UserAvatar
                         avatarUrl={entry.avatarUrl}

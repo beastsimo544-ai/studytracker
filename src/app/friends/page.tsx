@@ -9,6 +9,9 @@ import { LiveElapsedText } from "@/components/live-elapsed-text";
 import MusicNameplateEffect, {
   getMusicNameplateBorderClass,
 } from "@/components/music-nameplate-effect";
+import NameplateEffect, {
+  getNameplateBorderClass,
+} from "@/components/nameplate-effect";
 import NowPlayingPill from "@/components/now-playing-pill";
 import { useNotifications } from "@/components/notification-provider";
 import { FriendsSkeleton } from "@/components/page-skeletons";
@@ -81,6 +84,7 @@ import {
   encodeProfileEffectBundle,
   getProfileEffectById,
   loadLocalProfileEffectBundle,
+  loadLocalProfileQuote,
   loadUnlockedChallengeEffects,
   mergeUnlockKeys,
   notifyEffectsDisabledUpdated,
@@ -92,6 +96,10 @@ import {
   type ProfileEffectId,
   type ProfileEffectPreference,
 } from "@/lib/profile-effects";
+import {
+  resolveActiveNameplateEffect,
+  type NameplateEffectId,
+} from "@/lib/nameplate-effects";
 import { getStudyDayDate, getStudyDayStartDate, getStudyWeekStartDate, toCalendarDateKey, toStudyDayKey } from "@/lib/study-day";
 import { getFastSessionUser, supabase } from "@/lib/supabase";
 import { markSocialVisited } from "@/lib/app-guide";
@@ -182,6 +190,7 @@ type LeaderboardEntry = {
   current_streak: number;
   unlocked_badges: Achievement[];
   active_effect: ProfileEffectId | null;
+  active_nameplate: NameplateEffectId | null;
   custom_gif_url: string | null;
   studying_subject: string | null;
   studying_started_at: string | null;
@@ -408,6 +417,11 @@ function buildLeaderboardEntries(
           meta?.unlockedEffects
         )
       )?.id ?? null;
+    const activeNameplate =
+      resolveActiveNameplateEffect(
+        parsedEffectBundle.nameplatePref ?? "auto",
+        unlockedBadges.map((b) => b.id)
+      )?.id ?? null;
 
     let activeStudyingSubject: string | null = null;
     let activeStudyingStartedAt: string | null = null;
@@ -445,6 +459,7 @@ function buildLeaderboardEntries(
       current_streak: currentStreak,
       unlocked_badges: unlockedBadges,
       active_effect: activeEffect,
+      active_nameplate: activeNameplate,
       custom_gif_url: parsedEffectBundle.customGifUrl,
       studying_subject: activeStudyingSubject,
       studying_started_at: activeStudyingStartedAt,
@@ -2809,12 +2824,16 @@ export default function FriendsPage() {
         Boolean(entry.studying_subject && entry.studying_started_at);
       const isWeeklyChampion = championUserId === entry.user_id;
       const cardEffect = getProfileEffectById(entry.active_effect);
+      const cardNameplateId =
+        !effectsDisabled && !cardEffect ? entry.active_nameplate : null;
+      const nameplateBorderClass = getNameplateBorderClass(cardNameplateId);
       const visibleEntryNowPlaying = !isViewingPastDay
         ? resolveVisibleNowPlaying(entry.now_playing, entry.share_listening)
         : null;
       const musicFallbackSource =
         !effectsDisabled &&
         !cardEffect &&
+        !cardNameplateId &&
         entry.is_pro &&
         visibleEntryNowPlaying
           ? visibleEntryNowPlaying.source
@@ -2829,19 +2848,25 @@ export default function FriendsPage() {
               ? `${cardEffect.borderClass} ${
                   entry.is_self ? "bg-[#151518]" : "bg-[#111113]"
                 }`
-              : musicBorderClass
-                ? `${musicBorderClass} ${
+              : nameplateBorderClass
+                ? `${nameplateBorderClass} ${
                     entry.is_self ? "bg-[#151518]" : "bg-[#111113]"
                   }`
-                : entry.is_self
-                  ? "border-white/25 bg-[#151518]"
-                  : "border-white/[0.08] bg-[#111113]"
+                : musicBorderClass
+                  ? `${musicBorderClass} ${
+                      entry.is_self ? "bg-[#151518]" : "bg-[#111113]"
+                    }`
+                  : entry.is_self
+                    ? "border-white/25 bg-[#151518]"
+                    : "border-white/[0.08] bg-[#111113]"
           }`}
         >
           <ProfileEffectOverlay effectId={entry.active_effect} />
-          {!cardEffect && (
+          {!cardEffect && cardNameplateId ? (
+            <NameplateEffect effectId={cardNameplateId} variant="card" />
+          ) : !cardEffect ? (
             <MusicNameplateEffect source={musicFallbackSource} variant="card" />
-          )}
+          ) : null}
 
           <div className="relative z-10 p-4 sm:p-5">
             {/* Top Row: Identity + Desktop Stats + Actions */}
@@ -4165,7 +4190,12 @@ export default function FriendsPage() {
             if (currentUserId) {
               const encoded = encodeProfileEffectBundle(
                 nextBundle.effectPref,
-                nextBundle.customGifUrl
+                nextBundle.customGifUrl,
+                loadLocalProfileQuote(),
+                {
+                  pref: nextBundle.nameplatePref,
+                  resolvedId: nextBundle.resolvedNameplateId,
+                }
               );
               setCachedProfileLookup((prev) => {
                 const existing = prev[currentUserId];
@@ -4181,6 +4211,14 @@ export default function FriendsPage() {
                     ? {
                         ...entry,
                         active_effect: resolvedEffectId,
+                        active_nameplate:
+                          nextBundle.nameplatePref === "none"
+                            ? null
+                            : nextBundle.nameplatePref &&
+                                nextBundle.nameplatePref !== "auto"
+                              ? nextBundle.nameplatePref
+                              : (nextBundle.resolvedNameplateId ??
+                                entry.active_nameplate),
                         custom_gif_url: nextBundle.customGifUrl,
                       }
                     : entry

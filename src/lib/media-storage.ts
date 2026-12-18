@@ -167,7 +167,11 @@ export async function migrateOwnBase64MediaToStorage(
           updates.profile_effect = encodeProfileEffectBundle(
             bundle.effectPref,
             uploadedEffect,
-            bundle.profileQuote
+            bundle.profileQuote,
+            {
+              pref: bundle.nameplatePref,
+              resolvedId: bundle.resolvedNameplateId,
+            }
           );
         }
       }

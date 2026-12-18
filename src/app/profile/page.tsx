@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LiveElapsedText } from "@/components/live-elapsed-text";
 import {
   computeWeeklyChartScale,
@@ -45,8 +45,20 @@ import { useEffectsDisabled } from "@/components/use-effects-disabled";
 import MusicNameplateEffect, {
   getMusicNameplateBorderClass,
 } from "@/components/music-nameplate-effect";
+import NameplateEffect, {
+  getNameplateBorderClass,
+} from "@/components/nameplate-effect";
 import NowPlayingPill from "@/components/now-playing-pill";
 import UserAvatar from "@/components/user-avatar";
+import {
+  loadLocalNameplatePref,
+  loadLocalResolvedNameplate,
+  NAMEPLATE_EFFECT_UPDATED_EVENT,
+  notifyNameplateEffectUpdated,
+  resolveActiveNameplateEffect,
+  resolveDisplayNameplateFromProfileEffect,
+  type NameplateEffectPreference,
+} from "@/lib/nameplate-effects";
 import {
   loadLocalShareListening,
   NOW_PLAYING_UPDATED_EVENT,
@@ -248,6 +260,8 @@ function ProfilePageContent() {
   >({});
   const [calendarDate, setCalendarDate] = useState(() => new Date());
   const [effectPref, setEffectPref] = useState<ProfileEffectPreference>("auto");
+  const [nameplatePref, setNameplatePref] =
+    useState<NameplateEffectPreference>("auto");
   const [customGifUrl, setCustomGifUrl] = useState<string | null>(null);
   const [profileQuote, setProfileQuote] = useState<string | null>(null);
   const [isEditingQuote, setIsEditingQuote] = useState(false);
@@ -258,6 +272,7 @@ function ProfilePageContent() {
   >([]);
   const [isEffectPickerOpen, setIsEffectPickerOpen] = useState(false);
   const [isGifLightboxOpen, setIsGifLightboxOpen] = useState(false);
+  const lastAutoSyncedNameplateRef = useRef<string | null>(null);
 
   const [isFriend, setIsFriend] = useState(false);
   const [isGroupMate, setIsGroupMate] = useState(false);
@@ -384,8 +399,17 @@ function ProfilePageContent() {
       ? parseProfileEffectBundle(resolvedProfile.profile_effect)
       : targetIsSelf
         ? loadLocalProfileEffectBundle()
-        : { effectPref: "auto" as const, customGifUrl: null, profileQuote: null };
+        : {
+            effectPref: "auto" as const,
+            customGifUrl: null,
+            profileQuote: null,
+            nameplatePref: "auto" as const,
+          };
     setEffectPref(resolvedBundle.effectPref);
+    setNameplatePref(
+      resolvedBundle.nameplatePref ??
+        (targetIsSelf ? loadLocalNameplatePref() : "auto")
+    );
     setCustomGifUrl(resolvedBundle.customGifUrl);
 
     const resolvedQuote =
@@ -1155,6 +1179,58 @@ function ProfilePageContent() {
     [effectPref, unlockedIds, unlockedChallengeEffects]
   );
 
+  const activeNameplate = useMemo(
+    () => resolveActiveNameplateEffect(nameplatePref, unlockedIds),
+    [nameplatePref, unlockedIds]
+  );
+
+  useEffect(() => {
+    if (!isSelf || !viewerId || !profile || nameplatePref !== "auto") return;
+    const highestNp = activeNameplate?.id ?? null;
+    if (!highestNp) return;
+    const remoteNp = resolveDisplayNameplateFromProfileEffect(
+      profile.profile_effect
+    );
+    const localNp = loadLocalResolvedNameplate();
+    const syncKey = `${viewerId}:${highestNp}`;
+    if (
+      (remoteNp === highestNp && localNp === highestNp) ||
+      lastAutoSyncedNameplateRef.current === syncKey
+    ) {
+      return;
+    }
+    lastAutoSyncedNameplateRef.current = syncKey;
+    notifyNameplateEffectUpdated("auto", highestNp);
+    const encoded = encodeProfileEffectBundle(
+      effectPref,
+      customGifUrl,
+      loadLocalProfileQuote(),
+      { pref: "auto", resolvedId: highestNp }
+    );
+    void supabase
+      .from("profiles")
+      .update({ profile_effect: encoded })
+      .eq("user_id", viewerId);
+  }, [isSelf, viewerId, profile, nameplatePref, activeNameplate, effectPref, customGifUrl]);
+
+  useEffect(() => {
+    if (!isSelf) return;
+    const handleNameplateEvent = (event: Event) => {
+      const custom = event as CustomEvent<{
+        preference?: NameplateEffectPreference;
+      }>;
+      if (custom.detail?.preference) {
+        setNameplatePref(custom.detail.preference);
+      }
+    };
+    window.addEventListener(NAMEPLATE_EFFECT_UPDATED_EVENT, handleNameplateEvent);
+    return () =>
+      window.removeEventListener(
+        NAMEPLATE_EFFECT_UPDATED_EVENT,
+        handleNameplateEvent
+      );
+  }, [isSelf]);
+
   const statsSnapshot = useMemo(() => {
     const refNow = new Date(nowMs);
     const today = getStudyDayDate(refNow);
@@ -1541,9 +1617,15 @@ function ProfilePageContent() {
     profile.share_listening,
     nowMs
   );
+  const nameplateFallbackId =
+    !effectsDisabled && !activeEffect && activeNameplate
+      ? activeNameplate.id
+      : null;
+  const nameplateBorderClass = getNameplateBorderClass(nameplateFallbackId);
   const musicFallbackSource =
     !effectsDisabled &&
     !activeEffect &&
+    !nameplateFallbackId &&
     isProfileRowPro(profile) &&
     visibleProfileNowPlaying
       ? visibleProfileNowPlaying.source
@@ -1559,16 +1641,18 @@ function ProfilePageContent() {
           className={`relative flex flex-col overflow-hidden rounded-2xl border bg-[#111113] ${
             !effectsDisabled && activeEffect
               ? activeEffect.borderClass
-              : musicBorderClass || "border-white/[0.08]"
+              : nameplateBorderClass || musicBorderClass || "border-white/[0.08]"
           }`}
         >
           <ProfileEffectOverlay
             effectId={activeEffect?.id ?? null}
             intensity="normal"
           />
-          {!activeEffect && (
+          {!activeEffect && nameplateFallbackId ? (
+            <NameplateEffect effectId={nameplateFallbackId} variant="card" />
+          ) : !activeEffect ? (
             <MusicNameplateEffect source={musicFallbackSource} variant="card" />
-          )}
+          ) : null}
 
           {/* Compact Crisp Banner Background */}
           <div className="relative h-36 w-full shrink-0 overflow-hidden">

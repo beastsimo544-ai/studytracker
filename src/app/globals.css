@@ -711,7 +711,8 @@ textarea {
 
 @media (prefers-reduced-motion: reduce) {
   .st-ambient-bg *,
-  .st-music-effect * {
+  .st-music-effect *,
+  .st-nameplate-effect * {
     animation: none !important;
   }
 }
@@ -783,5 +784,112 @@ textarea {
   }
   50% {
     opacity: 0.85;
+  }
+}
+
+/* Achievement Nameplate Effects (GPU-composited transform + opacity only) */
+@keyframes st-np-lightning-flash {
+  0%,
+  64%,
+  100% {
+    opacity: 0.08;
+  }
+  67% {
+    opacity: 1;
+  }
+  70% {
+    opacity: 0.25;
+  }
+  73% {
+    opacity: 0.96;
+  }
+  79% {
+    opacity: 0.14;
+  }
+  84% {
+    opacity: 0.5;
+  }
+  89% {
+    opacity: 0.08;
+  }
+}
+
+@keyframes st-np-lightning-flash-alt {
+  0%,
+  26%,
+  44%,
+  100% {
+    opacity: 0.06;
+  }
+  29% {
+    opacity: 0.95;
+  }
+  32% {
+    opacity: 0.22;
+  }
+  36% {
+    opacity: 0.88;
+  }
+  41% {
+    opacity: 0.12;
+  }
+}
+
+@keyframes st-np-wind-streak {
+  0% {
+    transform: translate3d(28px, 0, 0);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.82;
+  }
+  72% {
+    opacity: 0.52;
+  }
+  100% {
+    transform: translate3d(-118px, -2px, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes st-np-mist-drift {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(-16px, -2px, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes st-np-sheen-sweep {
+  0% {
+    transform: translate3d(-140%, 0, 0) rotate(24deg);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.72;
+  }
+  52% {
+    opacity: 0.5;
+  }
+  70%,
+  100% {
+    transform: translate3d(240%, 0, 0) rotate(24deg);
+    opacity: 0;
+  }
+}
+
+@keyframes st-np-twinkle {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: scale(0.7);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.22);
   }
 }

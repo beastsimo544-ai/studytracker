@@ -6,6 +6,9 @@ import ChampionQuoteBanner, {
   type ChampionQuoteInfo,
 } from "@/components/champion-quote-banner";
 import { useNotifications } from "@/components/notification-provider";
+import NameplateEffect, {
+  getNameplateBorderClass,
+} from "@/components/nameplate-effect";
 import ProfileEffectOverlay, {
   ProfileEffectPill,
 } from "@/components/profile-effect-overlay";
@@ -26,6 +29,7 @@ import {
   type GlobalRankEntry,
 } from "@/lib/global-rank";
 import { uploadImageDataUrlToStorage } from "@/lib/media-storage";
+import { resolveDisplayNameplateFromProfileEffect } from "@/lib/nameplate-effects";
 import {
   getProfileEffectById,
   parseProfileEffectBundle,
@@ -749,6 +753,10 @@ export default function GlobalDailyLeaderboard({
 
             const effectId = resolveExplicitEffectId(entry.profile_effect);
             const cardEffect = getProfileEffectById(effectId);
+            const nameplateId = !cardEffect
+              ? resolveDisplayNameplateFromProfileEffect(entry.profile_effect)
+              : null;
+            const nameplateBorderClass = getNameplateBorderClass(nameplateId);
             const profileHref = entry.is_self
               ? "/profile"
               : entry.has_custom_username
@@ -772,12 +780,19 @@ export default function GlobalDailyLeaderboard({
                     ? `${cardEffect.borderClass} ${
                         entry.is_self ? "bg-[#151518]" : "bg-[#111113]"
                       }`
-                    : entry.is_self
-                      ? "border-white/25 bg-[#151518]"
-                      : "border-white/[0.08] bg-[#111113]"
+                    : !effectsDisabled && nameplateBorderClass
+                      ? `${nameplateBorderClass} ${
+                          entry.is_self ? "bg-[#151518]" : "bg-[#111113]"
+                        }`
+                      : entry.is_self
+                        ? "border-white/25 bg-[#151518]"
+                        : "border-white/[0.08] bg-[#111113]"
                 }`}
               >
                 <ProfileEffectOverlay effectId={effectId} />
+                {!cardEffect && (
+                  <NameplateEffect effectId={nameplateId} variant="card" />
+                )}
 
                 <div className="relative z-10 p-4 sm:p-5">
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

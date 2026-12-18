@@ -1,3 +1,14 @@
+import {
+  getNameplateEffectById,
+  loadLocalNameplatePref,
+  loadLocalResolvedNameplate,
+  parseNameplateEffectPreference,
+  saveLocalNameplatePref,
+  saveLocalResolvedNameplate,
+  type NameplateEffectId,
+  type NameplateEffectPreference,
+} from "@/lib/nameplate-effects";
+
 export type ProfileEffectId =
   | "spark_emerald"
   | "cyber_volt"
@@ -32,6 +43,8 @@ export type ProfileEffectBundle = {
   effectPref: ProfileEffectPreference;
   customGifUrl: string | null;
   profileQuote?: string | null;
+  nameplatePref?: NameplateEffectPreference;
+  resolvedNameplateId?: NameplateEffectId | null;
 };
 
 export type ProfileEffectCategory = "classic" | "anime_game" | "challenge";
@@ -597,12 +610,28 @@ function isSafeCustomGifUrl(val: unknown): val is string {
 export function encodeProfileEffectBundle(
   effectPref: ProfileEffectPreference,
   customGifUrl: string | null,
-  profileQuote: string | null = null
+  profileQuote: string | null = null,
+  nameplate?: {
+    pref?: NameplateEffectPreference;
+    resolvedId?: NameplateEffectId | null;
+  }
 ): string {
   const safeGif = isSafeCustomGifUrl(customGifUrl) ? customGifUrl : null;
   const safeQuote = sanitizeProfileQuote(profileQuote);
+  const resolvedPref: NameplateEffectPreference =
+    nameplate?.pref !== undefined
+      ? parseNameplateEffectPreference(nameplate.pref)
+      : typeof window !== "undefined"
+        ? loadLocalNameplatePref()
+        : "auto";
+  const resolvedNr: NameplateEffectId | null =
+    nameplate?.resolvedId !== undefined
+      ? (getNameplateEffectById(nameplate.resolvedId)?.id ?? null)
+      : typeof window !== "undefined"
+        ? loadLocalResolvedNameplate()
+        : null;
 
-  if (!safeGif && !safeQuote) {
+  if (!safeGif && !safeQuote && resolvedPref === "auto" && !resolvedNr) {
     return effectPref;
   }
 
@@ -610,6 +639,8 @@ export function encodeProfileEffectBundle(
     e: effectPref,
     ...(safeGif ? { g: safeGif } : {}),
     ...(safeQuote ? { q: safeQuote } : {}),
+    ...(resolvedPref !== "auto" ? { n: resolvedPref } : {}),
+    ...(resolvedPref === "auto" && resolvedNr ? { nr: resolvedNr } : {}),
   })}`;
 }
 
@@ -617,12 +648,24 @@ export function parseProfileEffectBundle(
   raw: string | null | undefined
 ): ProfileEffectBundle {
   if (!raw) {
-    return { effectPref: "auto", customGifUrl: null, profileQuote: null };
+    return {
+      effectPref: "auto",
+      customGifUrl: null,
+      profileQuote: null,
+      nameplatePref: "auto",
+      resolvedNameplateId: null,
+    };
   }
 
   const trimmed = raw.trim();
   if (!trimmed) {
-    return { effectPref: "auto", customGifUrl: null, profileQuote: null };
+    return {
+      effectPref: "auto",
+      customGifUrl: null,
+      profileQuote: null,
+      nameplatePref: "auto",
+      resolvedNameplateId: null,
+    };
   }
 
   if (trimmed.startsWith(BUNDLE_PREFIX)) {
@@ -631,6 +674,8 @@ export function parseProfileEffectBundle(
         e?: unknown;
         g?: unknown;
         q?: unknown;
+        n?: unknown;
+        nr?: unknown;
       };
       const effectPref =
         typeof parsed?.e === "string"
@@ -641,9 +686,29 @@ export function parseProfileEffectBundle(
         typeof parsed?.q === "string"
           ? sanitizeProfileQuote(parsed.q)
           : null;
-      return { effectPref, customGifUrl, profileQuote };
+      const nameplatePref =
+        typeof parsed?.n === "string"
+          ? parseNameplateEffectPreference(parsed.n)
+          : "auto";
+      const resolvedNameplateId =
+        typeof parsed?.nr === "string"
+          ? (getNameplateEffectById(parsed.nr)?.id ?? null)
+          : null;
+      return {
+        effectPref,
+        customGifUrl,
+        profileQuote,
+        nameplatePref,
+        resolvedNameplateId,
+      };
     } catch {
-      return { effectPref: "auto", customGifUrl: null, profileQuote: null };
+      return {
+        effectPref: "auto",
+        customGifUrl: null,
+        profileQuote: null,
+        nameplatePref: "auto",
+        resolvedNameplateId: null,
+      };
     }
   }
 
@@ -653,6 +718,8 @@ export function parseProfileEffectBundle(
       effectPref: "auto",
       customGifUrl: trimmed.slice(4),
       profileQuote: null,
+      nameplatePref: "auto",
+      resolvedNameplateId: null,
     };
   }
 
@@ -660,6 +727,8 @@ export function parseProfileEffectBundle(
     effectPref: parseProfileEffectPreference(trimmed),
     customGifUrl: null,
     profileQuote: null,
+    nameplatePref: "auto",
+    resolvedNameplateId: null,
   };
 }
 
@@ -854,24 +923,40 @@ export function processCustomGifFile(file: File): Promise<string> {
 
 export function loadLocalProfileEffectBundle(): ProfileEffectBundle {
   if (typeof window === "undefined") {
-    return { effectPref: "auto", customGifUrl: null };
+    return {
+      effectPref: "auto",
+      customGifUrl: null,
+      nameplatePref: "auto",
+      resolvedNameplateId: null,
+    };
   }
   try {
     const rawPref = window.localStorage.getItem(PREF_STORAGE_KEY);
     const rawGif = window.localStorage.getItem(CUSTOM_GIF_STORAGE_KEY);
+    const nameplatePref = loadLocalNameplatePref();
+    const resolvedNameplateId = loadLocalResolvedNameplate();
     if (rawPref && rawPref.startsWith("gif:data:image/")) {
       return {
         effectPref: "auto",
         customGifUrl: rawPref.slice(4),
+        nameplatePref,
+        resolvedNameplateId,
       };
     }
     return {
       effectPref: parseProfileEffectPreference(rawPref),
       customGifUrl:
         rawGif && rawGif.startsWith("data:image/") ? rawGif : null,
+      nameplatePref,
+      resolvedNameplateId,
     };
   } catch {
-    return { effectPref: "auto", customGifUrl: null };
+    return {
+      effectPref: "auto",
+      customGifUrl: null,
+      nameplatePref: "auto",
+      resolvedNameplateId: null,
+    };
   }
 }
 
@@ -883,6 +968,12 @@ export function saveLocalProfileEffectBundle(bundle: ProfileEffectBundle) {
       window.localStorage.setItem(CUSTOM_GIF_STORAGE_KEY, bundle.customGifUrl);
     } else {
       window.localStorage.removeItem(CUSTOM_GIF_STORAGE_KEY);
+    }
+    if (bundle.nameplatePref !== undefined) {
+      saveLocalNameplatePref(bundle.nameplatePref);
+    }
+    if (bundle.resolvedNameplateId !== undefined) {
+      saveLocalResolvedNameplate(bundle.resolvedNameplateId);
     }
   } catch {
     // Ignore storage quota / private-mode errors

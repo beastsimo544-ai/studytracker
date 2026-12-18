@@ -50,6 +50,13 @@ import {
   normalizeStudyField,
   validateAndNormalizeResourceUrl,
 } from "../src/lib/course-hub-math.ts";
+import { evaluateAchievements } from "../src/lib/achievements.ts";
+import {
+  NAMEPLATE_EFFECTS,
+  getNameplateEffectForAchievement,
+  resolveActiveNameplateEffect,
+  resolveDisplayNameplateFromProfileEffect,
+} from "../src/lib/nameplate-effects.ts";
 import { computeExamReadinessScore } from "../src/lib/study-insights.ts";
 import {
   AUTO_PAUSE_UNATTENDED_MS,
@@ -1212,4 +1219,134 @@ test("course-hub-math normalizes study fields, formats labels, and validates Not
   assert.equal(validateAndNormalizeResourceUrl("javascript:alert(1)").ok, false);
   assert.equal(validateAndNormalizeResourceUrl("http://notion.so/abc").ok, false);
   assert.equal(validateAndNormalizeResourceUrl("https://localhost:3000/a").ok, false);
+});
+
+test("evaluateAchievements unlocks all 10 hard achievements accurately and skips invalid sessions", () => {
+  const byId = (sessions: Array<{ duration: number; created_at: string }>) =>
+    new Map(evaluateAchievements(sessions).map((a) => [a.id, a]));
+
+  // Empty & invalid data should unlock nothing
+  const emptyMap = byId([
+    { duration: -300, created_at: "2026-10-01T10:00:00.000Z" },
+    { duration: 3600, created_at: "not-a-date" },
+    { duration: Number.NaN, created_at: "2026-10-02T10:00:00.000Z" },
+  ]);
+  assert.equal(emptyMap.size, 18);
+  assert.equal(emptyMap.get("first_session")?.unlocked, false);
+  assert.equal(emptyMap.get("iron_day_6h")?.unlocked, false);
+  assert.equal(emptyMap.get("total_500h")?.unlocked, false);
+  assert.equal(emptyMap.get("total_500h")?.difficulty, "mythic");
+
+  // Just below thresholds
+  const below = byId([
+    { duration: 6 * 3600 - 1, created_at: "2026-10-05T10:00:00.000Z" },
+  ]);
+  assert.equal(below.get("iron_day_6h")?.unlocked, false);
+  assert.equal(below.get("marathon_3h")?.unlocked, true);
+
+  // Single 10h day triggers both iron_day_6h and iron_day_10h
+  const titanDay = byId([
+    { duration: 4 * 3600, created_at: "2026-10-06T09:00:00.000Z" },
+    { duration: 6 * 3600, created_at: "2026-10-06T15:00:00.000Z" },
+  ]);
+  assert.equal(titanDay.get("iron_day_6h")?.unlocked, true);
+  assert.equal(titanDay.get("iron_day_10h")?.unlocked, true);
+  assert.equal(titanDay.get("week_30h")?.unlocked, false);
+
+  // Build 60 consecutive days x 8.5h = 510h total and 59.5h/week (within Mon-Sun),
+  // plus one extra 1.5h session on day 0 to make a 10h Titan Day.
+  const marathonSessions: Array<{ duration: number; created_at: string }> = [];
+  const start = new Date(2026, 0, 5, 12, 0, 0); // Monday local time
+  for (let i = 0; i < 60; i += 1) {
+    const d = new Date(start);
+    d.setDate(start.getDate() + i);
+    marathonSessions.push({
+      duration: 8.5 * 3600,
+      created_at: d.toISOString(),
+    });
+  }
+  marathonSessions.push({
+    duration: 1.5 * 3600,
+    created_at: new Date(2026, 0, 5, 15, 0, 0).toISOString(),
+  });
+  const all = byId(marathonSessions);
+  for (const id of [
+    "iron_day_6h",
+    "marathon_3h",
+    "streak_14",
+    "week_30h",
+    "total_200h",
+    "streak_30",
+    "iron_day_10h",
+    "week_50h",
+    "streak_60",
+    "total_500h",
+  ]) {
+    assert.equal(all.get(id)?.unlocked, true, `Expected ${id} to be unlocked`);
+  }
+  // 8.5h day should NOT unlock iron_day_10h — verify explicitly
+  const eightHalfOnly = byId([
+    { duration: 8.5 * 3600, created_at: new Date(2026, 0, 5, 12, 0, 0).toISOString() },
+  ]);
+  assert.equal(eightHalfOnly.get("iron_day_10h")?.unlocked, false);
+});
+
+test("nameplate-effects defines 10 unique tiers ending in Sovereign Gold and decodes STPE1 bundles", () => {
+  assert.equal(NAMEPLATE_EFFECTS.length, 10);
+  const ids = new Set(NAMEPLATE_EFFECTS.map((n) => n.id));
+  const achIds = new Set(NAMEPLATE_EFFECTS.map((n) => n.achievementId));
+  const tiers = NAMEPLATE_EFFECTS.map((n) => n.tier).sort((a, b) => a - b);
+  assert.equal(ids.size, 10);
+  assert.equal(achIds.size, 10);
+  assert.deepEqual(tiers, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+
+  const gold = getNameplateEffectForAchievement("total_500h");
+  assert.ok(gold);
+  assert.equal(gold.id, "sovereign_gold");
+  assert.equal(gold.tier, 10);
+  assert.equal(gold.isMythic, true);
+
+  // Resolution rules
+  assert.equal(
+    resolveActiveNameplateEffect("auto", ["iron_day_6h", "week_30h"])?.id,
+    "storm_lightning"
+  );
+  assert.equal(
+    resolveActiveNameplateEffect("none", ["total_500h"]),
+    null
+  );
+  assert.equal(
+    resolveActiveNameplateEffect("slate_mist", ["iron_day_6h", "total_500h"])?.id,
+    "slate_mist"
+  );
+  // Locked explicit selection falls back to highest unlocked
+  assert.equal(
+    resolveActiveNameplateEffect("sovereign_gold", ["iron_day_6h", "streak_14"])?.id,
+    "zephyr_gale"
+  );
+
+  // Bundle decoder rules
+  assert.equal(resolveDisplayNameplateFromProfileEffect("auto"), null);
+  assert.equal(
+    resolveDisplayNameplateFromProfileEffect(
+      'STPE1:{"e":"spark_emerald","nr":"storm_lightning"}'
+    ),
+    "storm_lightning"
+  );
+  assert.equal(
+    resolveDisplayNameplateFromProfileEffect(
+      'STPE1:{"e":"auto","n":"sovereign_gold","nr":"slate_mist"}'
+    ),
+    "sovereign_gold"
+  );
+  assert.equal(
+    resolveDisplayNameplateFromProfileEffect(
+      'STPE1:{"e":"auto","n":"none","nr":"sovereign_gold"}'
+    ),
+    null
+  );
+  assert.equal(
+    resolveDisplayNameplateFromProfileEffect("STPE1:{broken"),
+    null
+  );
 });

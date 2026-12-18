@@ -178,8 +178,10 @@ import {
   type StreakFreezeState,
 } from "@/lib/streak-freezes";
 import {
+  encodeProfileEffectBundle,
   getProfileEffectsForAchievement,
   loadLocalProfileEffectBundle,
+  loadLocalProfileQuote,
   loadUnlockedChallengeEffects,
   mergeUnlockKeys,
   parseProfileEffectBundle,
@@ -190,6 +192,13 @@ import {
   type ProfileEffectId,
   type ProfileEffectPreference,
 } from "@/lib/profile-effects";
+import {
+  getNameplateEffectForAchievement,
+  loadLocalNameplatePref,
+  loadLocalResolvedNameplate,
+  notifyNameplateEffectUpdated,
+  resolveActiveNameplateEffect,
+} from "@/lib/nameplate-effects";
 import { resolveSubjectColor } from "@/lib/subject-colors";
 import {
   computeSessionTimeRange,
@@ -309,6 +318,10 @@ export default function Dashboard() {
     ProfileEffectId[]
   >([]);
   const [isEffectPickerOpen, setIsEffectPickerOpen] = useState(false);
+  const [effectPickerInitialTab, setEffectPickerInitialTab] = useState<
+    "profile" | "nameplates"
+  >("profile");
+  const lastAutoSyncedNameplateRef = useRef<string | null>(null);
 
   const [exams, setExams] = useState<ExamItem[]>([]);
   const [examsUseLocalFallback, setExamsUseLocalFallback] = useState(false);
@@ -1673,6 +1686,32 @@ export default function Dashboard() {
     if (isLoading) return;
     saveResolvedActiveEffectId(activeProfileEffect?.id ?? null);
   }, [isLoading, activeProfileEffect]);
+
+  useEffect(() => {
+    if (isLoading || !currentUserId) return;
+    const pref = loadLocalNameplatePref();
+    if (pref !== "auto") return;
+    const unlockedIds = achievements.filter((a) => a.unlocked).map((a) => a.id);
+    const highestNp = resolveActiveNameplateEffect("auto", unlockedIds)?.id ?? null;
+    if (!highestNp) return;
+    const prevLocal = loadLocalResolvedNameplate();
+    const syncKey = `${currentUserId}:${highestNp}`;
+    if (prevLocal === highestNp || lastAutoSyncedNameplateRef.current === syncKey) {
+      return;
+    }
+    lastAutoSyncedNameplateRef.current = syncKey;
+    notifyNameplateEffectUpdated("auto", highestNp);
+    const encoded = encodeProfileEffectBundle(
+      effectPref,
+      customGifUrl,
+      loadLocalProfileQuote(),
+      { pref: "auto", resolvedId: highestNp }
+    );
+    void supabase
+      .from("profiles")
+      .update({ profile_effect: encoded })
+      .eq("user_id", currentUserId);
+  }, [isLoading, currentUserId, achievements, effectPref, customGifUrl]);
 
   useEffect(() => {
     const handleEffectUpdated = (event: Event) => {
@@ -4508,7 +4547,15 @@ export default function Dashboard() {
       </section>
 
       {/* ACHIEVEMENTS & BADGES (2-COL ON MOBILE, 4-COL ON DESKTOP) */}
-      {dashboardDensity === "full" && (
+      {dashboardDensity === "full" && (() => {
+        const standardAchievements = achievements.filter(
+          (a) => !a.difficulty || a.difficulty === "standard"
+        );
+        const hardAchievements = achievements.filter(
+          (a) => a.difficulty === "hard" || a.difficulty === "mythic"
+        );
+
+        return (
       <section className="st-cv-section mt-6 sm:mt-8">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -4523,17 +4570,32 @@ export default function Dashboard() {
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setIsEffectPickerOpen(true)}
-            className="h-9 rounded-xl border border-white/15 bg-[#111113] px-3 text-xs font-semibold text-white/90 transition hover:border-white/30 hover:bg-white/[0.06]"
-          >
-            ✨ Profile Effects
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setEffectPickerInitialTab("nameplates");
+                setIsEffectPickerOpen(true);
+              }}
+              className="h-9 rounded-xl border border-amber-400/35 bg-amber-500/10 px-3 text-xs font-semibold text-amber-200 transition hover:border-amber-300/60 hover:bg-amber-500/20"
+            >
+              ⚡ Nameplates
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setEffectPickerInitialTab("profile");
+                setIsEffectPickerOpen(true);
+              }}
+              className="h-9 rounded-xl border border-white/15 bg-[#111113] px-3 text-xs font-semibold text-white/90 transition hover:border-white/30 hover:bg-white/[0.06]"
+            >
+              ✨ Profile Effects
+            </button>
+          </div>
         </div>
 
         <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
-          {achievements.map((badge) => {
+          {standardAchievements.map((badge) => {
             const effectRewards = getProfileEffectsForAchievement(badge.id);
 
             return (
@@ -4575,8 +4637,102 @@ export default function Dashboard() {
             );
           })}
         </div>
+
+        <div className="mt-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-white sm:text-base">
+                Hard Nameplate Challenges ⚡
+              </h3>
+              <p className="mt-0.5 text-xs text-white/50">
+                Conquer these 10 milestones to unlock exclusive animated
+                &ldquo;Studying Now&rdquo; nameplates.
+              </p>
+            </div>
+            <span className="rounded-full border border-white/10 bg-[#111113] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-white/65">
+              {hardAchievements.filter((a) => a.unlocked).length} /{" "}
+              {hardAchievements.length}
+            </span>
+          </div>
+
+          <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-5">
+            {hardAchievements.map((badge) => {
+              const nameplateReward = getNameplateEffectForAchievement(badge.id);
+              const isMythic = badge.difficulty === "mythic";
+
+              return (
+                <button
+                  key={badge.id}
+                  type="button"
+                  onClick={() => {
+                    setEffectPickerInitialTab("nameplates");
+                    setIsEffectPickerOpen(true);
+                  }}
+                  className={`flex flex-col justify-between rounded-2xl border p-3.5 text-left transition ${
+                    badge.unlocked
+                      ? isMythic
+                        ? "border-amber-400/60 bg-amber-500/[0.12] hover:border-yellow-300/80"
+                        : `${nameplateReward?.borderClass ?? "border-sky-400/45"} bg-[#141418]`
+                      : isMythic
+                        ? "border-amber-500/25 bg-[#111113] opacity-85 hover:border-amber-400/50 hover:opacity-100"
+                        : "border-white/[0.08] bg-[#111113] opacity-70 hover:border-white/25 hover:opacity-100"
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-xl">{badge.icon}</span>
+                      <span
+                        className={`rounded-full border px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide ${
+                          isMythic
+                            ? "border-amber-300/55 bg-amber-400/20 text-amber-100"
+                            : "border-sky-400/35 bg-sky-500/15 text-sky-200"
+                        }`}
+                      >
+                        {isMythic ? "Mythic" : "Hard"}
+                      </span>
+                    </div>
+
+                    <p className="mt-2.5 text-sm font-semibold text-white">
+                      {badge.title}
+                    </p>
+                    <p className="mt-0.5 text-[11px] leading-snug text-white/60">
+                      {badge.description}
+                    </p>
+                  </div>
+
+                  <div className="mt-2.5 space-y-1.5">
+                    <span
+                      className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
+                        badge.unlocked
+                          ? isMythic
+                            ? "bg-amber-400/25 text-amber-100"
+                            : "bg-emerald-500/20 text-emerald-200"
+                          : "bg-white/10 text-white/60"
+                      }`}
+                    >
+                      {badge.unlocked ? "Unlocked" : badge.progressText}
+                    </span>
+                    {nameplateReward && (
+                      <p className="flex items-center gap-1.5 text-[10px] font-medium text-white/60">
+                        <span
+                          aria-hidden="true"
+                          className="h-2 w-2 shrink-0 rounded-full"
+                          style={{ backgroundColor: nameplateReward.accentHex }}
+                        />
+                        <span className="truncate text-white/85">
+                          {nameplateReward.name}
+                        </span>
+                      </p>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </section>
-      )}
+        );
+      })()}
       </div>
 
       {/* RECENT SESSIONS */}
@@ -4771,6 +4927,7 @@ export default function Dashboard() {
       {isEffectPickerOpen && (
         <ProfileEffectPicker
           mode="modal"
+          initialTab={effectPickerInitialTab}
           open={isEffectPickerOpen}
           onClose={() => setIsEffectPickerOpen(false)}
           userId={currentUserId}
