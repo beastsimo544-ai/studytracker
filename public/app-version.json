@@ -1,8 +1,8 @@
 {
-  "version": "2.2.29",
-  "buildCode": 65,
+  "version": "2.2.30",
+  "buildCode": 66,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Google Play Console release build: removed unused storage permissions, Play Store compliance polish, plus all latest web features (live Now Playing, Pro music nameplate effects, nature backgrounds, session time spans, and offline sync).",
-  "releasedAt": "2026-12-18T16:30:00Z"
+  "notes": "Updated StudyTracker app icon & splash screen with the new glowing emerald stopwatch design for Google Play Console release.",
+  "releasedAt": "2026-12-18T17:00:00Z"
 }
