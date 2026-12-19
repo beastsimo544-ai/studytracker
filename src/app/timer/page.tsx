@@ -824,7 +824,22 @@ export default function TimerPage() {
     : 0;
   const isSplittingAcrossDays = hasPastDayStart && activeStudySeconds > 0;
 
-  const dailyGoalSeconds = Math.max(60, dailyGoalMinutes * 60);
+  const manualSubjectTotalMinutes = useMemo(
+    () =>
+      Object.values(manualSubjectGoals).reduce(
+        (sum, val) =>
+          sum + (Number.isFinite(val) && val > 0 ? Math.round(val) : 0),
+        0
+      ),
+    [manualSubjectGoals]
+  );
+
+  const effectiveDailyGoalMinutes =
+    dailyGoalMode === "manual" && manualSubjectTotalMinutes > 0
+      ? manualSubjectTotalMinutes
+      : dailyGoalMinutes;
+
+  const dailyGoalSeconds = Math.max(60, effectiveDailyGoalMinutes * 60);
   useScreenWakeLock(isRunning);
 
   const extendPomodoroFlow = (extraMinutes: number) => {
@@ -3153,7 +3168,7 @@ export default function TimerPage() {
       );
       const priorLongest = longestPriorSessionSecondsRef.current;
       const priorSubSecs = subjectTotals[finishedSubject] || 0;
-      const goalSecs = Math.max(60, dailyGoalMinutes * 60);
+      const goalSecs = Math.max(60, effectiveDailyGoalMinutes * 60);
       const goalPctBefore = Math.min(
         100,
         Math.round((todayPriorSeconds / goalSecs) * 100)

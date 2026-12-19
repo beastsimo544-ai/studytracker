@@ -388,6 +388,7 @@ export default function Dashboard() {
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const headerMenuRef = useRef<HTMLDivElement | null>(null);
   const lastAutoSyncedGoalRef = useRef<number | null>(null);
+  const lastAutoSyncedManualGoalRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!headerMenuOpen) return;
@@ -1416,7 +1417,9 @@ const saveDailyGoal = useCallback(
   const effectiveDailyGoalMinutes =
     dailyGoalMode === "exam_plan"
       ? dailyGoalMinutes
-      : resolveDailyGoalForDate(today, dailyGoalMinutes, weekdaySchedule);
+      : manualSubjectPlan.totalTargetMinutes > 0
+        ? manualSubjectPlan.totalTargetMinutes
+        : resolveDailyGoalForDate(today, dailyGoalMinutes, weekdaySchedule);
   const dailyGoalSeconds = effectiveDailyGoalMinutes * 60;
   const dailyGoalProgress =
     dailyGoalSeconds > 0
@@ -1584,6 +1587,18 @@ const saveDailyGoal = useCallback(
     ]
   );
 
+  const applyUpdatedManualSubjectGoals = (saved: ManualSubjectGoalsMap) => {
+    setManualSubjectGoals(saved);
+    const nextTotal = Object.values(saved).reduce(
+      (sum, val) => sum + (Number.isFinite(val) && val > 0 ? Math.round(val) : 0),
+      0
+    );
+    if (nextTotal > 0) {
+      lastAutoSyncedManualGoalRef.current = nextTotal;
+      void saveDailyGoal(nextTotal);
+    }
+  };
+
   const handleCopyExamHoursToManual = () => {
     if (!currentUserId || examDailyPlan.todayItems.length === 0) return;
     const next: ManualSubjectGoalsMap = { ...manualSubjectGoals };
@@ -1593,7 +1608,7 @@ const saveDailyGoal = useCallback(
       next[key] = Math.max(0, Math.round(item.todayTargetMinutes));
     }
     const saved = saveManualSubjectGoals(currentUserId, next);
-    setManualSubjectGoals(saved);
+    applyUpdatedManualSubjectGoals(saved);
     setIsEditingManualSubjectGoals(true);
     toast.success("Copied today's exam hours into your manual targets");
   };
@@ -1658,6 +1673,45 @@ const saveDailyGoal = useCallback(
     saveDailyGoal,
   ]);
 
+  useEffect(() => {
+    if (
+      isLoading ||
+      !currentUserId ||
+      dailyGoalMode !== "manual" ||
+      manualSubjectPlan.totalTargetMinutes <= 0
+    ) {
+      return;
+    }
+
+    const nextGoal = manualSubjectPlan.totalTargetMinutes;
+    if (
+      dailyGoalMinutes === nextGoal ||
+      lastAutoSyncedManualGoalRef.current === nextGoal
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    const syncManualGoal = async () => {
+      await Promise.resolve();
+      if (cancelled) return;
+      lastAutoSyncedManualGoalRef.current = nextGoal;
+      await saveDailyGoal(nextGoal);
+    };
+    void syncManualGoal();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    isLoading,
+    currentUserId,
+    dailyGoalMode,
+    manualSubjectPlan.totalTargetMinutes,
+    dailyGoalMinutes,
+    saveDailyGoal,
+  ]);
+
   const handleSwitchGoalMode = (nextMode: DailyGoalMode) => {
     setDailyGoalMode(nextMode);
     if (currentUserId) {
@@ -1670,6 +1724,13 @@ const saveDailyGoal = useCallback(
         "Daily goal synced to Exam Plan!",
         `Today's target set to ${formatDuration(examDailyPlan.totalTodayTargetMinutes * 60)} across ${examDailyPlan.todayItems.length} ${examDailyPlan.todayItems.length === 1 ? "exam" : "exams"}.`
       );
+    } else if (
+      nextMode === "manual" &&
+      manualSubjectPlan.totalTargetMinutes > 0
+    ) {
+      lastAutoSyncedManualGoalRef.current =
+        manualSubjectPlan.totalTargetMinutes;
+      void saveDailyGoal(manualSubjectPlan.totalTargetMinutes);
     }
   };
 
@@ -2825,6 +2886,16 @@ const saveDailyGoal = useCallback(
                   {formatDuration(examDailyPlan.totalTodayTargetMinutes * 60)}/day
                 </span>
               </div>
+            ) : dailyGoalMode === "manual" &&
+              manualSubjectPlan.totalTargetMinutes > 0 ? (
+              <div className="flex flex-col items-end gap-1">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-300">
+                  Auto-synced from subjects
+                </span>
+                <span className="text-[11px] text-white/45 tabular-nums">
+                  {formatDuration(manualSubjectPlan.totalTargetMinutes * 60)}/day
+                </span>
+              </div>
             ) : (
               <div className="flex items-center gap-2">
                 <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#09090b] px-2.5 py-1.5">
@@ -2913,21 +2984,6 @@ const saveDailyGoal = useCallback(
                       Total: {formatDuration(manualSubjectPlan.totalTargetMinutes * 60)}
                     </span>
                   )}
-                  {manualSubjectPlan.totalTargetMinutes > 0 &&
-                    manualSubjectPlan.totalTargetMinutes !== dailyGoalMinutes && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void saveDailyGoal(manualSubjectPlan.totalTargetMinutes);
-                          toast.success(
-                            `Daily goal matched to ${formatDuration(manualSubjectPlan.totalTargetMinutes * 60)}`
-                          );
-                        }}
-                        className="rounded-md border border-amber-400/35 bg-amber-500/12 px-2 py-0.5 text-[10px] font-semibold text-amber-200 transition hover:bg-amber-500/20"
-                      >
-                        Match goal
-                      </button>
-                    )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -3004,7 +3060,7 @@ const saveDailyGoal = useCallback(
                                     raw === ""
                                       ? 0
                                       : Math.min(23, Math.max(0, Number(raw) || 0));
-                                  setManualSubjectGoals(
+                                  applyUpdatedManualSubjectGoals(
                                     setManualSubjectGoalMinutes(
                                       currentUserId,
                                       subjectName,
@@ -3031,7 +3087,7 @@ const saveDailyGoal = useCallback(
                                     raw === ""
                                       ? 0
                                       : Math.min(59, Math.max(0, Number(raw) || 0));
-                                  setManualSubjectGoals(
+                                  applyUpdatedManualSubjectGoals(
                                     setManualSubjectGoalMinutes(
                                       currentUserId,
                                       subjectName,
@@ -3050,7 +3106,7 @@ const saveDailyGoal = useCallback(
                                 aria-label={`Clear ${subjectName} target`}
                                 onClick={() => {
                                   if (!currentUserId) return;
-                                  setManualSubjectGoals(
+                                  applyUpdatedManualSubjectGoals(
                                     setManualSubjectGoalMinutes(
                                       currentUserId,
                                       subjectName,
