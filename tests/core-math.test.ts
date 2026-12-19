@@ -61,6 +61,10 @@ import {
   computeManualSubjectGoalProgress,
   sanitizeManualSubjectGoals,
 } from "../src/lib/manual-subject-goals.ts";
+import {
+  SOUNDSCAPE_OPTIONS,
+  mapAmbientBackgroundToSoundscape,
+} from "../src/lib/focus-soundscapes.ts";
 import { computeExamReadinessScore } from "../src/lib/study-insights.ts";
 import {
   AUTO_PAUSE_UNATTENDED_MS,
@@ -1393,4 +1397,29 @@ test("manual-subject-goals sanitizes targets, computes progress, and sorts clean
   assert.equal(progress.items[1].progressPercent, 0);
   assert.equal(progress.items[2].progressPercent, 100);
   assert.equal(progress.items[2].isDoneToday, true);
+});
+
+test("focus-soundscapes includes all nature themes and maps ambient backgrounds accurately", () => {
+  const ids = new Set(SOUNDSCAPE_OPTIONS.map((o) => o.id));
+  for (const required of [
+    "off",
+    "rain",
+    "storm",
+    "wind",
+    "snow",
+    "brown",
+    "library",
+    "fireplace",
+  ]) {
+    assert.equal(ids.has(required as never), true, `Missing soundscape ${required}`);
+  }
+
+  assert.equal(mapAmbientBackgroundToSoundscape("rain"), "rain");
+  assert.equal(mapAmbientBackgroundToSoundscape("storm"), "storm");
+  assert.equal(mapAmbientBackgroundToSoundscape("wind"), "wind");
+  assert.equal(mapAmbientBackgroundToSoundscape("snow"), "snow");
+  assert.equal(mapAmbientBackgroundToSoundscape("fireflies"), "fireplace");
+  assert.equal(mapAmbientBackgroundToSoundscape("off"), "off");
+  assert.equal(mapAmbientBackgroundToSoundscape(null), "off");
+  assert.equal(mapAmbientBackgroundToSoundscape("unknown"), "off");
 });

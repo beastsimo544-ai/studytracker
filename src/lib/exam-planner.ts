@@ -67,6 +67,9 @@ function parseUtcDayNumber(dayKey: string): number {
   return Math.floor(Date.UTC(year, month - 1, day) / 86_400_000);
 }
 
+export const DAILY_GOAL_MODE_UPDATED_EVENT =
+  "studytracker-daily-goal-mode-updated";
+
 export function loadDailyGoalMode(userId: string): DailyGoalMode {
   if (typeof window === "undefined" || !userId) return "manual";
   try {
@@ -81,6 +84,11 @@ export function saveDailyGoalMode(userId: string, mode: DailyGoalMode): void {
   if (typeof window === "undefined" || !userId) return;
   try {
     localStorage.setItem(`studyDailyGoalMode_${userId}`, mode);
+    window.dispatchEvent(
+      new CustomEvent(DAILY_GOAL_MODE_UPDATED_EVENT, {
+        detail: { userId, mode },
+      })
+    );
     window.dispatchEvent(
       new CustomEvent("studytracker-local-pref-changed", {
         detail: { userId },

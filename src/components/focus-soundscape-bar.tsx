@@ -1,13 +1,21 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import {
+  AMBIENT_BACKGROUND_UPDATED_EVENT,
+  loadAmbientBackground,
+  type AmbientBackgroundId,
+} from "@/lib/ambient-background";
 import { trackFunnelEvent } from "@/lib/funnel-analytics";
 import {
   SOUNDSCAPE_OPTIONS,
   loadSavedSoundscapeMode,
+  loadSavedSoundscapeThemeSync,
   loadSavedSoundscapeVolume,
+  mapAmbientBackgroundToSoundscape,
   saveSoundscapeMode,
+  saveSoundscapeThemeSync,
   saveSoundscapeVolume,
   soundscapeEngine,
   type SoundscapeMode,
@@ -33,9 +41,34 @@ export default function FocusSoundscapeBar({
   showMixerToggle?: boolean;
 }) {
   const [mode, setMode] = useState<SoundscapeMode>("off");
-  const [volume, setVolume] = useState<number>(() => loadSavedSoundscapeVolume());
+  const [volume, setVolume] = useState<number>(() =>
+    loadSavedSoundscapeVolume()
+  );
+  const [themeSync, setThemeSync] = useState<boolean>(() =>
+    loadSavedSoundscapeThemeSync()
+  );
+  const [ambientBg, setAmbientBg] = useState<AmbientBackgroundId>(() =>
+    loadAmbientBackground()
+  );
   const [mixerOpen, setMixerOpen] = useState(false);
   const [mobileExpanded, setMobileExpanded] = useState(false);
+
+  const themeSyncRef = useRef(themeSync);
+  const modeRef = useRef(mode);
+  const volumeRef = useRef(volume);
+  const hasUserStartedAudioRef = useRef(false);
+
+  useEffect(() => {
+    themeSyncRef.current = themeSync;
+  }, [themeSync]);
+
+  useEffect(() => {
+    modeRef.current = mode;
+  }, [mode]);
+
+  useEffect(() => {
+    volumeRef.current = volume;
+  }, [volume]);
 
   useEffect(() => {
     const handleOtherStart = (event: Event) => {
@@ -45,16 +78,60 @@ export default function FocusSoundscapeBar({
         setMode("off");
       }
     };
+
+    const handleAmbientChange = (event: Event) => {
+      const detail = (event as CustomEvent<{ id?: AmbientBackgroundId }>).detail;
+      const nextBg = detail?.id ?? loadAmbientBackground();
+      setAmbientBg(nextBg);
+
+      if (
+        themeSyncRef.current &&
+        (modeRef.current !== "off" || hasUserStartedAudioRef.current)
+      ) {
+        const mapped = mapAmbientBackgroundToSoundscape(nextBg);
+        setMode(mapped);
+        saveSoundscapeMode(mapped);
+        if (mapped !== "off") {
+          window.dispatchEvent(
+            new CustomEvent(STOP_SOUNDSCAPE_EVENT, { detail: { source: "bar" } })
+          );
+        }
+        soundscapeEngine.setMode(mapped, volumeRef.current);
+      }
+    };
+
     window.addEventListener(STOP_SOUNDSCAPE_EVENT, handleOtherStart);
+    window.addEventListener(
+      AMBIENT_BACKGROUND_UPDATED_EVENT,
+      handleAmbientChange
+    );
     return () => {
       window.removeEventListener(STOP_SOUNDSCAPE_EVENT, handleOtherStart);
+      window.removeEventListener(
+        AMBIENT_BACKGROUND_UPDATED_EVENT,
+        handleAmbientChange
+      );
       soundscapeEngine.stop();
     };
   }, []);
 
-  const handleSelectMode = (nextMode: SoundscapeMode) => {
+  const handleSelectMode = (
+    nextMode: SoundscapeMode,
+    options?: { keepThemeSync?: boolean }
+  ) => {
     triggerHaptic("light");
-    const resolved = nextMode === mode && nextMode !== "off" ? "off" : nextMode;
+    const resolved =
+      nextMode === mode && nextMode !== "off" ? "off" : nextMode;
+
+    if (!options?.keepThemeSync) {
+      const mappedCurrent = mapAmbientBackgroundToSoundscape(ambientBg);
+      if (themeSync && (resolved === "off" || resolved !== mappedCurrent)) {
+        setThemeSync(false);
+        saveSoundscapeThemeSync(false);
+      }
+    }
+
+    hasUserStartedAudioRef.current = resolved !== "off";
     setMode(resolved);
     saveSoundscapeMode(resolved);
     if (resolved !== "off" && typeof window !== "undefined") {
@@ -66,6 +143,32 @@ export default function FocusSoundscapeBar({
     soundscapeEngine.setMode(resolved, volume);
   };
 
+  const handleToggleThemeSync = () => {
+    triggerHaptic("light");
+    const nextEnabled = !themeSync;
+    setThemeSync(nextEnabled);
+    saveSoundscapeThemeSync(nextEnabled);
+
+    if (nextEnabled) {
+      const currentBg = loadAmbientBackground();
+      setAmbientBg(currentBg);
+      const mapped = mapAmbientBackgroundToSoundscape(currentBg);
+      hasUserStartedAudioRef.current = true;
+      setMode(mapped);
+      saveSoundscapeMode(mapped);
+      if (mapped !== "off" && typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent(STOP_SOUNDSCAPE_EVENT, { detail: { source: "bar" } })
+        );
+        trackFunnelEvent(userId, "soundscape_started", {
+          mode: mapped,
+          theme_sync: true,
+        });
+      }
+      soundscapeEngine.setMode(mapped, volume);
+    }
+  };
+
   const handleVolumeChange = (nextVol: number) => {
     const clamped = Math.max(0, Math.min(1, nextVol));
     setVolume(clamped);
@@ -73,7 +176,12 @@ export default function FocusSoundscapeBar({
     soundscapeEngine.setVolume(clamped);
   };
 
+  const syncedMode = mapAmbientBackgroundToSoundscape(ambientBg);
+  const syncedOption = SOUNDSCAPE_OPTIONS.find((o) => o.id === syncedMode);
   const savedLast = loadSavedSoundscapeMode();
+  const resumeMode =
+    themeSync && syncedMode !== "off" ? syncedMode : savedLast;
+  const resumeOption = SOUNDSCAPE_OPTIONS.find((o) => o.id === resumeMode);
 
   const showChipsOnMobile = mobileExpanded || mode !== "off" || mixerOpen;
 
@@ -94,13 +202,31 @@ export default function FocusSoundscapeBar({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {mode === "off" && savedLast !== "off" && (
+          <button
+            type="button"
+            onClick={handleToggleThemeSync}
+            title="Automatically match Focus Audio to your background nature theme (Rain, Lightning, Wind, Snow, Fireflies)"
+            className={`inline-flex h-6 items-center gap-1 rounded-lg border px-2 text-[10px] font-semibold transition ${
+              themeSync
+                ? "border-sky-400/50 bg-sky-500/20 text-sky-200"
+                : "border-white/12 bg-[#09090b] text-white/60 hover:border-white/25 hover:text-white"
+            }`}
+          >
+            <span aria-hidden="true">🔗</span>
+            <span>{themeSync ? "Theme Sync On" : "Theme Sync"}</span>
+          </button>
+
+          {mode === "off" && resumeMode !== "off" && resumeOption && (
             <button
               type="button"
-              onClick={() => handleSelectMode(savedLast)}
+              onClick={() =>
+                handleSelectMode(resumeMode, { keepThemeSync: themeSync })
+              }
               className="rounded-lg border border-emerald-400/30 bg-emerald-500/12 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 transition hover:bg-emerald-500/20"
             >
-              Resume {SOUNDSCAPE_OPTIONS.find((o) => o.id === savedLast)?.label}
+              {themeSync && syncedMode !== "off"
+                ? `Resume ${resumeOption.label} Audio`
+                : `Resume ${resumeOption.label}`}
             </button>
           )}
           {mode !== "off" && (
@@ -142,6 +268,18 @@ export default function FocusSoundscapeBar({
           )}
         </div>
       </div>
+
+      {themeSync && syncedMode === "off" && (
+        <p className="mt-1.5 text-[10px] text-white/45">
+          Theme Sync is on — pick Rain, Lightning, Wind, Snow, or Fireflies in
+          your background theme to hear it automatically.
+        </p>
+      )}
+      {themeSync && syncedMode !== "off" && mode === syncedMode && syncedOption && (
+        <p className="mt-1.5 text-[10px] text-sky-300/80">
+          Synced to background theme · {syncedOption.emoji} {syncedOption.label}
+        </p>
+      )}
 
       <div
         className={`mt-2 flex-wrap gap-1.5 ${

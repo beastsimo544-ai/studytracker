@@ -32,14 +32,22 @@ import {
 import {
   computeExamDailyPlan,
   createEmptyTodayFocusOverrides,
+  DAILY_GOAL_MODE_UPDATED_EVENT,
   DEFAULT_EXAM_PLANNER_PREFS,
+  loadDailyGoalMode,
   loadExamPlannerPrefs,
   loadTodayFocusOverrides,
   toggleTodayPinnedSubject,
+  type DailyGoalMode,
   type ExamPlanInput,
   type ExamPlannerPrefs,
   type TodayFocusOverrides,
 } from "@/lib/exam-planner";
+import {
+  loadManualSubjectGoals,
+  MANUAL_SUBJECT_GOALS_UPDATED_EVENT,
+  type ManualSubjectGoalsMap,
+} from "@/lib/manual-subject-goals";
 import {
   isAndroidNative,
   startAndroidFocusBlocker,
@@ -561,6 +569,9 @@ export default function TimerPage() {
   const [examPlannerPrefs, setExamPlannerPrefs] = useState<ExamPlannerPrefs>(
     DEFAULT_EXAM_PLANNER_PREFS
   );
+  const [dailyGoalMode, setDailyGoalMode] = useState<DailyGoalMode>("manual");
+  const [manualSubjectGoals, setManualSubjectGoals] =
+    useState<ManualSubjectGoalsMap>({});
   const [todayFocusOverrides, setTodayFocusOverrides] =
     useState<TodayFocusOverrides>(() => createEmptyTodayFocusOverrides());
   const [isEditingTodayFocus, setIsEditingTodayFocus] = useState(false);
@@ -870,7 +881,8 @@ export default function TimerPage() {
   );
 
   const isExamRotationActive = Boolean(
-    examPlannerPrefs.maxSubjectsPerDay &&
+    dailyGoalMode === "exam_plan" &&
+      examPlannerPrefs.maxSubjectsPerDay &&
       examPlannerPrefs.maxSubjectsPerDay !== "all" &&
       examDailyPlan.todayItems.length > 0
   );
@@ -899,21 +911,26 @@ export default function TimerPage() {
 
   const matchingSubjectPlanItems = useMemo(
     () =>
-      selectedSubject
+      dailyGoalMode === "exam_plan" && selectedSubject
         ? examDailyPlan.todayItems.filter(
             (item) =>
               item.exam.subject === selectedSubject &&
               item.todayTargetMinutes > 0
           )
         : [],
-    [examDailyPlan, selectedSubject]
+    [dailyGoalMode, examDailyPlan, selectedSubject]
   );
 
   const activeSubjectPlanItem = matchingSubjectPlanItems[0] ?? null;
-  const subjectTargetMinutes = matchingSubjectPlanItems.reduce(
-    (sum, item) => sum + item.todayTargetMinutes,
-    0
-  );
+  const subjectTargetMinutes =
+    dailyGoalMode === "manual"
+      ? selectedSubject
+        ? Math.max(0, Math.round(manualSubjectGoals[selectedSubject] || 0))
+        : 0
+      : matchingSubjectPlanItems.reduce(
+          (sum, item) => sum + item.todayTargetMinutes,
+          0
+        );
   const hasSubjectGoal = subjectTargetMinutes > 0;
   const subjectGoalSeconds = hasSubjectGoal ? subjectTargetMinutes * 60 : 0;
   const subjectPriorSeconds = selectedSubject
@@ -1678,6 +1695,8 @@ export default function TimerPage() {
         setHasLoadedGoalData(true);
       }
 
+      setDailyGoalMode(loadDailyGoalMode(user.id));
+      setManualSubjectGoals(loadManualSubjectGoals(user.id));
       setExamPlannerPrefs(loadExamPlannerPrefs(user.id));
       setTodayFocusOverrides(loadTodayFocusOverrides(user.id));
 
@@ -2726,8 +2745,15 @@ export default function TimerPage() {
       const uid = currentUserIdRef.current;
       setBreakMap(loadDailyBreakMap(uid));
       if (uid) {
+        setDailyGoalMode(loadDailyGoalMode(uid));
+        setManualSubjectGoals(loadManualSubjectGoals(uid));
         setExamPlannerPrefs(loadExamPlannerPrefs(uid));
         setTodayFocusOverrides(loadTodayFocusOverrides(uid));
+        const rawGoal = readStoredString(`${DAILY_GOAL_CACHE_PREFIX}${uid}`);
+        const parsedGoal = rawGoal ? Number(rawGoal) : NaN;
+        if (Number.isFinite(parsedGoal) && parsedGoal > 0) {
+          setDailyGoalMinutes(parsedGoal);
+        }
       }
       const latestActiveBreak = loadActiveBreak(uid);
       if (!latestActiveBreak) {
@@ -2736,11 +2762,26 @@ export default function TimerPage() {
         setActiveBreakAutoResume(false);
       }
     };
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible") {
+        syncBreaks();
+      }
+    };
     window.addEventListener(BREAK_LOGS_UPDATED_EVENT, syncBreaks);
+    window.addEventListener(DAILY_GOAL_MODE_UPDATED_EVENT, syncBreaks);
+    window.addEventListener(MANUAL_SUBJECT_GOALS_UPDATED_EVENT, syncBreaks);
+    window.addEventListener("studytracker-daily-goal-updated", syncBreaks);
     window.addEventListener(CLOUD_PREFS_HYDRATED_EVENT, syncBreaks);
+    window.addEventListener("focus", handleVisibilityOrFocus);
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
     return () => {
       window.removeEventListener(BREAK_LOGS_UPDATED_EVENT, syncBreaks);
+      window.removeEventListener(DAILY_GOAL_MODE_UPDATED_EVENT, syncBreaks);
+      window.removeEventListener(MANUAL_SUBJECT_GOALS_UPDATED_EVENT, syncBreaks);
+      window.removeEventListener("studytracker-daily-goal-updated", syncBreaks);
       window.removeEventListener(CLOUD_PREFS_HYDRATED_EVENT, syncBreaks);
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
     };
   }, []);
 

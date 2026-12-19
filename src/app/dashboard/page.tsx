@@ -652,6 +652,14 @@ export default function Dashboard() {
         if (typeof resolvedProfile.daily_goal_minutes === "number") {
           resolvedDailyGoal = resolvedProfile.daily_goal_minutes;
           setDailyGoalMinutes(resolvedProfile.daily_goal_minutes);
+          try {
+            window.localStorage.setItem(
+              `${DAILY_GOAL_CACHE_PREFIX}${user.id}`,
+              String(resolvedProfile.daily_goal_minutes)
+            );
+          } catch {
+            // Ignore storage quota errors
+          }
         }
         setUsername(resolvedProfile.username ?? null);
         setAvatarUrl(resolvedProfile.avatar_url ?? null);
@@ -870,16 +878,41 @@ export default function Dashboard() {
     };
   }, []);
 
-  const saveDailyGoal = useCallback(
+const DAILY_GOAL_CACHE_PREFIX = "studytracker_daily_goal_cache_v1_";
+const DAILY_GOAL_UPDATED_EVENT = "studytracker-daily-goal-updated";
+
+const saveDailyGoal = useCallback(
     async (newGoalMinutes: number) => {
       const clamped = Math.max(5, Math.min(1440, Math.round(newGoalMinutes)));
       setDailyGoalMinutes(clamped);
+
+      const syncGoalCache = (uid: string) => {
+        if (typeof window === "undefined") return;
+        try {
+          window.localStorage.setItem(
+            `${DAILY_GOAL_CACHE_PREFIX}${uid}`,
+            String(clamped)
+          );
+          window.dispatchEvent(
+            new CustomEvent(DAILY_GOAL_UPDATED_EVENT, {
+              detail: { userId: uid, dailyGoalMinutes: clamped },
+            })
+          );
+        } catch {
+          // Ignore storage quota errors
+        }
+      };
+
+      if (currentUserId) {
+        syncGoalCache(currentUserId);
+      }
 
       const {
         data: { user },
       } = await supabase.auth.getUser();
 
       if (!user) return;
+      syncGoalCache(user.id);
 
       const { error } = await supabase
         .from("profiles")
@@ -892,7 +925,7 @@ export default function Dashboard() {
         toast.error("Could not save goal", error.message);
       }
     },
-    [toast]
+    [currentUserId, toast]
   );
 
   const isPro = billingProfile.isPro;
