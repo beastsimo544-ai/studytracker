@@ -131,6 +131,7 @@ import {
   syncUserCountryFromIp,
 } from "@/lib/country-sync";
 import {
+  canViewerSeeProfileStats,
   loadPrivacyPrefs,
   PRIVACY_PREFS_UPDATED_EVENT,
 } from "@/lib/privacy-prefs";
@@ -154,6 +155,7 @@ type TargetProfileRow = {
   study_field?: string | null;
   study_major?: string | null;
   notion_url?: string | null;
+  ghost_mode?: boolean | null;
 };
 
 type StudySession = {
@@ -306,6 +308,7 @@ function ProfilePageContent() {
 
     const resolveTargetRow = async (): Promise<TargetProfileRow | null> => {
       const selectAttempts = [
+        "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, profile_effect, profile_quote, unlocked_effects, plan, is_comped, premium_expires_at, country_code, now_playing, share_listening, study_field, study_major, notion_url, ghost_mode",
         "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, profile_effect, profile_quote, unlocked_effects, plan, is_comped, premium_expires_at, country_code, now_playing, share_listening, study_field, study_major, notion_url",
         "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, profile_effect, profile_quote, unlocked_effects, plan, is_comped, premium_expires_at, country_code, now_playing, share_listening",
         "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, profile_effect, profile_quote, unlocked_effects, plan, is_comped, premium_expires_at, country_code",
@@ -755,7 +758,13 @@ function ProfilePageContent() {
   }, [loadProfileData]);
 
   const isSelf = Boolean(viewerId && profile && profile.user_id === viewerId);
-  const canViewStats = isSelf || isFriend || isGroupMate || viewerIsAdmin;
+  const canViewStats = canViewerSeeProfileStats({
+    isSelf,
+    isFriend,
+    isGroupMate,
+    viewerIsAdmin,
+    targetGhostMode: profile?.ghost_mode,
+  });
 
   const [countryTick, setCountryTick] = useState(0);
   useEffect(() => {
@@ -934,6 +943,10 @@ function ProfilePageContent() {
           "share_listening" in row
             ? (row.share_listening ?? true)
             : (prev.share_listening ?? true);
+        const nextGhostMode =
+          "ghost_mode" in row
+            ? Boolean(row.ghost_mode)
+            : Boolean(prev.ghost_mode);
 
         const prevNpSig =
           prev.now_playing == null ? "" : JSON.stringify(prev.now_playing);
@@ -944,7 +957,8 @@ function ProfilePageContent() {
           (prev.studying_subject ?? null) === nextSubject &&
           (prev.studying_started_at ?? null) === nextStartedAt &&
           prevNpSig === nextNpSig &&
-          (prev.share_listening ?? true) === nextShare
+          (prev.share_listening ?? true) === nextShare &&
+          Boolean(prev.ghost_mode) === nextGhostMode
         ) {
           return prev;
         }
@@ -955,6 +969,7 @@ function ProfilePageContent() {
           studying_started_at: nextStartedAt,
           now_playing: nextNowPlaying,
           share_listening: nextShare,
+          ghost_mode: nextGhostMode,
         };
       });
     };
@@ -967,16 +982,26 @@ function ProfilePageContent() {
       refreshing = true;
       lastRefreshAt = nowMs;
       try {
-        const { data, error } = await supabase
+        const fullRes = await supabase
           .from("profiles")
           .select(
-            "studying_subject, studying_started_at, now_playing, share_listening"
+            "studying_subject, studying_started_at, now_playing, share_listening, ghost_mode"
           )
           .eq("user_id", targetUserId)
           .maybeSingle();
 
-        if (!error && data) {
-          patchLiveFields(data as Partial<TargetProfileRow>);
+        const res = fullRes.error
+          ? await supabase
+              .from("profiles")
+              .select(
+                "studying_subject, studying_started_at, now_playing, share_listening"
+              )
+              .eq("user_id", targetUserId)
+              .maybeSingle()
+          : fullRes;
+
+        if (!res.error && res.data) {
+          patchLiveFields(res.data as Partial<TargetProfileRow>);
         }
       } catch {
         // Ignore transient poll errors
@@ -1066,6 +1091,9 @@ function ProfilePageContent() {
   }, [isGifLightboxOpen]);
 
   const isStudyingNow = useMemo(() => {
+    if (!isSelf && Boolean(profile?.ghost_mode)) {
+      return false;
+    }
     if (!profile?.studying_subject || !profile?.studying_started_at) {
       return false;
     }
@@ -1074,7 +1102,7 @@ function ProfilePageContent() {
     return (
       nowMs - startedMs >= -60000 && nowMs - startedMs < MAX_LIVE_SESSION_MS
     );
-  }, [profile, nowMs]);
+  }, [isSelf, profile, nowMs]);
 
   const handleSendFriendRequest = async () => {
     if (!viewerId || !profile || isMutatingRelation) return;
@@ -2402,13 +2430,29 @@ function ProfilePageContent() {
         ) : (
           <div className="flex h-full flex-col items-center justify-center rounded-2xl border border-white/[0.08] bg-[#111113] p-8 text-center">
             <h2 className="text-base font-semibold text-white">
-              Private Study Analytics
+              {profile.ghost_mode
+                ? "👻 Private Study Analytics"
+                : "Private Study Analytics"}
             </h2>
             <p className="mt-1.5 max-w-md text-xs text-white/55 sm:text-sm">
-              Add <span className="font-mono text-white/85">@{displayName}</span>{" "}
-              as a friend (or join the same study group) to view their study
-              totals, distractions, upcoming exams, weekly chart, calendar, and
-              consistency heatmap.
+              {profile.ghost_mode ? (
+                <>
+                  <span className="font-mono text-white/85">
+                    @{displayName}
+                  </span>{" "}
+                  keeps their study hours private.
+                </>
+              ) : (
+                <>
+                  Add{" "}
+                  <span className="font-mono text-white/85">
+                    @{displayName}
+                  </span>{" "}
+                  as a friend (or join the same study group) to view their study
+                  totals, distractions, upcoming exams, weekly chart, calendar,
+                  and consistency heatmap.
+                </>
+              )}
             </p>
           </div>
         )}

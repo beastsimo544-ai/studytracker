@@ -97,6 +97,7 @@ import {
   loadPrivacyPrefs,
   PRIVACY_PREFS_UPDATED_EVENT,
   savePrivacyPrefs,
+  syncGhostModeSetting,
   type PrivacyPrefs,
 } from "@/lib/privacy-prefs";
 import {
@@ -232,6 +233,8 @@ export default function SettingsPage() {
   const [privacyPrefs, setPrivacyPrefs] = useState<PrivacyPrefs>(
     DEFAULT_PRIVACY_PREFS
   );
+  const [showAdvancedPrivacy, setShowAdvancedPrivacy] = useState(false);
+  const [isSavingGhostMode, setIsSavingGhostMode] = useState(false);
   const [isSyncingCloudPrefs, setIsSyncingCloudPrefs] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [isPro, setIsPro] = useState(false);
@@ -415,7 +418,11 @@ export default function SettingsPage() {
       setUserId(user.id);
       setEmail(user.email ?? "");
       setPendingNewEmail(user.new_email ?? null);
-      setPrivacyPrefs(loadPrivacyPrefs(user.id));
+      const localPrivacy = loadPrivacyPrefs(user.id);
+      setPrivacyPrefs(localPrivacy);
+      if (localPrivacy.ghostMode) {
+        setShowAdvancedPrivacy(true);
+      }
 
       if (redirectErr) {
         setEmailMessageTone("error");
@@ -456,7 +463,7 @@ export default function SettingsPage() {
         supabase
           .from("profiles")
           .select(
-            "username, avatar_url, profile_effect, profile_quote, is_public_profile, share_listening"
+            "username, avatar_url, profile_effect, profile_quote, is_public_profile, share_listening, ghost_mode"
           )
           .eq("user_id", user.id)
           .maybeSingle(),
@@ -471,6 +478,7 @@ export default function SettingsPage() {
           profile_quote?: string | null;
           is_public_profile?: boolean | null;
           share_listening?: boolean | null;
+          ghost_mode?: boolean | null;
         } | null;
         error: { message: string } | null;
       } = initialProfileRes as {
@@ -481,9 +489,23 @@ export default function SettingsPage() {
           profile_quote?: string | null;
           is_public_profile?: boolean | null;
           share_listening?: boolean | null;
+          ghost_mode?: boolean | null;
         } | null;
         error: { message: string } | null;
       };
+
+      if (
+        fullRes.error &&
+        fullRes.error.message.includes("ghost_mode")
+      ) {
+        fullRes = (await supabase
+          .from("profiles")
+          .select(
+            "username, avatar_url, profile_effect, profile_quote, is_public_profile, share_listening"
+          )
+          .eq("user_id", user.id)
+          .maybeSingle()) as typeof fullRes;
+      }
 
       if (
         fullRes.error &&
@@ -582,6 +604,17 @@ export default function SettingsPage() {
             : loadLocalShareListening(user.id);
         setShareListening(resolvedShareListening);
         saveLocalShareListening(user.id, resolvedShareListening);
+        if (typeof fullRes.data.ghost_mode === "boolean") {
+          const syncedPrivacy = {
+            ...loadPrivacyPrefs(user.id),
+            ghostMode: fullRes.data.ghost_mode,
+          };
+          setPrivacyPrefs(syncedPrivacy);
+          savePrivacyPrefs(user.id, syncedPrivacy);
+          if (fullRes.data.ghost_mode) {
+            setShowAdvancedPrivacy(true);
+          }
+        }
       } else {
         setShareListening(loadLocalShareListening(user.id));
       }
@@ -1211,8 +1244,46 @@ export default function SettingsPage() {
     }
   };
 
+  const handleToggleGhostMode = async () => {
+    if (!userId || isSavingGhostMode) return;
+    triggerHaptic("light");
+    const nextEnabled = !privacyPrefs.ghostMode;
+    setIsSavingGhostMode(true);
+    setPrivacyPrefs((prev) => ({ ...prev, ghostMode: nextEnabled }));
+    if (nextEnabled) {
+      setShowAdvancedPrivacy(true);
+    }
+
+    const res = await syncGhostModeSetting(userId, nextEnabled);
+    setIsSavingGhostMode(false);
+
+    if (res.schemaMissing) {
+      toast.info(
+        nextEnabled ? "Ghost Mode enabled locally" : "Ghost Mode disabled",
+        "Run supabase/migrations/20261219_ghost_mode.sql in Supabase SQL Editor to hide hours server-side too."
+      );
+      return;
+    }
+
+    if (!res.ok) {
+      toast.error("Could not sync Ghost Mode", res.error || "Please try again.");
+      return;
+    }
+
+    toast.success(
+      nextEnabled ? "Ghost Mode enabled" : "Ghost Mode disabled",
+      nextEnabled
+        ? "You are hidden from live studying and your study hours are only visible to you."
+        : "Your live status and study hours are visible again."
+    );
+  };
+
   const handleTogglePrivacyPref = (key: keyof PrivacyPrefs) => {
     if (!userId) return;
+    if (key === "ghostMode") {
+      void handleToggleGhostMode();
+      return;
+    }
     triggerHaptic("light");
     const next: PrivacyPrefs = {
       ...privacyPrefs,
@@ -3023,6 +3094,46 @@ export default function SettingsPage() {
               </div>
             );
           })}
+        </div>
+
+        {/* ADVANCED PRIVACY (collapsed by default to keep Ghost Mode discreet) */}
+        <div className="mt-2.5">
+          <button
+            type="button"
+            onClick={() => setShowAdvancedPrivacy((prev) => !prev)}
+            aria-expanded={showAdvancedPrivacy}
+            className="inline-flex items-center gap-1.5 px-1 py-1 text-[11px] font-medium text-white/35 transition hover:text-white/65"
+          >
+            <span>{showAdvancedPrivacy ? "▾" : "▸"}</span>
+            <span>Advanced Privacy</span>
+          </button>
+
+          {showAdvancedPrivacy && (
+            <div className="mt-2 flex items-center justify-between gap-3 rounded-xl border border-white/[0.07] bg-[#09090b] px-3.5 py-2.5">
+              <div className="min-w-0">
+                <p className="truncate text-xs font-semibold text-white">
+                  👻 Ghost Mode
+                </p>
+                <p className="mt-0.5 text-[11px] leading-snug text-white/45">
+                  Hide your live studying status and keep your study hours visible only to you.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={privacyPrefs.ghostMode}
+                disabled={isSavingGhostMode}
+                onClick={() => void handleToggleGhostMode()}
+                className={`h-7 min-w-[46px] shrink-0 rounded-full px-2.5 text-[11px] font-semibold transition disabled:opacity-60 ${
+                  privacyPrefs.ghostMode
+                    ? "bg-emerald-400 text-black"
+                    : "border border-white/15 bg-[#111113] text-white/55"
+                }`}
+              >
+                {privacyPrefs.ghostMode ? "On" : "Off"}
+              </button>
+            </div>
+          )}
         </div>
 
         {/* COURSE & PINNED NOTION STUDY HUB */}

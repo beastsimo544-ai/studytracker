@@ -65,6 +65,12 @@ import {
   SOUNDSCAPE_OPTIONS,
   mapAmbientBackgroundToSoundscape,
 } from "../src/lib/focus-soundscapes.ts";
+import {
+  canViewerSeeProfileStats,
+  DEFAULT_PRIVACY_PREFS,
+  normalizePrivacyPrefs,
+  shouldBroadcastLiveStudyStatus,
+} from "../src/lib/privacy-prefs-math.ts";
 import { computeExamReadinessScore } from "../src/lib/study-insights.ts";
 import {
   AUTO_PAUSE_UNATTENDED_MS,
@@ -1422,4 +1428,81 @@ test("focus-soundscapes includes all nature themes and maps ambient backgrounds 
   assert.equal(mapAmbientBackgroundToSoundscape("off"), "off");
   assert.equal(mapAmbientBackgroundToSoundscape(null), "off");
   assert.equal(mapAmbientBackgroundToSoundscape("unknown"), "off");
+});
+
+test("privacy-prefs-math normalizes ghostMode and enforces visibility rules", () => {
+  assert.equal(DEFAULT_PRIVACY_PREFS.ghostMode, false);
+
+  const normalizedDefault = normalizePrivacyPrefs({});
+  assert.deepEqual(normalizedDefault, DEFAULT_PRIVACY_PREFS);
+
+  const normalizedGhost = normalizePrivacyPrefs({
+    showOnGlobalLive: false,
+    ghostMode: true,
+  });
+  assert.equal(normalizedGhost.showOnGlobalLive, false);
+  assert.equal(normalizedGhost.showOnGlobalLeaderboard, true);
+  assert.equal(normalizedGhost.ghostMode, true);
+
+  assert.equal(shouldBroadcastLiveStudyStatus({ ghostMode: false }), true);
+  assert.equal(shouldBroadcastLiveStudyStatus({ ghostMode: true }), false);
+  assert.equal(shouldBroadcastLiveStudyStatus(null), true);
+
+  // Self can always see own stats even in ghost mode
+  assert.equal(
+    canViewerSeeProfileStats({
+      isSelf: true,
+      isFriend: false,
+      isGroupMate: false,
+      viewerIsAdmin: false,
+      targetGhostMode: true,
+    }),
+    true
+  );
+
+  // Friends and groupmates are blocked when target is in ghost mode
+  assert.equal(
+    canViewerSeeProfileStats({
+      isSelf: false,
+      isFriend: true,
+      isGroupMate: true,
+      viewerIsAdmin: false,
+      targetGhostMode: true,
+    }),
+    false
+  );
+
+  // Admin keeps access even when target is in ghost mode
+  assert.equal(
+    canViewerSeeProfileStats({
+      isSelf: false,
+      isFriend: false,
+      isGroupMate: false,
+      viewerIsAdmin: true,
+      targetGhostMode: true,
+    }),
+    true
+  );
+
+  // Normal non-ghost friend/groupmate visibility still works
+  assert.equal(
+    canViewerSeeProfileStats({
+      isSelf: false,
+      isFriend: true,
+      isGroupMate: false,
+      viewerIsAdmin: false,
+      targetGhostMode: false,
+    }),
+    true
+  );
+  assert.equal(
+    canViewerSeeProfileStats({
+      isSelf: false,
+      isFriend: false,
+      isGroupMate: false,
+      viewerIsAdmin: false,
+      targetGhostMode: false,
+    }),
+    false
+  );
 });

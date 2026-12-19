@@ -105,6 +105,7 @@ import { getFastSessionUser, supabase } from "@/lib/supabase";
 import { markSocialVisited } from "@/lib/app-guide";
 import { NOW_PLAYING_UPDATED_EVENT } from "@/lib/now-playing";
 import { resolveVisibleNowPlaying } from "@/lib/now-playing-math";
+import { loadPrivacyPrefs } from "@/lib/privacy-prefs";
 
 type ProfileRow = {
   user_id: string;
@@ -121,6 +122,7 @@ type ProfileRow = {
   premium_expires_at?: string | null;
   now_playing?: unknown;
   share_listening?: boolean | null;
+  ghost_mode?: boolean | null;
 };
 
 type FriendshipRow = {
@@ -173,6 +175,7 @@ type ProfileMeta = {
   isPro?: boolean;
   nowPlaying?: unknown;
   shareListening?: boolean | null;
+  ghostMode?: boolean;
 };
 
 type LeaderboardEntry = {
@@ -354,7 +357,10 @@ function buildLeaderboardEntries(
   currentTimestamp: number
 ): LeaderboardEntry[] {
   const { todayStart, weekStart } = getTimeBoundaries();
-  const uniqueIds = Array.from(new Set(memberIds));
+  const uniqueIds = Array.from(new Set(memberIds)).filter(
+    (memberId) =>
+      memberId === currentUserId || profileLookup[memberId]?.ghostMode !== true
+  );
   const dailyRankStatsByUser = computeDailyRankStats(uniqueIds, allSessions);
   const sessionsByUser = new Map<string, SessionRow[]>();
   for (const s of allSessions) {
@@ -1062,19 +1068,28 @@ export default function FriendsPage() {
         new Set([...friendshipOtherIds, ...groupMemberIds])
       ).filter((id) => id !== userId);
 
+      const myGhostMode = loadPrivacyPrefs(userId).ghostMode;
       const localActiveBreak = loadActiveBreak(userId);
       const encodedLocalBreak = localActiveBreak
         ? LIVE_BREAK_STATUS_TOKEN
         : null;
-      const effectiveMySubject =
-        myProfile?.studying_subject ?? encodedLocalBreak;
-      const effectiveMyStartedAt = myProfile?.studying_subject
-        ? (myProfile?.studying_started_at ?? null)
-        : localActiveBreak
-          ? new Date(localActiveBreak.startedAtMs).toISOString()
-          : null;
+      const effectiveMySubject = myGhostMode
+        ? null
+        : (myProfile?.studying_subject ?? encodedLocalBreak);
+      const effectiveMyStartedAt = myGhostMode
+        ? null
+        : myProfile?.studying_subject
+          ? (myProfile?.studying_started_at ?? null)
+          : localActiveBreak
+            ? new Date(localActiveBreak.startedAtMs).toISOString()
+            : null;
 
-      if (!myProfile?.studying_subject && localActiveBreak && encodedLocalBreak) {
+      if (
+        !myGhostMode &&
+        !myProfile?.studying_subject &&
+        localActiveBreak &&
+        encodedLocalBreak
+      ) {
         void supabase
           .from("profiles")
           .update({
@@ -1110,6 +1125,17 @@ export default function FriendsPage() {
 
       const fetchRelatedProfiles = async (): Promise<ProfileRow[]> => {
         if (otherUserIds.length === 0) return [];
+        const ghostRelatedRes = await supabase
+          .from("profiles")
+          .select(
+            "user_id, username, avatar_url, studying_subject, studying_started_at, champion_quote, profile_effect, plan, is_comped, premium_expires_at, country_code, now_playing, share_listening, ghost_mode"
+          )
+          .in("user_id", otherUserIds);
+
+        if (!ghostRelatedRes.error) {
+          return (ghostRelatedRes.data || []) as ProfileRow[];
+        }
+
         const listeningRelatedRes = await supabase
           .from("profiles")
           .select(
@@ -1260,6 +1286,7 @@ export default function FriendsPage() {
           isPro: isProfileRowPro(p),
           nowPlaying: p.now_playing ?? null,
           shareListening: p.share_listening ?? true,
+          ghostMode: Boolean(p.ghost_mode),
         };
       });
 

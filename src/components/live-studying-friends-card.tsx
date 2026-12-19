@@ -127,6 +127,7 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
   const [hasLoadedGlobal, setHasLoadedGlobal] = useState(false);
   const [showAllGlobal, setShowAllGlobal] = useState(false);
   const [showSelfOnGlobalLive, setShowSelfOnGlobalLive] = useState(true);
+  const [ghostModeEnabled, setGhostModeEnabled] = useState(false);
   const [isRefreshingManual, setIsRefreshingManual] = useState(false);
   const [nowMs, setNowMs] = useState(0);
   const effectsDisabled = useEffectsDisabled();
@@ -134,7 +135,9 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
   useEffect(() => {
     if (!userId || typeof window === "undefined") return;
     const syncPrivacy = () => {
-      setShowSelfOnGlobalLive(loadPrivacyPrefs(userId).showOnGlobalLive);
+      const prefs = loadPrivacyPrefs(userId);
+      setShowSelfOnGlobalLive(prefs.showOnGlobalLive);
+      setGhostModeEnabled(Boolean(prefs.ghostMode));
     };
     const t = window.setTimeout(syncPrivacy, 0);
     window.addEventListener(PRIVACY_PREFS_UPDATED_EVENT, syncPrivacy);
@@ -759,10 +762,15 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
   }, [userId, scope, friendIdsKey, loadLiveFriends]);
 
   const displayedUsers = useMemo(() => {
-    if (scope !== "global") return liveFriends;
-    if (showSelfOnGlobalLive || !userId) return liveGlobal;
+    if (scope !== "global") {
+      if (!ghostModeEnabled || !userId) return liveFriends;
+      return liveFriends.filter((item) => item.userId !== userId);
+    }
+    if (!userId || (showSelfOnGlobalLive && !ghostModeEnabled)) {
+      return liveGlobal;
+    }
     return liveGlobal.filter((item) => item.userId !== userId);
-  }, [liveFriends, liveGlobal, scope, showSelfOnGlobalLive, userId]);
+  }, [ghostModeEnabled, liveFriends, liveGlobal, scope, showSelfOnGlobalLive, userId]);
 
   useEffect(() => {
     if (displayedUsers.length === 0) return;

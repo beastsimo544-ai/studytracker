@@ -76,6 +76,11 @@ import {
   type DailyBreakMap,
 } from "@/lib/break-tracker";
 import { CLOUD_PREFS_HYDRATED_EVENT } from "@/lib/cloud-prefs-sync";
+import {
+  loadPrivacyPrefs,
+  PRIVACY_PREFS_UPDATED_EVENT,
+  shouldBroadcastLiveStudyStatus,
+} from "@/lib/privacy-prefs";
 import { setLiveTabFavicon } from "@/lib/live-tab-indicator";
 import {
   EXAM_SYLLABUS_UPDATED_EVENT,
@@ -1090,7 +1095,13 @@ export default function TimerPage() {
 
         if (!user) return;
 
-        if (activeSubject && !isLiveBreakStatus(activeSubject)) {
+        const effectiveSubject = shouldBroadcastLiveStudyStatus(
+          loadPrivacyPrefs(user.id)
+        )
+          ? activeSubject
+          : null;
+
+        if (effectiveSubject && !isLiveBreakStatus(effectiveSubject)) {
           markStudyStartedToday(user.id);
         }
 
@@ -1101,9 +1112,9 @@ export default function TimerPage() {
         await supabase
           .from("profiles")
           .update({
-            studying_subject: activeSubject,
+            studying_subject: effectiveSubject,
             studying_started_at:
-              activeSubject && sessionStartMs
+              effectiveSubject && sessionStartMs
                 ? new Date(sessionStartMs).toISOString()
                 : null,
           })
@@ -1124,6 +1135,30 @@ export default function TimerPage() {
     },
     []
   );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleGhostModeSync = () => {
+      void getFastSessionUser().then((user) => {
+        if (!user) return;
+        if (!shouldBroadcastLiveStudyStatus(loadPrivacyPrefs(user.id))) {
+          void broadcastLiveStatus(null);
+        }
+      });
+    };
+    window.addEventListener(PRIVACY_PREFS_UPDATED_EVENT, handleGhostModeSync);
+    window.addEventListener(CLOUD_PREFS_HYDRATED_EVENT, handleGhostModeSync);
+    return () => {
+      window.removeEventListener(
+        PRIVACY_PREFS_UPDATED_EVENT,
+        handleGhostModeSync
+      );
+      window.removeEventListener(
+        CLOUD_PREFS_HYDRATED_EVENT,
+        handleGhostModeSync
+      );
+    };
+  }, [broadcastLiveStatus]);
 
   // Keep screen awake while running
   useEffect(() => {
