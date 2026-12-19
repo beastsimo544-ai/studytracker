@@ -12,7 +12,7 @@ export interface AppVersionManifest {
 }
 
 export const PLAY_STORE_URL =
-  "https://play.google.com/store/apps/details?id=com.studytracker.app";
+  "https://play.google.com/store/apps/details?id=com.studytracker.mohamed.app";
 
 export const IS_PLAY_STORE_BUILD =
   process.env.NEXT_PUBLIC_PLAY_STORE_BUILD === "true";

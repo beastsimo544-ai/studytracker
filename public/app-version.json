@@ -1,8 +1,8 @@
 {
-  "version": "2.2.30",
-  "buildCode": 66,
+  "version": "2.2.31",
+  "buildCode": 67,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Updated StudyTracker app icon & splash screen with the new glowing emerald stopwatch design for Google Play Console release.",
-  "releasedAt": "2026-12-18T17:00:00Z"
+  "notes": "Added Course Hub & Shared Notion/PDF Resource Vault, 10 hard achievements & animated nameplates, manual per-subject daily goals with auto-sync, symmetric profile Bento stats, and theme-synced nature Focus Audio.",
+  "releasedAt": "2026-12-19T10:40:00Z"
 }

@@ -176,6 +176,7 @@ const DISTRACTING_KEYWORDS = [
 const STUDY_KEYWORDS = [
   "studyingtracker",
   "studytracker",
+  "com.studytracker.mohamed.app",
   "com.studytracker.app",
   "notion",
   "docs.google",
