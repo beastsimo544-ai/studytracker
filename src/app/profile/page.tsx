@@ -51,6 +51,7 @@ import NameplateEffect, {
 import NowPlayingPill from "@/components/now-playing-pill";
 import UserAvatar from "@/components/user-avatar";
 import {
+  getNameplateEffectForAchievement,
   loadLocalNameplatePref,
   loadLocalResolvedNameplate,
   NAMEPLATE_EFFECT_UPDATED_EVENT,
@@ -1457,15 +1458,35 @@ function ProfilePageContent() {
     }
 
     const validSessionsCount = sessions.filter((s) => s.duration > 0).length;
-    const totalSecs = sessions.reduce((sum, s) => sum + s.duration, 0);
+    const totalSecs = sessions.reduce(
+      (sum, s) => sum + (s.duration > 0 ? s.duration : 0),
+      0
+    );
+    const longestSessionSeconds = sessions.reduce(
+      (max, s) => (s.duration > max ? s.duration : max),
+      0
+    );
     const avgSessionSeconds =
       validSessionsCount > 0 ? Math.round(totalSecs / validSessionsCount) : 0;
+
+    const distinctSubjectsCount = Object.keys(subjectTotals).length;
+    const topSubjects = Object.entries(subjectTotals)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([subject, seconds]) => ({
+        subject,
+        seconds,
+        color: resolveSubjectColor(subject, colorBySubject),
+        sharePct: totalSecs > 0 ? Math.round((seconds / totalSecs) * 100) : 0,
+      }));
 
     return {
       todaySeconds,
       weekSeconds,
       monthSeconds,
       dailyAverageSeconds,
+      totalAllTimeSeconds: totalSecs,
+      longestSessionSeconds,
       studiedDaysThisWeekCount: studiedDaysThisWeek,
       currentStreak,
       longestStreak,
@@ -1477,6 +1498,8 @@ function ProfilePageContent() {
       peakFocusHour,
       subjectTotals,
       todaySubjectTotals,
+      distinctSubjectsCount,
+      topSubjects,
       weekData,
       maxDaySeconds,
     };
@@ -1604,16 +1627,126 @@ function ProfilePageContent() {
       ? Math.min((statsSnapshot.todaySeconds / dailyGoalSeconds) * 100, 100)
       : 0;
 
-  const overviewStats: Array<{ label: string; value: string; sub?: string }> = [
-    { label: "Today", value: formatDuration(statsSnapshot.todaySeconds) },
-    { label: "This week", value: formatDuration(statsSnapshot.weekSeconds) },
-    { label: "This month", value: formatDuration(statsSnapshot.monthSeconds) },
+  const kpiTiles: Array<{
+    label: string;
+    value: string;
+    sub: string;
+    subClass?: string;
+  }> = [
+    {
+      label: "Today",
+      value: formatDuration(statsSnapshot.todaySeconds),
+      sub: `${Math.round(dailyGoalProgress)}% of goal`,
+      subClass: dailyGoalProgress >= 100 ? "text-emerald-300" : undefined,
+    },
+    {
+      label: "This week",
+      value: formatDuration(statsSnapshot.weekSeconds),
+      sub: `${statsSnapshot.studiedDaysThisWeekCount}/7 days active`,
+    },
+    {
+      label: "This month",
+      value: formatDuration(statsSnapshot.monthSeconds),
+      sub: "Current month",
+    },
     {
       label: "Daily avg",
       value: formatDuration(statsSnapshot.dailyAverageSeconds),
       sub: "Last 7 days",
     },
+    {
+      label: "All-time total",
+      value: formatDuration(statsSnapshot.totalAllTimeSeconds),
+      sub: `${sessions.length} ${sessions.length === 1 ? "session" : "sessions"}`,
+    },
+    {
+      label: "Current streak",
+      value: `${statsSnapshot.currentStreak}d 🔥`,
+      sub: `${statsSnapshot.studiedDaysThisWeekCount}/7 this week`,
+    },
+    {
+      label: "Longest streak",
+      value: `${statsSnapshot.longestStreak} ${statsSnapshot.longestStreak === 1 ? "day" : "days"}`,
+      sub:
+        statsSnapshot.currentStreak > 0 &&
+        statsSnapshot.currentStreak >= statsSnapshot.longestStreak
+          ? "New record! 🏆"
+          : "Personal best",
+      subClass:
+        statsSnapshot.currentStreak > 0 &&
+        statsSnapshot.currentStreak >= statsSnapshot.longestStreak
+          ? "font-medium text-emerald-300"
+          : undefined,
+    },
+    {
+      label: "Best day",
+      value: statsSnapshot.bestDay
+        ? formatDuration(statsSnapshot.bestDay.seconds)
+        : "—",
+      sub: statsSnapshot.bestDay
+        ? statsSnapshot.bestDay.dateLabel
+        : "No sessions yet",
+    },
+    {
+      label: "Days studied",
+      value: `${statsSnapshot.totalDaysStudied} ${statsSnapshot.totalDaysStudied === 1 ? "day" : "days"}`,
+      sub:
+        sessions.length > 0
+          ? `${formatDuration(statsSnapshot.avgSessionSeconds)} avg session`
+          : "Start studying",
+    },
+    {
+      label: "Longest session",
+      value:
+        statsSnapshot.longestSessionSeconds > 0
+          ? formatDuration(statsSnapshot.longestSessionSeconds)
+          : "—",
+      sub: "Deepest block",
+    },
+    {
+      label: "Goal hit rate",
+      value: `${statsSnapshot.goalHitsLast7}/7 days`,
+      sub:
+        statsSnapshot.goalHitsLast7 === 7
+          ? "Perfect week! 🎯"
+          : `${statsSnapshot.goalHitRatePct}% · last 7d`,
+      subClass:
+        statsSnapshot.goalHitsLast7 >= 5
+          ? "font-medium text-emerald-300"
+          : statsSnapshot.goalHitsLast7 >= 3
+            ? "font-medium text-amber-300"
+            : undefined,
+    },
+    {
+      label: "Peak focus hour",
+      value: statsSnapshot.peakFocusHour
+        ? statsSnapshot.peakFocusHour.hourLabel
+        : "—",
+      sub: statsSnapshot.peakFocusHour
+        ? statsSnapshot.peakFocusHour.chronotype
+        : "No sessions yet",
+      subClass: statsSnapshot.peakFocusHour ? "text-white/55" : undefined,
+    },
   ];
+
+  const difficultyRank = (d?: string) =>
+    d === "mythic" ? 3 : d === "hard" ? 2 : 1;
+  const showcasedBadges = achievements
+    .filter((a) => a.unlocked)
+    .slice()
+    .sort(
+      (a, b) => difficultyRank(b.difficulty) - difficultyRank(a.difficulty)
+    )
+    .slice(0, 6);
+  const nextHardAchievement =
+    achievements.find(
+      (a) =>
+        !a.unlocked && (a.difficulty === "hard" || a.difficulty === "mythic")
+    ) ?? null;
+  const nextHardNameplate = nextHardAchievement
+    ? getNameplateEffectForAchievement(nextHardAchievement.id)
+    : null;
+  const maxTopSubjectSeconds = statsSnapshot.topSubjects[0]?.seconds || 1;
 
   const visibleProfileNowPlaying = resolveVisibleNowPlaying(
     profile.now_playing,
@@ -2097,143 +2230,172 @@ function ProfilePageContent() {
           </div>
         </div>
 
-        {/* RIGHT COLUMN: OVERVIEW & CONSISTENCY BENTO OR PRIVATE LOCKED STATE */}
+        {/* RIGHT COLUMN: SYMMETRIC 3x4 KPI GRID + TOP SUBJECTS & TROPHY SHELF */}
         {canViewStats ? (
           <div className="flex min-w-0 flex-col gap-3 sm:gap-3.5">
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-3.5">
-              {overviewStats.map((stat) => (
+              {kpiTiles.map((stat) => (
                 <article
                   key={stat.label}
-                  className="min-w-0 rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-5"
+                  className="flex min-w-0 flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 sm:p-4"
                 >
-                  <p className="truncate text-xs font-medium text-white/50">
-                    {stat.label}
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-medium text-white/50">
+                      {stat.label}
+                    </p>
+                    <p className="mt-1.5 truncate text-lg font-bold tracking-tight tabular-nums sm:text-xl">
+                      {stat.value}
+                    </p>
+                  </div>
+                  <p
+                    className={`mt-1.5 truncate text-[11px] tabular-nums ${
+                      stat.subClass ?? "text-white/40"
+                    }`}
+                  >
+                    {stat.sub}
                   </p>
-                  <p className="mt-2 text-xl font-bold tracking-tight tabular-nums sm:text-2xl">
-                    {stat.value}
-                  </p>
-                  {stat.sub && (
-                    <p className="mt-1 text-[11px] text-white/40">{stat.sub}</p>
-                  )}
                 </article>
               ))}
             </div>
 
-            <div className="grid flex-1 grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-3.5">
-              <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 sm:p-4">
-                <div className="min-w-0">
-                  <p className="truncate text-xs font-medium text-white/50">
-                    Current streak
-                  </p>
-                  <p className="mt-1.5 text-xl font-bold tracking-tight tabular-nums sm:text-2xl">
-                    {statsSnapshot.currentStreak}d 🔥
-                  </p>
+            <div className="grid flex-1 grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-3.5">
+              {/* Top Subjects Mastery Card */}
+              <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-5">
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-white/60">
+                      Top Subjects
+                    </h3>
+                    <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-white/55 tabular-nums">
+                      {statsSnapshot.distinctSubjectsCount}{" "}
+                      {statsSnapshot.distinctSubjectsCount === 1
+                        ? "subject"
+                        : "subjects"}
+                    </span>
+                  </div>
+
+                  {statsSnapshot.topSubjects.length > 0 ? (
+                    <div className="mt-3 space-y-2.5">
+                      {statsSnapshot.topSubjects.map((item) => (
+                        <div key={item.subject} className="min-w-0">
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span
+                                aria-hidden="true"
+                                className="h-2 w-2 shrink-0 rounded-full"
+                                style={{ backgroundColor: item.color }}
+                              />
+                              <span className="truncate font-medium text-white/90">
+                                {item.subject}
+                              </span>
+                            </div>
+                            <span className="shrink-0 font-mono text-[11px] text-white/60 tabular-nums">
+                              {formatDuration(item.seconds)} · {item.sharePct}%
+                            </span>
+                          </div>
+                          <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/[0.07]">
+                            <div
+                              className="h-full rounded-full transition-all"
+                              style={{
+                                width: `${Math.max(6, Math.round((item.seconds / maxTopSubjectSeconds) * 100))}%`,
+                                backgroundColor: item.color,
+                              }}
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="mt-4 text-xs text-white/45">
+                      Complete sessions to see your top subjects.
+                    </p>
+                  )}
                 </div>
-                <p className="mt-1.5 truncate text-[11px] text-white/40 tabular-nums">
-                  {statsSnapshot.studiedDaysThisWeekCount}/7 days this week
-                </p>
               </div>
 
-              <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 sm:p-4">
-                <div className="min-w-0">
-                  <p className="truncate text-xs font-medium text-white/50">
-                    Longest streak
-                  </p>
-                  <p className="mt-1.5 text-xl font-bold tracking-tight tabular-nums sm:text-2xl">
-                    {statsSnapshot.longestStreak}{" "}
-                    {statsSnapshot.longestStreak === 1 ? "day" : "days"}
-                  </p>
-                </div>
-                <p
-                  className={`mt-1.5 truncate text-[11px] font-medium ${
-                    statsSnapshot.currentStreak > 0 &&
-                    statsSnapshot.currentStreak >= statsSnapshot.longestStreak
-                      ? "text-emerald-300"
-                      : "text-white/40"
-                  }`}
-                >
-                  {statsSnapshot.currentStreak > 0 &&
-                  statsSnapshot.currentStreak >= statsSnapshot.longestStreak
-                    ? "New record! 🏆"
-                    : "Personal best"}
-                </p>
-              </div>
+              {/* Trophy Shelf & Next Nameplate Card */}
+              <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-5">
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-white/60">
+                      Trophy Shelf
+                    </h3>
+                    <div className="flex items-center gap-2">
+                      <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-white/55 tabular-nums">
+                        {unlockedCount}/{achievements.length}
+                      </span>
+                      {isSelf && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEffectPickerInitialTab("nameplates");
+                            setIsEffectPickerOpen(true);
+                          }}
+                          className="text-[11px] font-semibold text-amber-300 transition hover:text-amber-200 hover:underline"
+                        >
+                          Nameplates →
+                        </button>
+                      )}
+                    </div>
+                  </div>
 
-              <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 sm:p-4">
-                <div className="min-w-0">
-                  <p className="truncate text-xs font-medium text-white/50">
-                    Best day
-                  </p>
-                  <p className="mt-1.5 text-xl font-bold tracking-tight tabular-nums sm:text-2xl">
-                    {statsSnapshot.bestDay
-                      ? formatDuration(statsSnapshot.bestDay.seconds)
-                      : "—"}
-                  </p>
+                  {showcasedBadges.length > 0 ? (
+                    <div className="mt-3 flex flex-wrap gap-1.5">
+                      {showcasedBadges.map((badge) => (
+                        <span
+                          key={badge.id}
+                          title={badge.description}
+                          className={`inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${
+                            badge.difficulty === "mythic"
+                              ? "border-amber-300/50 bg-amber-400/15 text-amber-100"
+                              : badge.difficulty === "hard"
+                                ? "border-sky-400/35 bg-sky-500/12 text-sky-200"
+                                : "border-white/12 bg-white/[0.05] text-white/85"
+                          }`}
+                        >
+                          <span aria-hidden="true">{badge.icon}</span>
+                          <span className="truncate">{badge.title}</span>
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="mt-4 text-xs text-white/45">
+                      Log your first session to start earning badges.
+                    </p>
+                  )}
                 </div>
-                <p className="mt-1.5 truncate text-[11px] text-white/40">
-                  {statsSnapshot.bestDay
-                    ? statsSnapshot.bestDay.dateLabel
-                    : "No sessions yet"}
-                </p>
-              </div>
 
-              <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 sm:p-4">
-                <div className="min-w-0">
-                  <p className="truncate text-xs font-medium text-white/50">
-                    Days studied
-                  </p>
-                  <p className="mt-1.5 text-xl font-bold tracking-tight tabular-nums sm:text-2xl">
-                    {statsSnapshot.totalDaysStudied}{" "}
-                    {statsSnapshot.totalDaysStudied === 1 ? "day" : "days"}
-                  </p>
+                <div className="mt-3 border-t border-white/[0.07] pt-2.5">
+                  {nextHardAchievement ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <span className="truncate text-white/55">
+                        Next:{" "}
+                        <span className="font-medium text-white/85">
+                          {nextHardAchievement.icon} {nextHardAchievement.title}
+                        </span>{" "}
+                        <span className="tabular-nums text-white/45">
+                          ({nextHardAchievement.progressText})
+                        </span>
+                      </span>
+                      {nextHardNameplate && (
+                        <span className="inline-flex shrink-0 items-center gap-1.5 text-[10px] font-medium text-white/75">
+                          <span
+                            aria-hidden="true"
+                            className="h-2 w-2 rounded-full"
+                            style={{
+                              backgroundColor: nextHardNameplate.accentHex,
+                            }}
+                          />
+                          {nextHardNameplate.name}
+                        </span>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-[11px] font-semibold text-amber-300">
+                      👑 All 10 hard nameplates unlocked!
+                    </p>
+                  )}
                 </div>
-                <p className="mt-1.5 truncate text-[11px] text-white/40 tabular-nums">
-                  {sessions.length > 0
-                    ? `${sessions.length} ${sessions.length === 1 ? "session" : "sessions"} · ${formatDuration(statsSnapshot.avgSessionSeconds)} avg`
-                    : "Start building consistency"}
-                </p>
-              </div>
-
-              <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 sm:p-4">
-                <div className="min-w-0">
-                  <p className="truncate text-xs font-medium text-white/50">
-                    Goal hit rate
-                  </p>
-                  <p className="mt-1.5 text-xl font-bold tracking-tight tabular-nums sm:text-2xl">
-                    {statsSnapshot.goalHitsLast7}/7 days
-                  </p>
-                </div>
-                <p
-                  className={`mt-1.5 truncate text-[11px] font-medium tabular-nums ${
-                    statsSnapshot.goalHitsLast7 >= 5
-                      ? "text-emerald-300"
-                      : statsSnapshot.goalHitsLast7 >= 3
-                        ? "text-amber-300"
-                        : "text-white/40"
-                  }`}
-                >
-                  {statsSnapshot.goalHitsLast7 === 7
-                    ? "Perfect week! 🎯"
-                    : `${statsSnapshot.goalHitRatePct}% · last 7 days`}
-                </p>
-              </div>
-
-              <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 sm:p-4">
-                <div className="min-w-0">
-                  <p className="truncate text-xs font-medium text-white/50">
-                    Peak focus hour
-                  </p>
-                  <p className="mt-1.5 text-xl font-bold tracking-tight tabular-nums sm:text-2xl">
-                    {statsSnapshot.peakFocusHour
-                      ? statsSnapshot.peakFocusHour.hourLabel
-                      : "—"}
-                  </p>
-                </div>
-                <p className="mt-1.5 truncate text-[11px] text-white/55">
-                  {statsSnapshot.peakFocusHour
-                    ? statsSnapshot.peakFocusHour.chronotype
-                    : "No sessions yet"}
-                </p>
               </div>
             </div>
           </div>
