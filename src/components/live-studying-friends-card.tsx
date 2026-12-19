@@ -13,16 +13,23 @@ import NameplateEffect, {
 import { ProBadge } from "@/components/pro-gate-badge";
 import { useEffectsDisabled } from "@/components/use-effects-disabled";
 import UserAvatar from "@/components/user-avatar";
+import {
+  evaluateAchievements,
+  type SessionForAchievements,
+} from "@/lib/achievements";
 import { isProfileRowPro } from "@/lib/billing";
 import { isLiveBreakStatus, parseLiveBreakStatus } from "@/lib/break-tracker";
 import { CLOUD_PREFS_HYDRATED_EVENT } from "@/lib/cloud-prefs-sync";
 import {
+  loadLocalResolvedNameplate,
   NAMEPLATE_EFFECT_UPDATED_EVENT,
+  resolveActiveNameplateEffect,
   resolveDisplayNameplateFromBundleFields,
   resolveDisplayNameplateFromProfileEffect,
   type NameplateEffectId,
   type NameplateEffectPreference,
 } from "@/lib/nameplate-effects";
+import { parseProfileEffectBundle } from "@/lib/profile-effects";
 import { NOW_PLAYING_UPDATED_EVENT } from "@/lib/now-playing";
 import {
   formatNowPlayingDisplay,
@@ -198,15 +205,79 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
           : fullMetaRes;
 
         if (!resolvedMetaRes.error && Array.isArray(resolvedMetaRes.data)) {
+          const missingAutoIds: string[] = [];
           for (const m of resolvedMetaRes.data as RawProfileRow[]) {
+            const bundle = parseProfileEffectBundle(m.profile_effect);
+            let nameplateEffectId = resolveDisplayNameplateFromProfileEffect(
+              m.profile_effect
+            );
+            if (!nameplateEffectId && (bundle.nameplatePref ?? "auto") === "auto") {
+              if (userId && m.user_id === userId) {
+                nameplateEffectId = loadLocalResolvedNameplate();
+              }
+              if (
+                !nameplateEffectId &&
+                ((userId && m.user_id === userId) ||
+                  friendIdsRef.current.has(m.user_id))
+              ) {
+                missingAutoIds.push(m.user_id);
+              }
+            }
             profileMetaCacheRef.current.set(m.user_id, {
               username: (m.username || "").trim() || "student",
               avatarUrl: m.avatar_url ?? null,
               isPro: isProfileRowPro(m),
-              nameplateEffectId: resolveDisplayNameplateFromProfileEffect(
-                m.profile_effect
-              ),
+              nameplateEffectId,
             });
+          }
+
+          if (missingAutoIds.length > 0) {
+            try {
+              const sessionsRes = await supabase
+                .from("study_sessions")
+                .select("user_id, duration, created_at")
+                .in("user_id", missingAutoIds)
+                .gt("duration", 0)
+                .order("created_at", { ascending: false })
+                .limit(2000);
+
+              if (!sessionsRes.error && Array.isArray(sessionsRes.data)) {
+                const byUser = new Map<string, SessionForAchievements[]>();
+                for (const row of sessionsRes.data as Array<{
+                  user_id: string;
+                  duration: number;
+                  created_at: string;
+                }>) {
+                  const list = byUser.get(row.user_id) ?? [];
+                  list.push({
+                    duration: row.duration,
+                    created_at: row.created_at,
+                  });
+                  byUser.set(row.user_id, list);
+                }
+
+                for (const targetId of missingAutoIds) {
+                  const userSessions = byUser.get(targetId);
+                  if (!userSessions || userSessions.length === 0) continue;
+                  const unlockedIds = evaluateAchievements(userSessions)
+                    .filter((a) => a.unlocked)
+                    .map((a) => a.id);
+                  const highestNp =
+                    resolveActiveNameplateEffect("auto", unlockedIds)?.id ??
+                    null;
+                  if (!highestNp) continue;
+                  const existing = profileMetaCacheRef.current.get(targetId);
+                  if (existing) {
+                    profileMetaCacheRef.current.set(targetId, {
+                      ...existing,
+                      nameplateEffectId: highestNp,
+                    });
+                  }
+                }
+              }
+            } catch {
+              // Ignore optional session fallback errors
+            }
           }
         }
       }
@@ -234,7 +305,7 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
             new Date(b.startedAtIso).getTime()
         );
     },
-    []
+    [userId]
   );
 
   const loadLiveFriends = useCallback(

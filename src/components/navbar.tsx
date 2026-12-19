@@ -26,10 +26,25 @@ const CommandPalette = dynamic(() => import("@/components/command-palette"), {
 const FeedbackModal = dynamic(() => import("@/components/feedback-modal"), {
   ssr: false,
 });
+import {
+  evaluateAchievements,
+  type SessionForAchievements,
+} from "@/lib/achievements";
+import { syncUserSessionsDelta } from "@/lib/local-study-cache";
+import {
+  loadLocalNameplatePref,
+  loadLocalResolvedNameplate,
+  notifyNameplateEffectUpdated,
+  resolveActiveNameplateEffect,
+  resolveDisplayNameplateFromProfileEffect,
+} from "@/lib/nameplate-effects";
 import UserAvatar from "@/components/user-avatar";
 import {
+  encodeProfileEffectBundle,
+  loadLocalProfileQuote,
   loadResolvedActiveEffectId,
   notifyEffectsDisabledUpdated,
+  parseProfileEffectBundle,
   type ProfileEffectId,
 } from "@/lib/profile-effects";
 import { getFastSessionUser, supabase } from "@/lib/supabase";
@@ -75,6 +90,7 @@ export default function Navbar() {
   const [isOnline, setIsOnline] = useState(true);
   const [offlineQueueCount, setOfflineQueueCount] = useState(0);
   const bellContainerRef = useRef<HTMLDivElement | null>(null);
+  const lastAutoSyncedNameplateRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -118,6 +134,58 @@ export default function Navbar() {
 
   useEffect(() => {
     const NAVBAR_CACHE_PREFIX = "studytracker_nav_v1_";
+
+    const autoSyncHighestNameplate = async (userId: string) => {
+      if (lastAutoSyncedNameplateRef.current === userId) return;
+      lastAutoSyncedNameplateRef.current = userId;
+      try {
+        const [profileRes, sessionsRes] = await Promise.all([
+          supabase
+            .from("profiles")
+            .select("profile_effect")
+            .eq("user_id", userId)
+            .maybeSingle(),
+          syncUserSessionsDelta(userId, { includeNote: false }),
+        ]);
+        if (profileRes.error) return;
+        const raw =
+          typeof profileRes.data?.profile_effect === "string"
+            ? profileRes.data.profile_effect
+            : null;
+        const bundle = parseProfileEffectBundle(raw);
+        const pref = bundle.nameplatePref ?? loadLocalNameplatePref();
+        if (pref !== "auto") return;
+
+        const unlockedIds = evaluateAchievements(
+          (sessionsRes.sessions || []) as SessionForAchievements[]
+        )
+          .filter((a) => a.unlocked)
+          .map((a) => a.id);
+        const highestNp =
+          resolveActiveNameplateEffect("auto", unlockedIds)?.id ?? null;
+        if (!highestNp) return;
+
+        const remoteNp = resolveDisplayNameplateFromProfileEffect(raw);
+        const localNp = loadLocalResolvedNameplate();
+        if (remoteNp === highestNp && localNp === highestNp) return;
+
+        notifyNameplateEffectUpdated("auto", highestNp);
+        if (remoteNp !== highestNp) {
+          const encoded = encodeProfileEffectBundle(
+            bundle.effectPref,
+            bundle.customGifUrl,
+            bundle.profileQuote ?? loadLocalProfileQuote(),
+            { pref: "auto", resolvedId: highestNp }
+          );
+          await supabase
+            .from("profiles")
+            .update({ profile_effect: encoded })
+            .eq("user_id", userId);
+        }
+      } catch {
+        // Ignore transient sync errors
+      }
+    };
 
     const loadProfileBadge = async (userId: string, email?: string) => {
       const res = await supabase
@@ -183,7 +251,9 @@ export default function Navbar() {
         }
         setEffectId(loadResolvedActiveEffectId());
         await loadProfileBadge(user.id, user.email);
+        void autoSyncHighestNameplate(user.id);
       } else {
+        lastAutoSyncedNameplateRef.current = null;
         setAvatarUrl(null);
         setEffectId(null);
       }
@@ -199,7 +269,9 @@ export default function Navbar() {
       if (user) {
         setEffectId(loadResolvedActiveEffectId());
         loadProfileBadge(user.id, user.email);
+        void autoSyncHighestNameplate(user.id);
       } else {
+        lastAutoSyncedNameplateRef.current = null;
         setAvatarUrl(null);
         setEffectId(null);
       }
@@ -580,9 +652,7 @@ export default function Navbar() {
           ? "All notifications are off — click to turn back on"
           : "Turn off all notifications"
       }
-      className={`flex h-8 shrink-0 items-center gap-1.5 rounded-full border transition ${
-        compact ? "px-2" : "px-2.5"
-      } ${
+      className={`flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-2 transition ${
         allNotificationsMuted
           ? "border-rose-500/40 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25"
           : "border-white/12 bg-white/[0.03] text-white/80 hover:border-white/25 hover:bg-white/[0.08] hover:text-white"
@@ -599,25 +669,20 @@ export default function Navbar() {
           {allNotificationsMuted ? "Off" : "On"}
         </span>
       ) : (
-        <>
-          <span className="hidden text-[11px] font-medium 2xl:inline">
-            {allNotificationsMuted ? "Notifs Off" : "Notifs"}
-          </span>
+        <span
+          aria-hidden="true"
+          className={`flex h-3.5 w-6 items-center rounded-full p-0.5 transition-colors ${
+            allNotificationsMuted ? "bg-white/15" : "bg-emerald-400/90"
+          }`}
+        >
           <span
-            aria-hidden="true"
-            className={`flex h-3.5 w-6 items-center rounded-full p-0.5 transition-colors ${
-              allNotificationsMuted ? "bg-white/15" : "bg-emerald-400/90"
+            className={`h-2.5 w-2.5 rounded-full transition-transform ${
+              allNotificationsMuted
+                ? "translate-x-0 bg-rose-200"
+                : "translate-x-2.5 bg-black"
             }`}
-          >
-            <span
-              className={`h-2.5 w-2.5 rounded-full transition-transform ${
-                allNotificationsMuted
-                  ? "translate-x-0 bg-rose-200"
-                  : "translate-x-2.5 bg-black"
-              }`}
-            />
-          </span>
-        </>
+          />
+        </span>
       )}
     </button>
   );
@@ -641,8 +706,8 @@ export default function Navbar() {
           ? "All special effects are off — click to turn back on"
           : "Turn off all special effects (profile, nameplates, music, GIFs & ambient)"
       }
-      className={`flex h-8 shrink-0 items-center gap-1.5 rounded-full border transition ${
-        compact ? "h-7 px-2" : "px-2.5"
+      className={`flex shrink-0 items-center gap-1.5 rounded-full border transition ${
+        compact ? "h-7 px-2" : "h-8 px-2"
       } ${
         effectsDisabled
           ? "border-rose-500/40 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25"
@@ -669,25 +734,20 @@ export default function Navbar() {
           {effectsDisabled ? "FX Off" : "FX"}
         </span>
       ) : (
-        <>
-          <span className="hidden text-[11px] font-medium 2xl:inline">
-            {effectsDisabled ? "FX Off" : "Effects"}
-          </span>
+        <span
+          aria-hidden="true"
+          className={`flex h-3.5 w-6 items-center rounded-full p-0.5 transition-colors ${
+            effectsDisabled ? "bg-white/15" : "bg-emerald-400/90"
+          }`}
+        >
           <span
-            aria-hidden="true"
-            className={`flex h-3.5 w-6 items-center rounded-full p-0.5 transition-colors ${
-              effectsDisabled ? "bg-white/15" : "bg-emerald-400/90"
+            className={`h-2.5 w-2.5 rounded-full transition-transform ${
+              effectsDisabled
+                ? "translate-x-0 bg-rose-200"
+                : "translate-x-2.5 bg-black"
             }`}
-          >
-            <span
-              className={`h-2.5 w-2.5 rounded-full transition-transform ${
-                effectsDisabled
-                  ? "translate-x-0 bg-rose-200"
-                  : "translate-x-2.5 bg-black"
-              }`}
-            />
-          </span>
-        </>
+          />
+        </span>
       )}
     </button>
   );
@@ -759,7 +819,7 @@ export default function Navbar() {
       <header className="sticky top-0 z-40 border-b border-white/[0.05] bg-[#09090b]/82 pt-[env(safe-area-inset-top)] backdrop-blur-2xl">
         <nav
           ref={bellContainerRef}
-          className="relative mx-auto flex h-12 max-w-7xl items-center justify-between gap-2 px-3.5 sm:px-6 md:h-16 xl:gap-3"
+          className="relative mx-auto flex h-12 max-w-7xl items-center justify-between gap-2 px-3.5 sm:px-6 md:h-16"
         >
           {/* Brand Logo */}
           <Link
@@ -793,7 +853,7 @@ export default function Navbar() {
                 <Link
                   key={link.href}
                   href={link.href}
-                  className={`whitespace-nowrap rounded-full px-2 py-1.5 text-[11px] font-medium transition lg:px-2.5 lg:text-xs xl:px-3 ${
+                  className={`whitespace-nowrap rounded-full px-2 py-1.5 text-[11px] font-medium transition lg:text-xs xl:px-2.5 ${
                     active
                       ? "bg-white text-black shadow-sm"
                       : isInviteLink
@@ -808,15 +868,14 @@ export default function Navbar() {
           </div>
 
           {/* Desktop Right Actions */}
-          <div className="hidden shrink-0 items-center gap-1.5 md:flex xl:gap-2">
+          <div className="hidden shrink-0 items-center gap-1.5 md:flex">
             {isLoggedIn && (
               <button
                 type="button"
                 onClick={() => setCommandOpen(true)}
                 title="Quick Command Palette (Ctrl/Cmd + K)"
-                className="hidden h-8 shrink-0 items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.03] px-2 text-[11px] font-medium text-white/65 transition hover:border-white/25 hover:text-white xl:inline-flex 2xl:px-2.5"
+                className="hidden h-8 shrink-0 items-center rounded-full border border-white/12 bg-white/[0.03] px-2 text-[11px] font-medium text-white/65 transition hover:border-white/25 hover:text-white 2xl:inline-flex"
               >
-                <span className="hidden 2xl:inline">Jump</span>
                 <kbd className="rounded border border-white/15 bg-black/50 px-1 py-0.5 font-mono text-[9px] text-white/55">
                   ⌘K
                 </kbd>
@@ -834,7 +893,7 @@ export default function Navbar() {
                 <Link
                   href="/settings"
                   aria-label="Settings"
-                  className={`flex h-8 shrink-0 items-center gap-2 whitespace-nowrap rounded-full border px-2 text-xs font-medium transition lg:px-2.5 ${
+                  className={`flex h-8 shrink-0 items-center gap-2 whitespace-nowrap rounded-full border px-2 text-xs font-medium transition 2xl:px-2.5 ${
                     isActive("/settings")
                       ? "border-white/30 bg-white/10 text-white"
                       : "border-white/12 bg-white/[0.03] text-white/80 hover:bg-white/[0.08] hover:text-white"
@@ -847,12 +906,12 @@ export default function Navbar() {
                     effectId={effectId}
                     className="!h-5 !w-5 !text-[10px]"
                   />
-                  <span className="hidden xl:inline">Settings</span>
+                  <span className="hidden 2xl:inline">Settings</span>
                 </Link>
 
                 <button
                   onClick={handleLogout}
-                  className="h-8 shrink-0 whitespace-nowrap rounded-full border border-white/12 px-3 text-xs font-medium text-white/70 transition hover:border-white/25 hover:text-white"
+                  className="h-8 shrink-0 whitespace-nowrap rounded-full border border-white/12 px-2.5 text-xs font-medium text-white/70 transition hover:border-white/25 hover:text-white"
                 >
                   Sign Out
                 </button>
