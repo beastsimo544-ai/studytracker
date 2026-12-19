@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
 import { ProBadge, ProFeatureLockCard } from "@/components/pro-gate-badge";
 import {
@@ -10,13 +10,24 @@ import {
   FREE_MAX_SUBJECTS,
   loadUserBillingProfile,
 } from "@/lib/billing";
+import { renameSubjectInTodayOverrides } from "@/lib/exam-planner";
+import { renameSubjectInManualGoals } from "@/lib/manual-subject-goals";
+import { renameSubjectInMockScores } from "@/lib/mock-scores";
+import { renameSubjectInOfflineQueue } from "@/lib/offline-session-queue";
 import {
   SUBJECT_COLOR_OPTIONS,
   resolveSubjectColor,
 } from "@/lib/subject-colors";
 import {
-  markSessionsCacheDirty,
+  escapePostgresIlikeExact,
+  findOrphanedSessionSubjects,
+  normalizeSubjectKey,
+  subjectsMatch,
+} from "@/lib/subject-matching";
+import {
   readCachedSubjects,
+  renameSubjectInLocalCaches,
+  syncUserSessionsDelta,
   writeCachedSubjects,
 } from "@/lib/local-study-cache";
 import { sanitizeText } from "@/lib/sanitize";
@@ -27,6 +38,113 @@ type Subject = {
   name: string;
   color?: string | null;
 };
+
+type LocalSessionLite = {
+  id: number;
+  subject: string;
+  duration: number;
+};
+
+function formatOrphanDuration(totalSeconds: number): string {
+  const safe = Math.max(0, Math.round(totalSeconds));
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  if (hrs > 0 && mins > 0) return `${hrs}h ${mins}m`;
+  if (hrs > 0) return `${hrs}h`;
+  if (mins > 0) return `${mins}m`;
+  return `${safe}s`;
+}
+
+async function cascadeRenameSubjectData(
+  userId: string,
+  oldName: string,
+  newName: string
+): Promise<{
+  updatedSessionsCount: number;
+  updatedExamsCount: number;
+  sessionsError: string | null;
+  examsError: string | null;
+}> {
+  const cleanOld = oldName.trim();
+  const cleanNew = newName.trim();
+  if (!userId || !cleanOld || !cleanNew || cleanOld === cleanNew) {
+    return {
+      updatedSessionsCount: 0,
+      updatedExamsCount: 0,
+      sessionsError: null,
+      examsError: null,
+    };
+  }
+
+  const pattern = escapePostgresIlikeExact(cleanOld);
+
+  const [sessionsRes, examsRes] = await Promise.all([
+    supabase
+      .from("study_sessions")
+      .update({ subject: cleanNew })
+      .eq("user_id", userId)
+      .ilike("subject", pattern)
+      .select("id"),
+    supabase
+      .from("exams")
+      .update({ subject: cleanNew })
+      .eq("user_id", userId)
+      .ilike("subject", pattern)
+      .select("id"),
+  ]);
+
+  // Also keep live studying status synced if user is currently studying the old name
+  await supabase
+    .from("profiles")
+    .update({ studying_subject: cleanNew })
+    .eq("user_id", userId)
+    .ilike("studying_subject", pattern);
+
+  renameSubjectInLocalCaches(userId, cleanOld, cleanNew);
+  renameSubjectInOfflineQueue(userId, cleanOld, cleanNew);
+  renameSubjectInManualGoals(userId, cleanOld, cleanNew);
+  renameSubjectInMockScores(userId, cleanOld, cleanNew);
+  renameSubjectInTodayOverrides(userId, cleanOld, cleanNew);
+
+  try {
+    const savedTimer = localStorage.getItem("studyTimer");
+    if (savedTimer) {
+      const parsed = JSON.parse(savedTimer) as { selectedSubject?: string };
+      if (subjectsMatch(parsed.selectedSubject, cleanOld)) {
+        localStorage.setItem(
+          "studyTimer",
+          JSON.stringify({ ...parsed, selectedSubject: cleanNew })
+        );
+      }
+    }
+  } catch {
+    // Ignore malformed timer state
+  }
+
+  try {
+    for (const k of [
+      LAST_SELECTED_SUBJECT_KEY,
+      `${LAST_SELECTED_SUBJECT_KEY}_${userId}`,
+    ]) {
+      if (subjectsMatch(localStorage.getItem(k), cleanOld)) {
+        localStorage.setItem(k, cleanNew);
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
+
+  invalidateUserViewCaches(userId);
+
+  return {
+    updatedSessionsCount: Array.isArray(sessionsRes.data)
+      ? sessionsRes.data.length
+      : 0,
+    updatedExamsCount: Array.isArray(examsRes.data) ? examsRes.data.length : 0,
+    sessionsError: sessionsRes.error?.message ?? null,
+    examsError: examsRes.error?.message ?? null,
+  };
+}
 
 const LAST_SELECTED_SUBJECT_KEY = "studytracker_last_subject_v1";
 
@@ -43,6 +161,12 @@ function invalidateUserViewCaches(userId: string) {
 
 export default function SubjectPage() {
   const [subjects, setSubjects] = useState<Subject[]>([]);
+  const [sessions, setSessions] = useState<LocalSessionLite[]>([]);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [orphanTargets, setOrphanTargets] = useState<Record<string, string>>(
+    {}
+  );
+  const [linkingOrphan, setLinkingOrphan] = useState<string | null>(null);
   const [newSubject, setNewSubject] = useState("");
   const [newColor, setNewColor] = useState(SUBJECT_COLOR_OPTIONS[0].hex);
   const [editingSubjectId, setEditingSubjectId] = useState<number | null>(null);
@@ -82,7 +206,21 @@ export default function SubjectPage() {
       }
 
       currentUid = user.id;
+      setCurrentUserId(user.id);
       void refreshBilling(user.id);
+      void syncUserSessionsDelta(user.id, { includeNote: false }).then(
+        (res) => {
+          if (active && Array.isArray(res.sessions)) {
+            setSessions(
+              res.sessions.map((s) => ({
+                id: s.id,
+                subject: s.subject,
+                duration: s.duration,
+              }))
+            );
+          }
+        }
+      );
 
       const cachedSubjects = readCachedSubjects(user.id);
       if (cachedSubjects && cachedSubjects.length > 0 && active) {
@@ -302,8 +440,7 @@ export default function SubjectPage() {
 
     const duplicateExists = subjects.some(
       (subject) =>
-        subject.id !== subjectId &&
-        subject.name.toLowerCase() === trimmedName.toLowerCase()
+        subject.id !== subjectId && subjectsMatch(subject.name, trimmedName)
     );
 
     if (duplicateExists) {
@@ -372,48 +509,48 @@ export default function SubjectPage() {
       updatedSubject = fullUpdate.data[0] as Subject;
     }
 
-    // Keep past study sessions and any active timer synced with the new subject name
+    // Keep past study sessions, exams, goals, and caches synced with the new subject name
     if (currentSubject && currentSubject.name !== trimmedName) {
-      const { error: sessionsUpdateError } = await supabase
-        .from("study_sessions")
-        .update({ subject: trimmedName })
-        .eq("user_id", user.id)
-        .eq("subject", currentSubject.name);
+      const cascade = await cascadeRenameSubjectData(
+        user.id,
+        currentSubject.name,
+        trimmedName
+      );
 
-      if (sessionsUpdateError) {
-        console.error(
-          "Could not update past study sessions for renamed subject:",
-          sessionsUpdateError
+      setSessions((prev) =>
+        prev.map((s) =>
+          subjectsMatch(s.subject, currentSubject.name)
+            ? { ...s, subject: trimmedName }
+            : s
+        )
+      );
+
+      if (cascade.sessionsError || cascade.examsError) {
+        console.error("Subject rename cascade error:", cascade);
+        toast.error(
+          "Renamed subject with partial sync",
+          cascade.sessionsError ||
+            cascade.examsError ||
+            "Some past records could not be updated."
         );
       } else {
-        markSessionsCacheDirty(user.id);
-      }
-
-      const savedTimer = localStorage.getItem("studyTimer");
-      if (savedTimer) {
-        try {
-          const parsed = JSON.parse(savedTimer);
-          if (parsed.selectedSubject === currentSubject.name) {
-            localStorage.setItem(
-              "studyTimer",
-              JSON.stringify({ ...parsed, selectedSubject: trimmedName })
-            );
-          }
-        } catch {
-          // Ignore malformed timer state
+        const parts: string[] = [];
+        if (cascade.updatedSessionsCount > 0) {
+          parts.push(
+            `${cascade.updatedSessionsCount} session${cascade.updatedSessionsCount === 1 ? "" : "s"}`
+          );
         }
-      }
-      try {
-        for (const k of [
-          LAST_SELECTED_SUBJECT_KEY,
-          `${LAST_SELECTED_SUBJECT_KEY}_${user.id}`,
-        ]) {
-          if (localStorage.getItem(k) === currentSubject.name) {
-            localStorage.setItem(k, trimmedName);
-          }
+        if (cascade.updatedExamsCount > 0) {
+          parts.push(
+            `${cascade.updatedExamsCount} exam${cascade.updatedExamsCount === 1 ? "" : "s"}`
+          );
         }
-      } catch {
-        // Ignore storage errors
+        toast.success(
+          "Subject renamed!",
+          parts.length > 0
+            ? `Synced ${parts.join(" and ")} to "${trimmedName}".`
+            : `Updated to "${trimmedName}".`
+        );
       }
     }
 
@@ -428,6 +565,61 @@ export default function SubjectPage() {
 
     setEditingSubjectId(null);
     setEditingName("");
+  };
+
+  const orphanedSubjects = useMemo(
+    () => findOrphanedSessionSubjects(sessions, subjects),
+    [sessions, subjects]
+  );
+
+  const suggestTargetSubject = (orphanName: string): string => {
+    const chosen = orphanTargets[orphanName];
+    if (chosen && subjects.some((s) => s.name === chosen)) {
+      return chosen;
+    }
+    const orphanKey = normalizeSubjectKey(orphanName);
+    const fuzzy = subjects.find((s) => {
+      const sk = normalizeSubjectKey(s.name);
+      return sk && orphanKey && (sk.includes(orphanKey) || orphanKey.includes(sk));
+    });
+    return fuzzy?.name ?? subjects[0]?.name ?? "";
+  };
+
+  const handleLinkOrphan = async (orphanName: string) => {
+    if (!currentUserId || linkingOrphan) return;
+    const targetName = suggestTargetSubject(orphanName);
+    if (!targetName) return;
+
+    setLinkingOrphan(orphanName);
+    const cascade = await cascadeRenameSubjectData(
+      currentUserId,
+      orphanName,
+      targetName
+    );
+    setLinkingOrphan(null);
+
+    if (cascade.sessionsError) {
+      toast.error("Could not move study sessions", cascade.sessionsError);
+      return;
+    }
+
+    setSessions((prev) =>
+      prev.map((s) =>
+        subjectsMatch(s.subject, orphanName)
+          ? { ...s, subject: targetName }
+          : s
+      )
+    );
+    setOrphanTargets((prev) => {
+      const next = { ...prev };
+      delete next[orphanName];
+      return next;
+    });
+
+    toast.success(
+      "Study data linked!",
+      `Moved "${orphanName}" into "${targetName}".`
+    );
   };
 
   return (
@@ -647,6 +839,73 @@ export default function SubjectPage() {
           </div>
         )}
       </div>
+
+      {/* UNLINKED / ORPHANED STUDY DATA RECOVERY */}
+      {orphanedSubjects.length > 0 && subjects.length > 0 && (
+        <div className="mt-6 rounded-2xl border border-amber-500/25 bg-amber-500/[0.06] p-4 sm:p-5">
+          <div className="mb-3">
+            <h2 className="text-sm font-semibold text-amber-200">
+              Unlinked study data found
+            </h2>
+            <p className="mt-0.5 text-xs text-white/55">
+              These past study sessions belong to old or renamed subject names. Link them to a current subject to count their hours toward your exams and goals.
+            </p>
+          </div>
+
+          <div className="flex flex-col gap-2.5">
+            {orphanedSubjects.map((orphan) => {
+              const target = suggestTargetSubject(orphan.subject);
+              const isLinking = linkingOrphan === orphan.subject;
+              return (
+                <div
+                  key={orphan.subject}
+                  className="flex flex-col gap-2.5 rounded-xl border border-white/[0.08] bg-[#09090b] p-3 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium text-white">
+                      {orphan.subject}
+                    </p>
+                    <p className="mt-0.5 text-xs text-white/50 tabular-nums">
+                      {formatOrphanDuration(orphan.totalSeconds)} &middot;{" "}
+                      {orphan.sessionCount} session
+                      {orphan.sessionCount === 1 ? "" : "s"}
+                    </p>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-2">
+                    <select
+                      value={target}
+                      onChange={(e) =>
+                        setOrphanTargets((prev) => ({
+                          ...prev,
+                          [orphan.subject]: e.target.value,
+                        }))
+                      }
+                      aria-label={`Link ${orphan.subject} to subject`}
+                      className="h-8 max-w-[180px] rounded-lg border border-white/15 bg-[#111113] px-2.5 text-xs text-white outline-none"
+                    >
+                      {subjects.map((sub) => (
+                        <option key={sub.id} value={sub.name}>
+                          {sub.name}
+                        </option>
+                      ))}
+                    </select>
+
+                    <button
+                      type="button"
+                      disabled={!target || isLinking}
+                      onClick={() => void handleLinkOrphan(orphan.subject)}
+                      className="h-8 shrink-0 rounded-lg bg-amber-300 px-3 text-xs font-semibold text-black transition hover:bg-amber-200 disabled:opacity-50"
+                    >
+                      {isLinking ? "Linking..." : "Move & Link"}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </main>
   );
 }

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ProBadge, ProFeatureLockCard } from "@/components/pro-gate-badge";
 import { resolveSubjectColor } from "@/lib/subject-colors";
+import { lookupSubjectSeconds } from "@/lib/subject-matching";
 
 export type WeeklyReportSession = {
   subject: string;
@@ -156,7 +157,10 @@ export default function WeeklyReportModal({
         title: ex.title,
         subject: ex.subject as string,
         exam_date: ex.exam_date,
-        thisWeekSeconds: subjectTotals[ex.subject as string] || 0,
+        thisWeekSeconds: lookupSubjectSeconds(
+          subjectTotals,
+          ex.subject as string
+        ),
       }))
       .sort((a, b) => a.thisWeekSeconds - b.thisWeekSeconds);
 

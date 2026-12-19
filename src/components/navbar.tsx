@@ -8,6 +8,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useAmbientBackground } from "@/components/ambient-background";
 import { useNotifications } from "@/components/notification-provider";
+import { useEffectsDisabled } from "@/components/use-effects-disabled";
 import {
   AMBIENT_BACKGROUNDS,
   saveAndApplyAmbientBackground,
@@ -28,6 +29,7 @@ const FeedbackModal = dynamic(() => import("@/components/feedback-modal"), {
 import UserAvatar from "@/components/user-avatar";
 import {
   loadResolvedActiveEffectId,
+  notifyEffectsDisabledUpdated,
   type ProfileEffectId,
 } from "@/lib/profile-effects";
 import { getFastSessionUser, supabase } from "@/lib/supabase";
@@ -65,6 +67,7 @@ export default function Navbar() {
   const [effectId, setEffectId] = useState<ProfileEffectId | null>(null);
   const [displayName, setDisplayName] = useState<string>("?");
   const ambientBg = useAmbientBackground();
+  const effectsDisabled = useEffectsDisabled();
   const [bellOpen, setBellOpen] = useState(false);
   const [ambientOpen, setAmbientOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
@@ -619,7 +622,77 @@ export default function Navbar() {
     </button>
   );
 
-  const isAmbientOn = ambientBg !== "off";
+  const renderEffectsToggleButton = (compact = false) => (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={!effectsDisabled}
+      onClick={() => {
+        triggerHaptic("light");
+        notifyEffectsDisabledUpdated(!effectsDisabled);
+      }}
+      aria-label={
+        effectsDisabled
+          ? "Turn on all special effects"
+          : "Turn off all special effects"
+      }
+      title={
+        effectsDisabled
+          ? "All special effects are off — click to turn back on"
+          : "Turn off all special effects (profile, nameplates, music, GIFs & ambient)"
+      }
+      className={`flex h-8 shrink-0 items-center gap-1.5 rounded-full border transition ${
+        compact ? "h-7 px-2" : "px-2.5"
+      } ${
+        effectsDisabled
+          ? "border-rose-500/40 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25"
+          : "border-white/12 bg-white/[0.03] text-white/80 hover:border-white/25 hover:bg-white/[0.08] hover:text-white"
+      }`}
+    >
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+        className={`h-3.5 w-3.5 shrink-0 ${
+          effectsDisabled ? "text-rose-300" : "text-emerald-400"
+        }`}
+      >
+        <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z" />
+        {effectsDisabled && <line x1="3" y1="3" x2="21" y2="21" strokeWidth="2.2" />}
+      </svg>
+      {compact ? (
+        <span className="text-[10px] font-semibold leading-none">
+          {effectsDisabled ? "FX Off" : "FX"}
+        </span>
+      ) : (
+        <>
+          <span className="hidden text-[11px] font-medium 2xl:inline">
+            {effectsDisabled ? "FX Off" : "Effects"}
+          </span>
+          <span
+            aria-hidden="true"
+            className={`flex h-3.5 w-6 items-center rounded-full p-0.5 transition-colors ${
+              effectsDisabled ? "bg-white/15" : "bg-emerald-400/90"
+            }`}
+          >
+            <span
+              className={`h-2.5 w-2.5 rounded-full transition-transform ${
+                effectsDisabled
+                  ? "translate-x-0 bg-rose-200"
+                  : "translate-x-2.5 bg-black"
+              }`}
+            />
+          </span>
+        </>
+      )}
+    </button>
+  );
+
+  const isAmbientOn = ambientBg !== "off" && !effectsDisabled;
 
   const renderAmbientButton = () => (
     <button
@@ -751,6 +824,7 @@ export default function Navbar() {
             )}
             {renderOfflineStatusPill(false)}
             {renderMuteToggleButton(false)}
+            {renderEffectsToggleButton(false)}
             {renderAmbientButton()}
             {renderFeedbackButton()}
             {isLoggedIn ? (
@@ -845,6 +919,7 @@ export default function Navbar() {
                   <span>Invite</span>
                 </Link>
 
+                {renderEffectsToggleButton(true)}
                 {renderAmbientButton()}
                 {renderBellButton()}
 
@@ -923,6 +998,35 @@ export default function Navbar() {
                   }`}
                 >
                   {allNotificationsMuted ? "Off" : "On"}
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 border-b border-white/[0.08] bg-white/[0.02] px-4 py-2.5">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-white">
+                    Special effects
+                  </p>
+                  <p className="text-[11px] text-white/50">
+                    {effectsDisabled
+                      ? "Profile, nameplate, music, GIF & ambient effects are off"
+                      : "Profile, nameplate, music, GIF & ambient effects are active"}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={!effectsDisabled}
+                  onClick={() => {
+                    triggerHaptic("light");
+                    notifyEffectsDisabledUpdated(!effectsDisabled);
+                  }}
+                  className={`h-7 min-w-[48px] shrink-0 rounded-full px-2.5 text-[11px] font-semibold transition ${
+                    effectsDisabled
+                      ? "border border-rose-400/40 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25"
+                      : "bg-emerald-400 text-black hover:bg-emerald-300"
+                  }`}
+                >
+                  {effectsDisabled ? "Off" : "On"}
                 </button>
               </div>
 

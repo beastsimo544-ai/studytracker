@@ -71,6 +71,14 @@ import {
   normalizePrivacyPrefs,
   shouldBroadcastLiveStudyStatus,
 } from "../src/lib/privacy-prefs-math.ts";
+import {
+  escapePostgresIlikeExact,
+  findOrphanedSessionSubjects,
+  lookupSubjectSeconds,
+  normalizeSubjectKey,
+  renameSubjectInRecord,
+  subjectsMatch,
+} from "../src/lib/subject-matching.ts";
 import { computeExamReadinessScore } from "../src/lib/study-insights.ts";
 import {
   AUTO_PAUSE_UNATTENDED_MS,
@@ -1505,4 +1513,90 @@ test("privacy-prefs-math normalizes ghostMode and enforces visibility rules", ()
     }),
     false
   );
+});
+
+test("subject-matching handles accents, casing, whitespace, orphans, and exam planning", () => {
+  assert.equal(
+    normalizeSubjectKey("  Électronique   de  puissance "),
+    "electronique de puissance"
+  );
+  assert.equal(
+    subjectsMatch("Électronique de puissance", "electronique de puissance"),
+    true
+  );
+  assert.equal(
+    subjectsMatch("Embedded Systems", "Embedded Systems/RTOS"),
+    false
+  );
+  assert.equal(subjectsMatch("", "   "), false);
+
+  assert.equal(escapePostgresIlikeExact("100%_a\\b"), "100\\%\\_a\\\\b");
+
+  // lookupSubjectSeconds sums multiple casing/accent variants
+  const totals = {
+    "electronique de puissance": 3600,
+    "Électronique de puissance": 7200,
+    "Embedded Systems": 1800,
+  };
+  assert.equal(
+    lookupSubjectSeconds(totals, "Électronique de puissance"),
+    10800
+  );
+  assert.equal(lookupSubjectSeconds(totals, "Embedded Systems/RTOS"), 0);
+
+  // findOrphanedSessionSubjects excludes active subjects (case/accent insensitive) and sorts desc
+  const orphans = findOrphanedSessionSubjects(
+    [
+      { subject: "electronique de puissance", duration: 3600 },
+      { subject: "Old Name A", duration: 1200 },
+      { subject: "Old Name B", duration: 5400 },
+      { subject: "Old Name A", duration: 600 },
+      { subject: "Embedded Systems", duration: 900 },
+    ],
+    [
+      { name: "Électronique de puissance" },
+      { name: "Embedded Systems" },
+    ]
+  );
+  assert.deepEqual(orphans, [
+    { subject: "Old Name B", totalSeconds: 5400, sessionCount: 1 },
+    { subject: "Old Name A", totalSeconds: 1800, sessionCount: 2 },
+  ]);
+
+  // renameSubjectInRecord merges matching keys cleanly
+  const renamed = renameSubjectInRecord(
+    {
+      electronique: 60,
+      "Électronique": 30,
+      Math: 90,
+    },
+    "electronique",
+    "Électronique de puissance",
+    (a, b) => a + b
+  );
+  assert.deepEqual(renamed, {
+    "Électronique de puissance": 90,
+    Math: 90,
+  });
+
+  // computeExamDailyPlan matches accent/case variants automatically
+  const plan = computeExamDailyPlan({
+    exams: [
+      {
+        id: 1,
+        title: "Électronique de puissance",
+        subject: "Électronique de puissance",
+        exam_date: "2026-12-29",
+        target_hours: 30,
+      },
+    ],
+    subjectTotals: { "electronique de puissance": 10 * 3600 },
+    todaySubjectTotals: { "ELECTRONIQUE DE PUISSANCE": 1 * 3600 },
+    isPro: true,
+    prefs: { bufferDays: 0, studyDaysPerWeek: 7 },
+    getDaysRemaining: () => 10,
+  });
+  assert.equal(plan.items.length, 1);
+  assert.equal(plan.items[0].loggedTotalHours, 10);
+  assert.equal(plan.items[0].loggedTodaySeconds, 3600);
 });

@@ -97,7 +97,11 @@ import {
   type ProfileEffectPreference,
 } from "@/lib/profile-effects";
 import {
+  loadLocalNameplatePref,
+  loadLocalResolvedNameplate,
+  notifyNameplateEffectUpdated,
   resolveActiveNameplateEffect,
+  resolveDisplayNameplateFromProfileEffect,
   type NameplateEffectId,
 } from "@/lib/nameplate-effects";
 import { getStudyDayDate, getStudyDayStartDate, getStudyWeekStartDate, toCalendarDateKey, toStudyDayKey } from "@/lib/study-day";
@@ -1115,7 +1119,14 @@ export default function FriendsPage() {
           championQuote: myProfile?.champion_quote ?? null,
           profileEffect: encodeProfileEffectBundle(
             resolvedMyBundle.effectPref,
-            resolvedMyBundle.customGifUrl
+            resolvedMyBundle.customGifUrl,
+            resolvedMyBundle.profileQuote ?? loadLocalProfileQuote(),
+            {
+              pref: resolvedMyBundle.nameplatePref ?? loadLocalNameplatePref(),
+              resolvedId:
+                resolvedMyBundle.resolvedNameplateId ??
+                loadLocalResolvedNameplate(),
+            }
           ),
           isPro: isProfileRowPro(myProfile),
           nowPlaying: myProfile?.now_playing ?? null,
@@ -1348,6 +1359,27 @@ export default function FriendsPage() {
       const selfEntry = nextLeaderboard.find((entry) => entry.is_self);
       if (selfEntry) {
         saveResolvedActiveEffectId(selfEntry.active_effect);
+        const activeNpPref =
+          resolvedMyBundle.nameplatePref ?? loadLocalNameplatePref();
+        const highestNp = selfEntry.active_nameplate;
+        if (activeNpPref === "auto" && highestNp) {
+          const remoteNp = resolveDisplayNameplateFromProfileEffect(
+            myProfile?.profile_effect
+          );
+          if (remoteNp !== highestNp) {
+            notifyNameplateEffectUpdated("auto", highestNp);
+            const encoded = encodeProfileEffectBundle(
+              resolvedMyBundle.effectPref,
+              resolvedMyBundle.customGifUrl,
+              resolvedMyBundle.profileQuote ?? loadLocalProfileQuote(),
+              { pref: "auto", resolvedId: highestNp }
+            );
+            void supabase
+              .from("profiles")
+              .update({ profile_effect: encoded })
+              .eq("user_id", userId);
+          }
+        }
       }
 
       setCachedSessions(allSessions);
@@ -1825,7 +1857,14 @@ export default function FriendsPage() {
               ...existing,
               profileEffect: encodeProfileEffectBundle(
                 nextPref ?? prevBundle.effectPref,
-                hasCustomGif ? (nextCustomGif ?? null) : prevBundle.customGifUrl
+                hasCustomGif ? (nextCustomGif ?? null) : prevBundle.customGifUrl,
+                prevBundle.profileQuote ?? loadLocalProfileQuote(),
+                {
+                  pref: prevBundle.nameplatePref ?? loadLocalNameplatePref(),
+                  resolvedId:
+                    prevBundle.resolvedNameplateId ??
+                    loadLocalResolvedNameplate(),
+                }
               ),
             },
           };
@@ -1951,7 +1990,15 @@ export default function FriendsPage() {
       notifyProfileEffectBundleUpdated(nextBundle, effectId);
       setMyEffectPref(effectId);
 
-      const encoded = encodeProfileEffectBundle(effectId, myCustomGifUrl);
+      const encoded = encodeProfileEffectBundle(
+        effectId,
+        myCustomGifUrl,
+        loadLocalProfileQuote(),
+        {
+          pref: loadLocalNameplatePref(),
+          resolvedId: loadLocalResolvedNameplate(),
+        }
+      );
       await supabase
         .from("profiles")
         .update({ profile_effect: encoded })

@@ -1,3 +1,4 @@
+import { subjectsMatch } from "@/lib/subject-matching";
 import { supabase } from "@/lib/supabase";
 
 const OFFLINE_QUEUE_KEY = "studytracker_offline_sessions_v1";
@@ -60,6 +61,32 @@ export function getOfflineQueueCount(userId?: string | null): number {
   const queue = loadOfflineSessionQueue();
   if (!userId) return queue.length;
   return queue.filter((q) => q.user_id === userId).length;
+}
+
+export function renameSubjectInOfflineQueue(
+  userId: string,
+  oldName: string,
+  newName: string
+): number {
+  const cleanNew = newName.trim();
+  if (!userId || !cleanNew) return 0;
+  const queue = loadOfflineSessionQueue();
+  let updatedCount = 0;
+  const next = queue.map((entry) => {
+    if (
+      entry.user_id === userId &&
+      subjectsMatch(entry.subject, oldName) &&
+      entry.subject !== cleanNew
+    ) {
+      updatedCount += 1;
+      return { ...entry, subject: cleanNew };
+    }
+    return entry;
+  });
+  if (updatedCount > 0) {
+    saveOfflineSessionQueue(next);
+  }
+  return updatedCount;
 }
 
 export function enqueueOfflineSession(

@@ -48,6 +48,7 @@ import {
   MANUAL_SUBJECT_GOALS_UPDATED_EVENT,
   type ManualSubjectGoalsMap,
 } from "@/lib/manual-subject-goals";
+import { lookupSubjectSeconds } from "@/lib/subject-matching";
 import {
   isAndroidNative,
   startAndroidFocusBlocker,
@@ -954,7 +955,7 @@ export default function TimerPage() {
   const hasSubjectGoal = subjectTargetMinutes > 0;
   const subjectGoalSeconds = hasSubjectGoal ? subjectTargetMinutes * 60 : 0;
   const subjectPriorSeconds = selectedSubject
-    ? todaySubjectTotals[selectedSubject] || 0
+    ? lookupSubjectSeconds(todaySubjectTotals, selectedSubject)
     : 0;
   const remainingSubjectGoalBeforeSession = hasSubjectGoal
     ? Math.max(0, subjectGoalSeconds - subjectPriorSeconds)
@@ -3202,7 +3203,7 @@ export default function TimerPage() {
         sessionPauseCount
       );
       const priorLongest = longestPriorSessionSecondsRef.current;
-      const priorSubSecs = subjectTotals[finishedSubject] || 0;
+      const priorSubSecs = lookupSubjectSeconds(subjectTotals, finishedSubject);
       const goalSecs = Math.max(60, effectiveDailyGoalMinutes * 60);
       const goalPctBefore = Math.min(
         100,

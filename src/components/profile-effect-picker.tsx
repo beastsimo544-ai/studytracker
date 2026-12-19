@@ -13,6 +13,7 @@ import { useEffectsDisabled } from "@/components/use-effects-disabled";
 import UserAvatar from "@/components/user-avatar";
 import type { Achievement } from "@/lib/achievements";
 import {
+  getHighestUnlockedNameplate,
   getNameplateEffectById,
   loadLocalNameplatePref,
   NAMEPLATE_EFFECT_UPDATED_EVENT,
@@ -200,6 +201,9 @@ export default function ProfileEffectPicker({
   ).length;
   const activeNameplate = resolveActiveNameplateEffect(
     nameplatePref,
+    unlockedAchievementIds
+  );
+  const highestUnlockedNameplate = getHighestUnlockedNameplate(
     unlockedAchievementIds
   );
   const previewNameplate = effectsDisabled
@@ -579,7 +583,11 @@ export default function ProfileEffectPicker({
                     : "border-white/12 bg-[#09090b] text-white/75 hover:border-white/25 hover:text-white"
                 }`}
               >
-                Auto (Highest Unlocked)
+                Auto (Highest
+                {highestUnlockedNameplate
+                  ? `: ${highestUnlockedNameplate.icon} ${highestUnlockedNameplate.name}`
+                  : " Unlocked"}
+                )
               </button>
               <button
                 type="button"

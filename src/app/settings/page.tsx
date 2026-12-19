@@ -93,6 +93,13 @@ import {
   pushCloudPreferencesNow,
 } from "@/lib/cloud-prefs-sync";
 import {
+  loadLocalNameplatePref,
+  loadLocalResolvedNameplate,
+  notifyNameplateEffectUpdated,
+  resolveActiveNameplateEffect,
+  resolveDisplayNameplateFromProfileEffect,
+} from "@/lib/nameplate-effects";
+import {
   DEFAULT_PRIVACY_PREFS,
   loadPrivacyPrefs,
   PRIVACY_PREFS_UPDATED_EVENT,
@@ -657,14 +664,36 @@ export default function SettingsPage() {
         saveUnlockedChallengeEffects(user.id, mergedChallengeEffects);
       }
 
+      const unlockedAchievementIds = evaluated
+        .filter((a) => a.unlocked)
+        .map((a) => a.id);
       const resolvedEffect = resolveActiveProfileEffect(
         resolvedBundle.effectPref,
-        mergeUnlockKeys(
-          evaluated.filter((a) => a.unlocked).map((a) => a.id),
-          mergedChallengeEffects
-        )
+        mergeUnlockKeys(unlockedAchievementIds, mergedChallengeEffects)
       );
       saveResolvedActiveEffectId(resolvedEffect?.id ?? null);
+
+      const npPref = resolvedBundle.nameplatePref ?? loadLocalNameplatePref();
+      if (npPref === "auto") {
+        const highestNp =
+          resolveActiveNameplateEffect("auto", unlockedAchievementIds)?.id ??
+          null;
+        const remoteNp =
+          resolveDisplayNameplateFromProfileEffect(profileEffectRaw);
+        if (highestNp && remoteNp !== highestNp) {
+          notifyNameplateEffectUpdated("auto", highestNp);
+          const encodedNp = encodeProfileEffectBundle(
+            resolvedBundle.effectPref,
+            resolvedBundle.customGifUrl,
+            resolvedQuote,
+            { pref: "auto", resolvedId: highestNp }
+          );
+          void supabase
+            .from("profiles")
+            .update({ profile_effect: encodedNp })
+            .eq("user_id", user.id);
+        }
+      }
 
       setIsLoading(false);
     };
@@ -1046,7 +1075,11 @@ export default function SettingsPage() {
     const encodedBundle = encodeProfileEffectBundle(
       effectPref,
       customGifUrl,
-      cleaned
+      cleaned,
+      {
+        pref: loadLocalNameplatePref(),
+        resolvedId: loadLocalResolvedNameplate(),
+      }
     );
 
     setIsSavingQuote(true);

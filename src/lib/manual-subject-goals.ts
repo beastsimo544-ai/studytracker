@@ -1,3 +1,8 @@
+import {
+  lookupSubjectSeconds,
+  renameSubjectInRecord,
+} from "./subject-matching.ts";
+
 export const MANUAL_SUBJECT_GOALS_UPDATED_EVENT =
   "studytracker-manual-subject-goals-updated";
 
@@ -66,7 +71,7 @@ export function computeManualSubjectGoalProgress(
 
   for (const [subject, targetMinutes] of Object.entries(sanitized)) {
     const targetSeconds = targetMinutes * 60;
-    const rawLogged = Number(todaySecondsBySubject[subject] ?? 0);
+    const rawLogged = lookupSubjectSeconds(todaySecondsBySubject, subject);
     const loggedTodaySeconds =
       Number.isFinite(rawLogged) && rawLogged > 0 ? Math.floor(rawLogged) : 0;
     const progressPercent =
@@ -155,5 +160,22 @@ export function setManualSubjectGoalMinutes(
   } else {
     next[cleanSubject] = Math.min(MAX_MINUTES_PER_SUBJECT, Math.round(num));
   }
+  return saveManualSubjectGoals(userId, next);
+}
+
+export function renameSubjectInManualGoals(
+  userId: string,
+  oldName: string,
+  newName: string
+): ManualSubjectGoalsMap {
+  const current = loadManualSubjectGoals(userId);
+  const cleanNew = newName.trim().slice(0, MAX_SUBJECT_NAME_CHARS);
+  if (!cleanNew || Object.keys(current).length === 0) return current;
+  const next = renameSubjectInRecord(
+    current,
+    oldName,
+    cleanNew,
+    (existing, incoming) => Math.min(MAX_MINUTES_PER_SUBJECT, existing + incoming)
+  );
   return saveManualSubjectGoals(userId, next);
 }

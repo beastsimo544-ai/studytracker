@@ -1,3 +1,5 @@
+import { lookupSubjectSeconds, subjectsMatch } from "./subject-matching.ts";
+
 export const FREE_MAX_PLANNED_EXAMS = 1;
 
 export type DailyGoalMode = "manual" | "exam_plan";
@@ -270,6 +272,35 @@ export function toggleTodayPinnedSubject(
   return next;
 }
 
+export function renameSubjectInTodayOverrides(
+  userId: string,
+  oldName: string,
+  newName: string,
+  dayKey: string = getStudyDayKeyForPlanner()
+): void {
+  const cleanNew = newName.trim();
+  if (!userId || !cleanNew) return;
+  const current = loadTodayFocusOverrides(userId, dayKey);
+  let changed = false;
+  const nextPinned = Array.from(
+    new Set(
+      current.pinnedSubjects.map((item) => {
+        if (subjectsMatch(item, oldName) && item !== cleanNew) {
+          changed = true;
+          return cleanNew;
+        }
+        return item;
+      })
+    )
+  );
+  if (changed) {
+    saveTodayFocusOverrides(userId, {
+      ...current,
+      pinnedSubjects: nextPinned,
+    });
+  }
+}
+
 export function computeExamDailyPlan({
   exams,
   subjectTotals,
@@ -334,10 +365,10 @@ export function computeExamDailyPlan({
     );
 
     const loggedTotalSeconds = exam.subject
-      ? subjectTotals[exam.subject] || 0
+      ? lookupSubjectSeconds(subjectTotals, exam.subject)
       : 0;
     const loggedTodaySeconds = exam.subject
-      ? todaySubjectTotals[exam.subject] || 0
+      ? lookupSubjectSeconds(todaySubjectTotals, exam.subject)
       : 0;
 
     const loggedTotalHours = loggedTotalSeconds / 3600;

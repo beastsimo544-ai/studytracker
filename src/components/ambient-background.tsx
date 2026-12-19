@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffectsDisabled } from "@/components/use-effects-disabled";
 import {
   AMBIENT_BACKGROUND_STORAGE_KEY,
   AMBIENT_BACKGROUND_UPDATED_EVENT,
@@ -249,7 +250,9 @@ export default function AmbientBackground({
 }: {
   embedded?: boolean;
 }) {
-  const activeBg = useAmbientBackground();
+  const chosenBg = useAmbientBackground();
+  const effectsDisabled = useEffectsDisabled();
+  const activeBg = effectsDisabled ? "off" : chosenBg;
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {

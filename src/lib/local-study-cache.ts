@@ -7,6 +7,7 @@ import {
   type CachedStudySession,
 } from "@/lib/session-cache-math";
 import { fetchAllUserStudySessions } from "@/lib/sessions-loader";
+import { subjectsMatch } from "@/lib/subject-matching";
 import { supabase } from "@/lib/supabase";
 
 const SESSIONS_STORE_PREFIX = "studytracker_sessions_store_v1_";
@@ -146,6 +147,88 @@ export function markSessionsCacheDirty(userId: string): void {
     lastDeltaSyncAt: existing.lastDeltaSyncAt,
     lastFullSyncAt: 0,
   });
+}
+
+export function renameSubjectInLocalCaches(
+  userId: string,
+  oldName: string,
+  newName: string
+): void {
+  if (typeof window === "undefined" || !userId) return;
+  const cleanNew = newName.trim();
+  if (!cleanNew) return;
+
+  const existing = readCachedSessions(userId);
+  if (existing) {
+    let changed = false;
+    const nextSessions = existing.sessions.map((session) => {
+      if (subjectsMatch(session.subject, oldName) && session.subject !== cleanNew) {
+        changed = true;
+        return { ...session, subject: cleanNew };
+      }
+      return session;
+    });
+    writeCachedSessions(userId, {
+      sessions: changed ? nextSessions : existing.sessions,
+      lastDeltaSyncAt: existing.lastDeltaSyncAt,
+      lastFullSyncAt: 0,
+    });
+  }
+
+  const meta = readCachedDashboardMeta(userId);
+  if (meta && Array.isArray(meta.exams)) {
+    let examsChanged = false;
+    const nextExams = meta.exams.map((exam) => {
+      if (
+        exam.subject &&
+        subjectsMatch(exam.subject, oldName) &&
+        exam.subject !== cleanNew
+      ) {
+        examsChanged = true;
+        return { ...exam, subject: cleanNew };
+      }
+      return exam;
+    });
+    if (examsChanged) {
+      writeCachedDashboardMeta(userId, {
+        dailyGoalMinutes: meta.dailyGoalMinutes,
+        username: meta.username,
+        exams: nextExams,
+      });
+    }
+  }
+
+  try {
+    const localExamsKey = `studyExams_${userId}`;
+    const rawLocalExams = window.localStorage.getItem(localExamsKey);
+    if (rawLocalExams) {
+      const parsed = JSON.parse(rawLocalExams) as unknown;
+      if (Array.isArray(parsed)) {
+        let localChanged = false;
+        const nextLocalExams = parsed.map((item) => {
+          if (
+            item &&
+            typeof item === "object" &&
+            typeof (item as { subject?: unknown }).subject === "string" &&
+            subjectsMatch((item as { subject: string }).subject, oldName) &&
+            (item as { subject: string }).subject !== cleanNew
+          ) {
+            localChanged = true;
+            return { ...item, subject: cleanNew };
+          }
+          return item;
+        });
+        if (localChanged) {
+          window.localStorage.setItem(
+            localExamsKey,
+            JSON.stringify(nextLocalExams)
+          );
+        }
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 export function readCachedSubjects(userId: string): CachedSubjectItem[] | null {

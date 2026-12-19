@@ -156,6 +156,10 @@ import {
   type ManualSubjectGoalsMap,
 } from "@/lib/manual-subject-goals";
 import {
+  lookupSubjectSeconds,
+  subjectsMatch,
+} from "@/lib/subject-matching";
+import {
   computeExamDailyPlan,
   createEmptyTodayFocusOverrides,
   DEFAULT_EXAM_PLANNER_PREFS,
@@ -204,8 +208,10 @@ import {
   getNameplateEffectForAchievement,
   loadLocalNameplatePref,
   loadLocalResolvedNameplate,
+  NAMEPLATE_EFFECT_UPDATED_EVENT,
   notifyNameplateEffectUpdated,
   resolveActiveNameplateEffect,
+  resolveDisplayNameplateFromProfileEffect,
 } from "@/lib/nameplate-effects";
 import { resolveSubjectColor } from "@/lib/subject-colors";
 import {
@@ -322,6 +328,9 @@ export default function Dashboard() {
   const [isApplyingFreeze, setIsApplyingFreeze] = useState(false);
   const [effectPref, setEffectPref] = useState<ProfileEffectPreference>("auto");
   const [customGifUrl, setCustomGifUrl] = useState<string | null>(null);
+  const [remoteProfileEffectRaw, setRemoteProfileEffectRaw] = useState<
+    string | null
+  >(null);
   const [unlockedChallengeEffects, setUnlockedChallengeEffects] = useState<
     ProfileEffectId[]
   >([]);
@@ -344,6 +353,7 @@ export default function Dashboard() {
   );
   const [editingTargetHoursVal, setEditingTargetHoursVal] = useState("");
   const [editingExamDateVal, setEditingExamDateVal] = useState("");
+  const [editingExamSubjectVal, setEditingExamSubjectVal] = useState("");
   const [isSavingExam, setIsSavingExam] = useState(false);
   const [dailyGoalMode, setDailyGoalMode] = useState<DailyGoalMode>("manual");
   const [manualSubjectGoals, setManualSubjectGoals] =
@@ -664,6 +674,7 @@ export default function Dashboard() {
         }
         setUsername(resolvedProfile.username ?? null);
         setAvatarUrl(resolvedProfile.avatar_url ?? null);
+        setRemoteProfileEffectRaw(resolvedProfile.profile_effect ?? null);
       } else if (!isOfflineNow) {
         await supabase.from("profiles").upsert(
           {
@@ -1101,6 +1112,7 @@ const saveDailyGoal = useCallback(
   const openExamEditor = (exam: ExamItem, defaultHours?: string) => {
     setEditingTargetExamId(exam.id);
     setEditingExamDateVal(exam.exam_date);
+    setEditingExamSubjectVal(exam.subject ?? "");
     setEditingTargetHoursVal(
       defaultHours ?? (exam.target_hours ? String(exam.target_hours) : "")
     );
@@ -1109,6 +1121,7 @@ const saveDailyGoal = useCallback(
   const handleSaveExamTarget = async (examId: number) => {
     if (!currentUserId) return;
     const nextDate = editingExamDateVal.trim();
+    const nextSubject = editingExamSubjectVal.trim() || null;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(nextDate)) {
       toast.error("Please choose a valid exam date");
       return;
@@ -1136,7 +1149,12 @@ const saveDailyGoal = useCallback(
       const updated = exams
         .map((ex) =>
           ex.id === examId
-            ? { ...ex, exam_date: nextDate, target_hours: nextVal }
+            ? {
+                ...ex,
+                exam_date: nextDate,
+                subject: nextSubject,
+                target_hours: nextVal,
+              }
             : ex
         )
         .sort((a, b) => a.exam_date.localeCompare(b.exam_date));
@@ -1150,7 +1168,11 @@ const saveDailyGoal = useCallback(
       if (!examsTargetColMissing) {
         const res = await supabase
           .from("exams")
-          .update({ exam_date: nextDate, target_hours: nextVal })
+          .update({
+            exam_date: nextDate,
+            subject: nextSubject,
+            target_hours: nextVal,
+          })
           .eq("id", examId)
           .eq("user_id", currentUserId);
         if (
@@ -1161,7 +1183,7 @@ const saveDailyGoal = useCallback(
           setExamsTargetColMissing(true);
           const fallbackRes = await supabase
             .from("exams")
-            .update({ exam_date: nextDate })
+            .update({ exam_date: nextDate, subject: nextSubject })
             .eq("id", examId)
             .eq("user_id", currentUserId);
           updateErr = fallbackRes.error;
@@ -1171,7 +1193,7 @@ const saveDailyGoal = useCallback(
       } else {
         const fallbackRes = await supabase
           .from("exams")
-          .update({ exam_date: nextDate })
+          .update({ exam_date: nextDate, subject: nextSubject })
           .eq("id", examId)
           .eq("user_id", currentUserId);
         updateErr = fallbackRes.error;
@@ -1186,7 +1208,12 @@ const saveDailyGoal = useCallback(
         prev
           .map((ex) =>
             ex.id === examId
-              ? { ...ex, exam_date: nextDate, target_hours: nextVal }
+              ? {
+                  ...ex,
+                  exam_date: nextDate,
+                  subject: nextSubject,
+                  target_hours: nextVal,
+                }
               : ex
           )
           .sort((a, b) => a.exam_date.localeCompare(b.exam_date))
@@ -1196,8 +1223,9 @@ const saveDailyGoal = useCallback(
     setEditingTargetExamId(null);
     setEditingTargetHoursVal("");
     setEditingExamDateVal("");
+    setEditingExamSubjectVal("");
     triggerHaptic("success");
-    toast.success("Exam updated!", nextDate);
+    toast.success("Exam updated!", nextSubject ? `${nextSubject} · ${nextDate}` : nextDate);
     refreshSchedules();
   };
 
@@ -1864,9 +1892,15 @@ const saveDailyGoal = useCallback(
     const unlockedIds = achievements.filter((a) => a.unlocked).map((a) => a.id);
     const highestNp = resolveActiveNameplateEffect("auto", unlockedIds)?.id ?? null;
     if (!highestNp) return;
+    const remoteNp = resolveDisplayNameplateFromProfileEffect(
+      remoteProfileEffectRaw
+    );
     const prevLocal = loadLocalResolvedNameplate();
-    const syncKey = `${currentUserId}:${highestNp}`;
-    if (prevLocal === highestNp || lastAutoSyncedNameplateRef.current === syncKey) {
+    const syncKey = `${currentUserId}:${highestNp}:${remoteNp ?? "none"}`;
+    if (
+      (remoteNp === highestNp && prevLocal === highestNp) ||
+      lastAutoSyncedNameplateRef.current === syncKey
+    ) {
       return;
     }
     lastAutoSyncedNameplateRef.current = syncKey;
@@ -1877,11 +1911,19 @@ const saveDailyGoal = useCallback(
       loadLocalProfileQuote(),
       { pref: "auto", resolvedId: highestNp }
     );
+    setRemoteProfileEffectRaw(encoded);
     void supabase
       .from("profiles")
       .update({ profile_effect: encoded })
       .eq("user_id", currentUserId);
-  }, [isLoading, currentUserId, achievements, effectPref, customGifUrl]);
+  }, [
+    isLoading,
+    currentUserId,
+    achievements,
+    effectPref,
+    customGifUrl,
+    remoteProfileEffectRaw,
+  ]);
 
   useEffect(() => {
     const handleEffectUpdated = (event: Event) => {
@@ -1896,6 +1938,35 @@ const saveDailyGoal = useCallback(
         setCustomGifUrl(custom.detail.customGifUrl ?? null);
       }
     };
+    const handleNameplateUpdated = (event: Event) => {
+      const custom = event as CustomEvent<{
+        preference?: string;
+        resolvedNameplateId?: string | null;
+      }>;
+      if (!custom.detail) return;
+      const pref =
+        custom.detail.preference === "auto" ||
+        custom.detail.preference === "none" ||
+        typeof custom.detail.preference === "string"
+          ? (custom.detail.preference as "auto" | "none")
+          : loadLocalNameplatePref();
+      setRemoteProfileEffectRaw(
+        encodeProfileEffectBundle(
+          effectPref,
+          customGifUrl,
+          loadLocalProfileQuote(),
+          {
+            pref,
+            resolvedId:
+              (custom.detail.resolvedNameplateId as Parameters<
+                typeof encodeProfileEffectBundle
+              >[3] extends { resolvedId?: infer R }
+                ? R
+                : never) ?? null,
+          }
+        )
+      );
+    };
     const handleChallengeEffectsUpdate = (event: Event) => {
       const custom = event as CustomEvent<{ effects?: ProfileEffectId[] }>;
       if (Array.isArray(custom.detail?.effects)) {
@@ -1904,17 +1975,25 @@ const saveDailyGoal = useCallback(
     };
     window.addEventListener("profile-effect-updated", handleEffectUpdated);
     window.addEventListener(
+      NAMEPLATE_EFFECT_UPDATED_EVENT,
+      handleNameplateUpdated
+    );
+    window.addEventListener(
       "challenge-effects-updated",
       handleChallengeEffectsUpdate
     );
     return () => {
       window.removeEventListener("profile-effect-updated", handleEffectUpdated);
       window.removeEventListener(
+        NAMEPLATE_EFFECT_UPDATED_EVENT,
+        handleNameplateUpdated
+      );
+      window.removeEventListener(
         "challenge-effects-updated",
         handleChallengeEffectsUpdate
       );
     };
-  }, []);
+  }, [customGifUrl, effectPref]);
 
   const deepWorkInsights = useMemo(
     () => computeDeepWorkInsights(sessions, breakMap),
@@ -3877,7 +3956,7 @@ const saveDailyGoal = useCallback(
                   ? resolveSubjectColor(exam.subject, colorBySubject)
                   : null;
                 const loggedSubjectSeconds = exam.subject
-                  ? subjectTotals[exam.subject] || 0
+                  ? lookupSubjectSeconds(subjectTotals, exam.subject)
                   : 0;
                 const loggedHours = loggedSubjectSeconds / 3600;
                 const targetHours =
@@ -3903,7 +3982,7 @@ const saveDailyGoal = useCallback(
                 const matchingMockScores = mockScoresList.filter(
                   (m) =>
                     m.examId === exam.id ||
-                    (exam.subject && m.subject === exam.subject)
+                    (exam.subject && subjectsMatch(m.subject, exam.subject))
                 );
                 const mockAvgPercent =
                   matchingMockScores.length > 0
@@ -4079,6 +4158,27 @@ const saveDailyGoal = useCallback(
                     <div className="border-t border-white/[0.07] pt-2">
                       {editingTargetExamId === exam.id ? (
                         <div className="flex flex-wrap items-center gap-1.5">
+                          <select
+                            value={editingExamSubjectVal}
+                            onChange={(e) =>
+                              setEditingExamSubjectVal(e.target.value)
+                            }
+                            aria-label="Exam subject"
+                            className="h-7 max-w-[160px] rounded-lg border border-white/15 bg-[#111113] px-2 text-xs text-white outline-none"
+                          >
+                            <option value="">No subject</option>
+                            {availableSubjects.map((sub) => (
+                              <option key={sub} value={sub}>
+                                {sub}
+                              </option>
+                            ))}
+                            {exam.subject &&
+                              !availableSubjects.includes(exam.subject) && (
+                                <option value={exam.subject}>
+                                  {exam.subject}
+                                </option>
+                              )}
+                          </select>
                           <input
                             type="date"
                             value={editingExamDateVal}
@@ -4119,6 +4219,7 @@ const saveDailyGoal = useCallback(
                               setEditingTargetExamId(null);
                               setEditingTargetHoursVal("");
                               setEditingExamDateVal("");
+                              setEditingExamSubjectVal("");
                             }}
                             className="h-7 rounded-lg border border-white/12 px-2 text-[11px] text-white/60"
                           >
@@ -4170,7 +4271,10 @@ const saveDailyGoal = useCallback(
                                   activePlannedExamCount
                                 : dailyAverageSeconds / 3600;
                             const subjectPace = exam.subject
-                              ? recent7DaySubjectPaceHours[exam.subject] || 0
+                              ? lookupSubjectSeconds(
+                                  recent7DaySubjectPaceHours,
+                                  exam.subject
+                                )
                               : 0;
                             const forecast = computeExamReadinessForecast({
                               targetHours,

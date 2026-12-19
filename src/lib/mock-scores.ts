@@ -1,3 +1,5 @@
+import { subjectsMatch } from "./subject-matching.ts";
+
 export type MockScoreEntry = {
   id: string;
   examId?: number | null;
@@ -108,6 +110,27 @@ export function deleteMockScore(
   return updated;
 }
 
+export function renameSubjectInMockScores(
+  userId: string,
+  oldName: string,
+  newName: string
+): void {
+  const cleanNew = newName.trim().slice(0, 80);
+  if (!userId || !cleanNew) return;
+  const existing = loadAllMockScores(userId);
+  let changed = false;
+  const next = existing.map((entry) => {
+    if (subjectsMatch(entry.subject, oldName) && entry.subject !== cleanNew) {
+      changed = true;
+      return { ...entry, subject: cleanNew };
+    }
+    return entry;
+  });
+  if (changed) {
+    saveAllMockScores(userId, next);
+  }
+}
+
 export function getSubjectMockStats(
   entries: MockScoreEntry[],
   examId?: number | null,
@@ -121,7 +144,7 @@ export function getSubjectMockStats(
   const items = entries
     .filter((e) => {
       if (examId && e.examId === examId) return true;
-      if (subject && e.subject.toLowerCase() === subject.toLowerCase()) {
+      if (subject && subjectsMatch(e.subject, subject)) {
         return true;
       }
       return false;

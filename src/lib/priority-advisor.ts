@@ -1,4 +1,5 @@
 import type { MockScoreEntry } from "./mock-scores";
+import { lookupSubjectSeconds, subjectsMatch } from "./subject-matching.ts";
 
 export type PriorityExamInput = {
   id: number;
@@ -38,7 +39,7 @@ export function computeStudyPriorityAdvice({
     const daysLeft = getDaysRemaining(exam.exam_date);
     const subjectName = exam.subject || exam.title;
     const loggedHours = exam.subject
-      ? (subjectTotals[exam.subject] || 0) / 3600
+      ? lookupSubjectSeconds(subjectTotals, exam.subject) / 3600
       : 0;
     const targetHours =
       typeof exam.target_hours === "number" && exam.target_hours > 0
@@ -50,8 +51,7 @@ export function computeStudyPriorityAdvice({
       .filter(
         (m) =>
           m.examId === exam.id ||
-          (exam.subject &&
-            m.subject.toLowerCase() === exam.subject.toLowerCase())
+          (exam.subject && subjectsMatch(m.subject, exam.subject))
       )
       .sort((a, b) => a.date.localeCompare(b.date));
 

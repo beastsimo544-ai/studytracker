@@ -1147,7 +1147,11 @@ function ProfilePageContent() {
     const encodedBundle = encodeProfileEffectBundle(
       effectPref,
       customGifUrl,
-      cleaned
+      cleaned,
+      {
+        pref: nameplatePref,
+        resolvedId: loadLocalResolvedNameplate(),
+      }
     );
 
     setIsSavingQuote(true);
