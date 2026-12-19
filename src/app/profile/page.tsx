@@ -271,6 +271,9 @@ function ProfilePageContent() {
     ProfileEffectId[]
   >([]);
   const [isEffectPickerOpen, setIsEffectPickerOpen] = useState(false);
+  const [effectPickerInitialTab, setEffectPickerInitialTab] = useState<
+    "profile" | "nameplates"
+  >("profile");
   const [isGifLightboxOpen, setIsGifLightboxOpen] = useState(false);
   const lastAutoSyncedNameplateRef = useRef<string | null>(null);
 
@@ -1790,8 +1793,71 @@ function ProfilePageContent() {
                   );
                 })()}
 
+                {!effectsDisabled && activeNameplate &&
+                  (isSelf ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEffectPickerInitialTab("nameplates");
+                        setIsEffectPickerOpen(true);
+                      }}
+                      className={`relative mt-2.5 flex w-full items-center justify-between gap-2 overflow-hidden rounded-xl border bg-[#09090b] px-3 py-2 text-left transition hover:brightness-110 ${getNameplateBorderClass(activeNameplate.id)}`}
+                    >
+                      <NameplateEffect
+                        effectId={activeNameplate.id}
+                        variant="tile"
+                      />
+                      <div className="relative z-10 flex min-w-0 items-center gap-2">
+                        <span className="shrink-0 text-sm">
+                          {activeNameplate.icon}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="truncate text-xs font-bold text-white">
+                              {activeNameplate.name}
+                            </span>
+                            <span
+                              className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider ${activeNameplate.badgeClass}`}
+                            >
+                              {activeNameplate.isMythic
+                                ? "👑 Mythic"
+                                : `Tier ${activeNameplate.tier}`}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                      <span className="relative z-10 shrink-0 text-[10px] font-semibold text-white/75">
+                        Swap →
+                      </span>
+                    </button>
+                  ) : (
+                    <div
+                      className={`relative mt-2.5 flex w-full items-center justify-between gap-2 overflow-hidden rounded-xl border bg-[#09090b] px-3 py-2 ${getNameplateBorderClass(activeNameplate.id)}`}
+                    >
+                      <NameplateEffect
+                        effectId={activeNameplate.id}
+                        variant="tile"
+                      />
+                      <div className="relative z-10 flex min-w-0 items-center gap-2">
+                        <span className="shrink-0 text-sm">
+                          {activeNameplate.icon}
+                        </span>
+                        <span className="truncate text-xs font-bold text-white">
+                          {activeNameplate.name}
+                        </span>
+                        <span
+                          className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider ${activeNameplate.badgeClass}`}
+                        >
+                          {activeNameplate.isMythic
+                            ? "👑 Mythic"
+                            : `Tier ${activeNameplate.tier}`}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+
                 {canViewStats && (
-                  <p className="mt-1 text-xs text-white/55 tabular-nums">
+                  <p className="mt-1.5 text-xs text-white/55 tabular-nums">
                     {unlockedCount} / {achievements.length} achievements
                   </p>
                 )}
@@ -1926,7 +1992,10 @@ function ProfilePageContent() {
                 <>
                   <button
                     type="button"
-                    onClick={() => setIsEffectPickerOpen(true)}
+                    onClick={() => {
+                      setEffectPickerInitialTab("profile");
+                      setIsEffectPickerOpen(true);
+                    }}
                     className="h-8 flex-1 rounded-xl bg-white px-3 text-xs font-semibold text-black transition hover:bg-white/90"
                   >
                     Customize Profile
@@ -2978,6 +3047,7 @@ function ProfilePageContent() {
       {isSelf && isEffectPickerOpen && (
         <ProfileEffectPicker
           mode="modal"
+          initialTab={effectPickerInitialTab}
           open={isEffectPickerOpen}
           onClose={() => setIsEffectPickerOpen(false)}
           userId={viewerId}

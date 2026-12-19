@@ -148,6 +148,14 @@ import {
   formatFocusCheckDuration,
 } from "@/lib/exam-focus-check";
 import {
+  computeManualSubjectGoalProgress,
+  loadManualSubjectGoals,
+  MANUAL_SUBJECT_GOALS_UPDATED_EVENT,
+  saveManualSubjectGoals,
+  setManualSubjectGoalMinutes,
+  type ManualSubjectGoalsMap,
+} from "@/lib/manual-subject-goals";
+import {
   computeExamDailyPlan,
   createEmptyTodayFocusOverrides,
   DEFAULT_EXAM_PLANNER_PREFS,
@@ -338,6 +346,10 @@ export default function Dashboard() {
   const [editingExamDateVal, setEditingExamDateVal] = useState("");
   const [isSavingExam, setIsSavingExam] = useState(false);
   const [dailyGoalMode, setDailyGoalMode] = useState<DailyGoalMode>("manual");
+  const [manualSubjectGoals, setManualSubjectGoals] =
+    useState<ManualSubjectGoalsMap>({});
+  const [isEditingManualSubjectGoals, setIsEditingManualSubjectGoals] =
+    useState(false);
   const [examPlannerPrefs, setExamPlannerPrefs] = useState<ExamPlannerPrefs>(
     DEFAULT_EXAM_PLANNER_PREFS
   );
@@ -703,6 +715,7 @@ export default function Dashboard() {
       }
 
       setDailyGoalMode(loadDailyGoalMode(user.id));
+      setManualSubjectGoals(loadManualSubjectGoals(user.id));
       setExamPlannerPrefs(loadExamPlannerPrefs(user.id));
       setTodayFocusOverrides(loadTodayFocusOverrides(user.id));
       setExamSyllabi(loadAllExamSyllabi(user.id));
@@ -783,6 +796,7 @@ export default function Dashboard() {
       setArchivedExams(loadArchivedExams(currentUserId));
       setBreakMap(loadDailyBreakMap(currentUserId));
       setMockScoresList(loadAllMockScores(currentUserId));
+      setManualSubjectGoals(loadManualSubjectGoals(currentUserId));
       try {
         const savedDensity = localStorage.getItem(
           `studytracker_dashboard_density_v1_${currentUserId}`
@@ -797,6 +811,10 @@ export default function Dashboard() {
     window.addEventListener(WEEKDAY_GOALS_UPDATED_EVENT, syncLocalDashQueues);
     window.addEventListener(BREAK_LOGS_UPDATED_EVENT, syncLocalDashQueues);
     window.addEventListener(MOCK_SCORES_UPDATED_EVENT, syncLocalDashQueues);
+    window.addEventListener(
+      MANUAL_SUBJECT_GOALS_UPDATED_EVENT,
+      syncLocalDashQueues
+    );
     window.addEventListener(CLOUD_PREFS_HYDRATED_EVENT, syncLocalDashQueues);
     return () => {
       window.removeEventListener(
@@ -805,6 +823,14 @@ export default function Dashboard() {
       );
       window.removeEventListener(
         REVIEW_QUEUE_UPDATED_EVENT,
+        syncLocalDashQueues
+      );
+      window.removeEventListener(
+        MOCK_SCORES_UPDATED_EVENT,
+        syncLocalDashQueues
+      );
+      window.removeEventListener(
+        MANUAL_SUBJECT_GOALS_UPDATED_EVENT,
         syncLocalDashQueues
       );
       window.removeEventListener(
@@ -1295,6 +1321,42 @@ export default function Dashboard() {
     };
   }, [sessions, sessionsByDay, colorBySubject]);
 
+  const todaySecondsBySubject = useMemo(() => {
+    const todayKey = toStudyDayKey(new Date());
+    const map: Record<string, number> = {};
+    for (const s of sessionsByDay.get(todayKey) ?? []) {
+      const name = (s.subject || "").trim();
+      if (!name) continue;
+      map[name] = (map[name] || 0) + (Number(s.duration) || 0);
+    }
+    return map;
+  }, [sessionsByDay]);
+
+  const manualSubjectPlan = useMemo(
+    () =>
+      computeManualSubjectGoalProgress(
+        manualSubjectGoals,
+        todaySecondsBySubject
+      ),
+    [manualSubjectGoals, todaySecondsBySubject]
+  );
+
+  const manualSubjectCandidates = useMemo(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    const add = (raw: string | null | undefined) => {
+      const name = (raw || "").trim();
+      if (!name || seen.has(name)) return;
+      seen.add(name);
+      out.push(name);
+    };
+    availableSubjects.forEach(add);
+    exams.forEach((e) => add(e.subject || e.title));
+    Object.keys(manualSubjectGoals).forEach(add);
+    sessions.slice(0, 60).forEach((s) => add(s.subject));
+    return out;
+  }, [availableSubjects, exams, manualSubjectGoals, sessions]);
+
   const formatDuration = (totalSeconds: number) => {
     const hours = Math.floor(totalSeconds / 3600);
     const minutes = Math.floor((totalSeconds % 3600) / 60);
@@ -1488,6 +1550,20 @@ export default function Dashboard() {
       todayFocusOverrides,
     ]
   );
+
+  const handleCopyExamHoursToManual = () => {
+    if (!currentUserId || examDailyPlan.todayItems.length === 0) return;
+    const next: ManualSubjectGoalsMap = { ...manualSubjectGoals };
+    for (const item of examDailyPlan.todayItems) {
+      const key = (item.exam.subject || item.exam.title || "").trim();
+      if (!key) continue;
+      next[key] = Math.max(0, Math.round(item.todayTargetMinutes));
+    }
+    const saved = saveManualSubjectGoals(currentUserId, next);
+    setManualSubjectGoals(saved);
+    setIsEditingManualSubjectGoals(true);
+    toast.success("Copied today's exam hours into your manual targets");
+  };
 
   const examFocusCheck = useMemo(
     () =>
@@ -2792,7 +2868,264 @@ export default function Dashboard() {
               )}
           </div>
 
-          {(examDailyPlan.todayItems.length > 0 ||
+          {dailyGoalMode === "manual" ? (
+            <div className="mt-3.5 border-t border-white/[0.08] pt-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-white/50">
+                    Today&apos;s Subject Goals
+                  </span>
+                  {manualSubjectPlan.totalTargetMinutes > 0 && (
+                    <span className="text-[11px] text-white/45 tabular-nums">
+                      Total: {formatDuration(manualSubjectPlan.totalTargetMinutes * 60)}
+                    </span>
+                  )}
+                  {manualSubjectPlan.totalTargetMinutes > 0 &&
+                    manualSubjectPlan.totalTargetMinutes !== dailyGoalMinutes && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void saveDailyGoal(manualSubjectPlan.totalTargetMinutes);
+                          toast.success(
+                            `Daily goal matched to ${formatDuration(manualSubjectPlan.totalTargetMinutes * 60)}`
+                          );
+                        }}
+                        className="rounded-md border border-amber-400/35 bg-amber-500/12 px-2 py-0.5 text-[10px] font-semibold text-amber-200 transition hover:bg-amber-500/20"
+                      >
+                        Match goal
+                      </button>
+                    )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {manualSubjectPlan.totalCount > 0 && (
+                    <span className="text-[11px] text-white/50 tabular-nums">
+                      {manualSubjectPlan.doneCount}/{manualSubjectPlan.totalCount} done
+                    </span>
+                  )}
+                  {examDailyPlan.todayItems.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleCopyExamHoursToManual}
+                      className="rounded-lg border border-white/10 bg-[#09090b] px-2 py-0.5 text-[10px] font-medium text-white/65 transition hover:border-white/25 hover:text-white"
+                    >
+                      Copy from exams
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setIsEditingManualSubjectGoals((prev) => !prev)
+                    }
+                    className={`rounded-lg border px-2 py-0.5 text-[10px] font-semibold transition ${
+                      isEditingManualSubjectGoals
+                        ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-200"
+                        : "border-white/15 bg-white/[0.05] text-white/85 hover:border-white/30 hover:text-white"
+                    }`}
+                  >
+                    {isEditingManualSubjectGoals ? "Done" : "Edit hours"}
+                  </button>
+                </div>
+              </div>
+
+              {isEditingManualSubjectGoals ? (
+                manualSubjectCandidates.length > 0 ? (
+                  <div className="mt-2 max-h-64 space-y-2 overflow-y-auto pr-0.5">
+                    {manualSubjectCandidates.map((subjectName) => {
+                      const dotColor = resolveSubjectColor(
+                        subjectName,
+                        colorBySubject
+                      );
+                      const mins = manualSubjectGoals[subjectName] ?? 0;
+                      const h = Math.floor(mins / 60);
+                      const m = mins % 60;
+
+                      return (
+                        <div
+                          key={subjectName}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-[#09090b] px-3 py-2"
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span
+                              aria-hidden="true"
+                              className="h-2 w-2 shrink-0 rounded-full"
+                              style={{ backgroundColor: dotColor }}
+                            />
+                            <p className="truncate text-xs font-semibold text-white">
+                              {subjectName}
+                            </p>
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <div className="flex items-center gap-1 rounded-lg border border-white/12 bg-[#111113] px-2 py-1">
+                              <input
+                                type="number"
+                                min="0"
+                                max="23"
+                                aria-label={`${subjectName} target hours`}
+                                value={h}
+                                onChange={(e) => {
+                                  if (!currentUserId) return;
+                                  const raw = e.target.value;
+                                  const nextH =
+                                    raw === ""
+                                      ? 0
+                                      : Math.min(23, Math.max(0, Number(raw) || 0));
+                                  setManualSubjectGoals(
+                                    setManualSubjectGoalMinutes(
+                                      currentUserId,
+                                      subjectName,
+                                      nextH * 60 + m
+                                    )
+                                  );
+                                }}
+                                className="w-8 bg-transparent text-center text-base font-medium tabular-nums text-white outline-none sm:text-xs"
+                              />
+                              <span className="text-[10px] text-white/45">h</span>
+                            </div>
+
+                            <div className="flex items-center gap-1 rounded-lg border border-white/12 bg-[#111113] px-2 py-1">
+                              <input
+                                type="number"
+                                min="0"
+                                max="59"
+                                aria-label={`${subjectName} target minutes`}
+                                value={m}
+                                onChange={(e) => {
+                                  if (!currentUserId) return;
+                                  const raw = e.target.value;
+                                  const nextM =
+                                    raw === ""
+                                      ? 0
+                                      : Math.min(59, Math.max(0, Number(raw) || 0));
+                                  setManualSubjectGoals(
+                                    setManualSubjectGoalMinutes(
+                                      currentUserId,
+                                      subjectName,
+                                      h * 60 + nextM
+                                    )
+                                  );
+                                }}
+                                className="w-8 bg-transparent text-center text-base font-medium tabular-nums text-white outline-none sm:text-xs"
+                              />
+                              <span className="text-[10px] text-white/45">m</span>
+                            </div>
+
+                            {mins > 0 && (
+                              <button
+                                type="button"
+                                aria-label={`Clear ${subjectName} target`}
+                                onClick={() => {
+                                  if (!currentUserId) return;
+                                  setManualSubjectGoals(
+                                    setManualSubjectGoalMinutes(
+                                      currentUserId,
+                                      subjectName,
+                                      0
+                                    )
+                                  );
+                                }}
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 text-xs text-white/45 transition hover:border-rose-400/35 hover:text-rose-300"
+                              >
+                                ×
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="mt-2 rounded-xl border border-dashed border-white/12 bg-[#09090b]/60 px-3 py-2.5 text-xs text-white/50">
+                    No subjects yet —{" "}
+                    <Link
+                      href="/subject"
+                      className="font-semibold text-emerald-300 hover:underline"
+                    >
+                      add a subject
+                    </Link>{" "}
+                    to assign manual daily hours.
+                  </p>
+                )
+              ) : manualSubjectPlan.items.length > 0 ? (
+                <div className="mt-2 max-h-64 space-y-2 overflow-y-auto pr-0.5">
+                  {manualSubjectPlan.items.map((item) => {
+                    const dotColor = resolveSubjectColor(
+                      item.subject,
+                      colorBySubject
+                    );
+                    const timerHref = `/timer?subject=${encodeURIComponent(item.subject)}`;
+
+                    return (
+                      <div
+                        key={item.subject}
+                        className="rounded-xl border border-white/[0.07] bg-[#09090b] px-3 py-2"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span
+                              aria-hidden="true"
+                              className="h-2 w-2 shrink-0 rounded-full"
+                              style={{ backgroundColor: dotColor }}
+                            />
+                            <p className="truncate text-xs font-semibold text-white">
+                              {item.subject}
+                            </p>
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {item.isDoneToday ? (
+                              <span className="text-[11px] font-semibold text-emerald-300">
+                                ✓ Done today
+                              </span>
+                            ) : (
+                              <span className="font-mono text-[11px] text-white/75 tabular-nums">
+                                {formatDuration(item.loggedTodaySeconds)} /{" "}
+                                {formatDuration(item.targetSeconds)}
+                              </span>
+                            )}
+                            <Link
+                              href={timerHref}
+                              className="inline-flex h-6 items-center rounded-lg border border-white/15 bg-white/[0.05] px-2 text-[10px] font-semibold text-white transition hover:border-emerald-400/45 hover:bg-emerald-500/15 hover:text-emerald-200"
+                            >
+                              ▶ Study
+                            </Link>
+                          </div>
+                        </div>
+
+                        <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-white/[0.08]">
+                          <div
+                            className={`h-full rounded-full transition-all ${
+                              item.isDoneToday
+                                ? "bg-emerald-400"
+                                : "bg-emerald-400/75"
+                            }`}
+                            style={{
+                              width: `${Math.max(item.loggedTodaySeconds > 0 ? 4 : 0, item.progressPercent)}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-white/12 bg-[#09090b]/60 px-3 py-2">
+                  <span className="text-[11px] text-white/50">
+                    Want per-subject hours? Set how long to study each subject
+                    today.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingManualSubjectGoals(true)}
+                    className="shrink-0 rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-1 text-[10px] font-semibold text-emerald-200 transition hover:bg-emerald-500/25"
+                  >
+                    + Set subject hours
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (examDailyPlan.todayItems.length > 0 ||
             examDailyPlan.offDayItems.length > 0) && (
             <div className="mt-3.5 border-t border-white/[0.08] pt-3">
               <div className="flex flex-wrap items-center justify-between gap-2">

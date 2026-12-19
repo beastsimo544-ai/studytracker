@@ -6,6 +6,7 @@ import {
 import { BREAK_LOGS_UPDATED_EVENT } from "@/lib/break-tracker";
 import { EXAM_ARCHIVE_UPDATED_EVENT } from "@/lib/exam-archive";
 import { EXAM_SYLLABUS_UPDATED_EVENT } from "@/lib/exam-syllabus";
+import { MANUAL_SUBJECT_GOALS_UPDATED_EVENT } from "@/lib/manual-subject-goals";
 import { MOCK_SCORES_UPDATED_EVENT } from "@/lib/mock-scores";
 import { PRIVACY_PREFS_UPDATED_EVENT } from "@/lib/privacy-prefs";
 import {
@@ -42,6 +43,7 @@ const PER_USER_PREFIXES = [
   "studyDailyGoalMode_",
   "studyExamPlannerPrefs_",
   "studytracker_today_focus_v1_",
+  "studytracker_manual_subject_goals_v1_",
 ] as const;
 
 const GLOBAL_SYNC_KEYS = [
@@ -149,6 +151,7 @@ function dispatchPreferenceHydratedEvents() {
   if (typeof window === "undefined") return;
   window.dispatchEvent(new CustomEvent(CLOUD_PREFS_HYDRATED_EVENT));
   window.dispatchEvent(new CustomEvent(EXAM_SYLLABUS_UPDATED_EVENT));
+  window.dispatchEvent(new CustomEvent(MANUAL_SUBJECT_GOALS_UPDATED_EVENT));
   window.dispatchEvent(new CustomEvent(WEEKDAY_GOALS_UPDATED_EVENT));
   window.dispatchEvent(new CustomEvent(EXAM_ARCHIVE_UPDATED_EVENT));
   window.dispatchEvent(new CustomEvent(REVIEW_QUEUE_UPDATED_EVENT));

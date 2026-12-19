@@ -57,6 +57,10 @@ import {
   resolveActiveNameplateEffect,
   resolveDisplayNameplateFromProfileEffect,
 } from "../src/lib/nameplate-effects.ts";
+import {
+  computeManualSubjectGoalProgress,
+  sanitizeManualSubjectGoals,
+} from "../src/lib/manual-subject-goals.ts";
 import { computeExamReadinessScore } from "../src/lib/study-insights.ts";
 import {
   AUTO_PAUSE_UNATTENDED_MS,
@@ -1349,4 +1353,44 @@ test("nameplate-effects defines 10 unique tiers ending in Sovereign Gold and dec
     resolveDisplayNameplateFromProfileEffect("STPE1:{broken"),
     null
   );
+});
+
+test("manual-subject-goals sanitizes targets, computes progress, and sorts cleanly", () => {
+  const sanitized = sanitizeManualSubjectGoals({
+    "  Math  ": 90.4,
+    Physics: 2000, // clamped to 1440
+    Zero: 0,
+    Neg: -30,
+    Bad: Number.NaN,
+    "   ": 60,
+  });
+  assert.deepEqual(sanitized, {
+    Math: 90,
+    Physics: 1440,
+  });
+
+  const progress = computeManualSubjectGoalProgress(
+    {
+      AI: 120,
+      Networks: 60,
+      Biology: 60,
+    },
+    {
+      AI: 60 * 60,
+      Networks: 75 * 60,
+      Biology: 0,
+    }
+  );
+  assert.equal(progress.totalTargetMinutes, 240);
+  assert.equal(progress.totalCount, 3);
+  assert.equal(progress.doneCount, 1);
+  assert.deepEqual(
+    progress.items.map((i) => i.subject),
+    ["AI", "Biology", "Networks"]
+  );
+  assert.equal(progress.items[0].progressPercent, 50);
+  assert.equal(progress.items[0].isDoneToday, false);
+  assert.equal(progress.items[1].progressPercent, 0);
+  assert.equal(progress.items[2].progressPercent, 100);
+  assert.equal(progress.items[2].isDoneToday, true);
 });

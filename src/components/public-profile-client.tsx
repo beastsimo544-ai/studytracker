@@ -2,6 +2,9 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import NameplateEffect, {
+  getNameplateBorderClass,
+} from "@/components/nameplate-effect";
 import ProfileEffectOverlay, {
   ProfileEffectPill,
 } from "@/components/profile-effect-overlay";
@@ -9,6 +12,10 @@ import UserAvatar from "@/components/user-avatar";
 import NowPlayingPill from "@/components/now-playing-pill";
 import { isLiveBreakStatus, parseLiveBreakStatus } from "@/lib/break-tracker";
 import { formatCountryBadge } from "@/lib/country-format";
+import {
+  getNameplateEffectById,
+  resolveDisplayNameplateFromProfileEffect,
+} from "@/lib/nameplate-effects";
 import { parseProfileEffectBundle } from "@/lib/profile-effects";
 import { supabase } from "@/lib/supabase";
 
@@ -136,6 +143,9 @@ export default function PublicProfileClient({
     effectBundle.effectPref !== "none" && effectBundle.effectPref !== "auto"
       ? effectBundle.effectPref
       : null;
+  const activeNameplate = getNameplateEffectById(
+    resolveDisplayNameplateFromProfileEffect(profile.profile_effect)
+  );
   const exams = Array.isArray(profile.upcoming_exams)
     ? profile.upcoming_exams
     : [];
@@ -203,6 +213,29 @@ export default function PublicProfileClient({
               <p className="mt-1 text-[11px] text-white/45">
                 Daily goal: {formatHoursMinutes((profile.daily_goal_minutes || 120) * 60)} / day
               </p>
+              {activeNameplate && (
+                <div
+                  className={`relative mt-2.5 flex max-w-xs items-center gap-2 overflow-hidden rounded-xl border bg-[#09090b] px-3 py-1.5 ${getNameplateBorderClass(activeNameplate.id)}`}
+                >
+                  <NameplateEffect
+                    effectId={activeNameplate.id}
+                    variant="tile"
+                  />
+                  <span className="relative z-10 shrink-0 text-sm">
+                    {activeNameplate.icon}
+                  </span>
+                  <span className="relative z-10 truncate text-xs font-bold text-white">
+                    {activeNameplate.name}
+                  </span>
+                  <span
+                    className={`relative z-10 shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider ${activeNameplate.badgeClass}`}
+                  >
+                    {activeNameplate.isMythic
+                      ? "👑 Mythic"
+                      : `Tier ${activeNameplate.tier}`}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
 
