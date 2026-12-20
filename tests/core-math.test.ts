@@ -86,6 +86,13 @@ import {
   isTerminalBetaModalStatus,
   shouldAutoOpenBetaModal,
 } from "../src/lib/android-beta-modal.ts";
+import {
+  buildLocalStudyTimerPayloadFromSynced,
+  MAX_SYNCED_RUNNING_AGE_MS,
+  parseSyncedTimerState,
+  shouldApplyRemoteTimerState,
+  synthesizeSyncedTimerFromLegacyLiveStatus,
+} from "../src/lib/timer-sync-math.ts";
 import { computeExamReadinessScore } from "../src/lib/study-insights.ts";
 import {
   AUTO_PAUSE_UNATTENDED_MS,
@@ -1643,4 +1650,127 @@ test("android-beta-modal enforces storage statuses, native suppression, and sequ
   assert.equal(isBetaStepUnlocked(3, new Set([1])), false);
   assert.equal(isBetaStepUnlocked(3, new Set([2])), false);
   assert.equal(isBetaStepUnlocked(3, new Set([1, 2])), true);
+});
+
+test("timer-sync-math parses, rejects echoes/stale/expired states, and builds local payloads", () => {
+  const nowMs = 1_766_200_000_000;
+
+  const parsed = parseSyncedTimerState({
+    v: 1,
+    deviceId: "dev_phone",
+    updatedAtMs: nowMs - 1000,
+    status: "running",
+    timerMode: "pomodoro",
+    pomodoroPhase: "focus",
+    focusMinutes: 50,
+    breakMinutes: 10,
+    targetMinutes: 90,
+    preset: "50-10",
+    completedPomodoros: 2,
+    selectedSubject: "  Math  ",
+    sessionIntention: "Finish Ch. 3",
+    accumulatedMs: 60_000,
+    startedAt: nowMs - 30_000,
+    sessionStartedAt: nowMs - 90_000,
+    studySegments: [
+      { startMs: nowMs - 90_000, endMs: nowMs - 30_000 },
+      { startMs: nowMs, endMs: nowMs - 1000 }, // invalid: end < start
+    ],
+    pauseCount: 1,
+    activeBreakStartedAtMs: null,
+    activeBreakAutoResume: false,
+    idleReason: null,
+    lastFinishedAtMs: null,
+  });
+
+  assert.ok(parsed);
+  assert.equal(parsed.selectedSubject, "Math");
+  assert.equal(parsed.studySegments.length, 1);
+  assert.equal(parsed.focusMinutes, 50);
+
+  // Echo rejection (same device)
+  assert.equal(
+    shouldApplyRemoteTimerState({
+      remote: parsed,
+      localDeviceId: "dev_phone",
+      lastAppliedUpdatedAtMs: 0,
+      nowMs,
+    }),
+    false
+  );
+
+  // Stale timestamp rejection
+  assert.equal(
+    shouldApplyRemoteTimerState({
+      remote: parsed,
+      localDeviceId: "dev_pc",
+      lastAppliedUpdatedAtMs: nowMs,
+      nowMs,
+    }),
+    false
+  );
+
+  // Valid remote running state acceptance
+  assert.equal(
+    shouldApplyRemoteTimerState({
+      remote: parsed,
+      localDeviceId: "dev_pc",
+      lastAppliedUpdatedAtMs: nowMs - 5000,
+      nowMs,
+    }),
+    true
+  );
+
+  // Expired running state (>12h) rejected
+  const expired = parseSyncedTimerState({
+    ...parsed,
+    updatedAtMs: nowMs,
+    startedAt: nowMs - MAX_SYNCED_RUNNING_AGE_MS - 1000,
+  });
+  assert.equal(
+    shouldApplyRemoteTimerState({
+      remote: expired,
+      localDeviceId: "dev_pc",
+      lastAppliedUpdatedAtMs: 0,
+      nowMs,
+    }),
+    false
+  );
+
+  // Local payload builder computes exact elapsed seconds with zero drift
+  const localPayload = buildLocalStudyTimerPayloadFromSynced(parsed, nowMs);
+  assert.ok(localPayload);
+  assert.equal(localPayload.isRunning, true);
+  assert.equal(localPayload.seconds, 90);
+  assert.equal(localPayload.selectedSubject, "Math");
+
+  // Idle state returns null local payload
+  const idleState = parseSyncedTimerState({
+    ...parsed,
+    status: "idle",
+    idleReason: "finished",
+    startedAt: null,
+    accumulatedMs: 0,
+  });
+  assert.ok(idleState);
+  assert.equal(buildLocalStudyTimerPayloadFromSynced(idleState, nowMs), null);
+
+  // Legacy live status synthesis ignores break tokens & stale timestamps
+  assert.equal(
+    synthesizeSyncedTimerFromLegacyLiveStatus({
+      studyingSubject: "__BREAK__:coffee",
+      studyingStartedAtIso: new Date(nowMs - 60_000).toISOString(),
+      nowMs,
+    }),
+    null
+  );
+  const legacy = synthesizeSyncedTimerFromLegacyLiveStatus({
+    studyingSubject: "Physics",
+    studyingStartedAtIso: new Date(nowMs - 120_000).toISOString(),
+    nowMs,
+  });
+  assert.ok(legacy);
+  assert.equal(legacy.selectedSubject, "Physics");
+  assert.equal(legacy.status, "running");
+  assert.equal(legacy.deviceId, "legacy_live");
 });

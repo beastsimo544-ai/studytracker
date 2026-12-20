@@ -1,8 +1,8 @@
 {
-  "version": "2.2.31",
-  "buildCode": 67,
+  "version": "2.2.32",
+  "buildCode": 68,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Added Course Hub & Shared Notion/PDF Resource Vault, 10 hard achievements & animated nameplates, manual per-subject daily goals with auto-sync, symmetric profile Bento stats, and theme-synced nature Focus Audio.",
-  "releasedAt": "2026-12-19T10:40:00Z"
+  "notes": "Added live cross-device timer sync (Web <-> Android), Ghost Mode privacy toggle, subject rename sync & orphan recovery, auto-equipped highest nameplate, and one-click special effects toggle.",
+  "releasedAt": "2026-12-20T15:35:00Z"
 }

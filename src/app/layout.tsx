@@ -1,5 +1,6 @@
 import AmbientBackground from "@/components/ambient-background";
 import AndroidBetaTesterModal from "@/components/android-beta-tester-modal";
+import CloudTimerSyncBridge from "@/components/cloud-timer-sync-bridge";
 import FreeTrialPopupModal from "@/components/free-trial-popup-modal";
 import IosInstallBanner from "@/components/ios-install-banner";
 import Navbar from "@/components/navbar";
@@ -156,6 +157,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           <PwaUpdateBanner />
           <FreeTrialPopupModal />
           <AndroidBetaTesterModal />
+          <CloudTimerSyncBridge />
         </NotificationProvider>
       </body>
     </html>

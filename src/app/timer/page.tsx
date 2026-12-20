@@ -78,6 +78,13 @@ import {
 } from "@/lib/break-tracker";
 import { CLOUD_PREFS_HYDRATED_EVENT } from "@/lib/cloud-prefs-sync";
 import {
+  CLOUD_TIMER_SYNCED_EVENT,
+  pullCloudTimerState,
+  pushCloudTimerState,
+  type PushTimerStateInput,
+} from "@/lib/timer-sync";
+import type { SyncedTimerState } from "@/lib/timer-sync-math";
+import {
   loadPrivacyPrefs,
   PRIVACY_PREFS_UPDATED_EVENT,
   shouldBroadcastLiveStudyStatus,
@@ -605,6 +612,7 @@ export default function TimerPage() {
   >(null);
   const [activeBreakAutoResume, setActiveBreakAutoResume] = useState(false);
   const [activeBreakElapsedSeconds, setActiveBreakElapsedSeconds] = useState(0);
+  const [syncedFromOtherDevice, setSyncedFromOtherDevice] = useState(false);
 
   const [accumulatedMs, setAccumulatedMs] = useState(0);
   const [startedAt, setStartedAt] = useState<number | null>(null);
@@ -681,6 +689,7 @@ export default function TimerPage() {
   const prevTodayDayKeyRef = useRef<string>(todayDayKey);
   const sessionBaselineRef = useRef<ScreenTimeBaseline | null>(null);
   const userPickedSubjectRef = useRef(false);
+  const isApplyingRemoteTimerRef = useRef(false);
 
   const selectSubjectAndRemember = useCallback(
     (nextSubject: string, markUserPick = true) => {
@@ -1626,6 +1635,7 @@ export default function TimerPage() {
 
       if (user) {
         reconcileTasksWithUser(user);
+        void pullCloudTimerState(user.id);
         void loadUserBillingProfile(user.id).then((billing) => {
           isProRef.current = billing.isPro;
           setIsPro(billing.isPro);
@@ -2593,6 +2603,184 @@ export default function TimerPage() {
     return () => window.clearInterval(refreshInterval);
   }, [hasHydrated, startedAt, activeBreakStartedAtMs]);
 
+  const pushTimerTransition = (overrides: Partial<PushTimerStateInput>) => {
+    const uid = currentUserIdRef.current;
+    if (!uid || isApplyingRemoteTimerRef.current) return;
+    setSyncedFromOtherDevice(false);
+
+    const effectiveStatus =
+      overrides.status ??
+      (startedAtRef.current !== null
+        ? "running"
+        : accumulatedMs > 0
+          ? "paused"
+          : "idle");
+
+    void pushCloudTimerState(uid, {
+      status: effectiveStatus,
+      timerMode,
+      pomodoroPhase,
+      focusMinutes,
+      breakMinutes,
+      targetMinutes,
+      preset,
+      completedPomodoros,
+      selectedSubject,
+      sessionIntention,
+      accumulatedMs,
+      startedAt: effectiveStatus === "running" ? startedAtRef.current : null,
+      sessionStartedAt: sessionStartedAtRef.current,
+      studySegments: studySegmentsRef.current,
+      pauseCount: pauseCountRef.current,
+      activeBreakStartedAtMs,
+      activeBreakAutoResume,
+      idleReason: null,
+      lastFinishedAtMs: null,
+      ...overrides,
+    });
+  };
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+
+    const handleCloudTimerSynced = (event: Event) => {
+      const custom = event as CustomEvent<{
+        userId?: string;
+        state?: SyncedTimerState;
+      }>;
+      const state = custom.detail?.state;
+      const uid = currentUserIdRef.current;
+      if (!state || !uid || custom.detail?.userId !== uid) return;
+
+      isApplyingRemoteTimerRef.current = true;
+      window.setTimeout(() => {
+        isApplyingRemoteTimerRef.current = false;
+      }, 0);
+
+      setTimerMode(state.timerMode);
+      setPomodoroPhase(state.pomodoroPhase);
+      setFocusMinutes(state.focusMinutes);
+      setBreakMinutes(state.breakMinutes);
+      setTargetMinutes(state.targetMinutes);
+      setPreset(state.preset);
+      setCompletedPomodoros(state.completedPomodoros);
+      if (state.selectedSubject) {
+        setSelectedSubject(state.selectedSubject);
+      }
+      setSessionIntention(state.sessionIntention);
+
+      pauseCountRef.current = state.pauseCount;
+      setPauseCount(state.pauseCount);
+      studySegmentsRef.current = state.studySegments;
+      setStudySegments(state.studySegments);
+      sessionStartedAtRef.current = state.sessionStartedAt;
+      setSessionStartedAt(state.sessionStartedAt);
+
+      const isRunningRemote =
+        state.status === "running" && state.startedAt !== null;
+      const nowMs = Date.now();
+      const elapsedMs =
+        state.accumulatedMs +
+        (isRunningRemote && state.startedAt !== null
+          ? Math.max(0, nowMs - state.startedAt)
+          : 0);
+
+      setAccumulatedMs(state.accumulatedMs);
+      startedAtRef.current = isRunningRemote ? state.startedAt : null;
+      setStartedAt(isRunningRemote ? state.startedAt : null);
+      lastCheckInAtRef.current = isRunningRemote ? state.startedAt : null;
+      setLastCheckInAt(isRunningRemote ? state.startedAt : null);
+      setSeconds(Math.max(0, Math.floor(elapsedMs / 1000)));
+      setCheckInSecondsLeft(null);
+      checkInCueShownRef.current = false;
+      setSessionGuardModal(null);
+
+      setActiveBreakStartedAtMs(state.activeBreakStartedAtMs);
+      setActiveBreakAutoResume(Boolean(state.activeBreakAutoResume));
+      setActiveBreakElapsedSeconds(
+        state.activeBreakStartedAtMs !== null
+          ? Math.max(0, Math.floor((nowMs - state.activeBreakStartedAtMs) / 1000))
+          : 0
+      );
+
+      setSyncedFromOtherDevice(
+        state.status !== "idle" || state.activeBreakStartedAtMs !== null
+      );
+
+      if (isRunningRemote && state.startedAt !== null) {
+        setStatusBanner("");
+        if (!allNotificationsMuted) {
+          syncLiveNotificationRef.current?.();
+          if (state.timerMode === "pomodoro") {
+            const targetSecs =
+              (state.pomodoroPhase === "break"
+                ? state.breakMinutes
+                : state.focusMinutes) * 60;
+            const remainingMs = Math.max(
+              0,
+              targetSecs * 1000 - state.accumulatedMs
+            );
+            void schedulePomodoroFinishNotification({
+              endTimestampMs: state.startedAt + remainingMs,
+              isBreak: state.pomodoroPhase === "break",
+              subject: state.selectedSubject || "Study",
+              durationMinutes:
+                state.pomodoroPhase === "break"
+                  ? state.breakMinutes
+                  : state.focusMinutes,
+            });
+          }
+        }
+      } else {
+        void clearOngoingTimerNotification();
+        void cancelPomodoroFinishNotification();
+        if (state.activeBreakStartedAtMs !== null) {
+          setStatusBanner("☕ On Break — synced from another device.");
+        } else if (state.status === "idle" && state.idleReason === "finished") {
+          setStatusBanner("Study session finished on another device.");
+          toast.info("Timer synced", "Session finished on another device.");
+          void syncUserSessionsDelta(uid, {
+            includeNote: false,
+            forceFull: true,
+          }).then((res) => {
+            if (!Array.isArray(res.sessions)) return;
+            const startOfTodayMs = getStudyDayStartDate(new Date()).getTime();
+            let summedToday = 0;
+            const totals: Record<string, number> = {};
+            const todayTotals: Record<string, number> = {};
+            for (const row of res.sessions) {
+              const dur = Number(row.duration) || 0;
+              if (dur <= 0) continue;
+              const subj = String(row.subject || "").trim();
+              if (subj) {
+                totals[subj] = (totals[subj] || 0) + dur;
+              }
+              if (new Date(row.created_at).getTime() >= startOfTodayMs) {
+                summedToday += dur;
+                if (subj) {
+                  todayTotals[subj] = (todayTotals[subj] || 0) + dur;
+                }
+              }
+            }
+            setTodayPriorSeconds(summedToday);
+            setSubjectTotals(totals);
+            setTodaySubjectTotals(todayTotals);
+          });
+        } else if (state.status === "idle" && state.idleReason === "reset") {
+          setStatusBanner("");
+        }
+      }
+    };
+
+    window.addEventListener(CLOUD_TIMER_SYNCED_EVENT, handleCloudTimerSynced);
+    return () => {
+      window.removeEventListener(
+        CLOUD_TIMER_SYNCED_EVENT,
+        handleCloudTimerSynced
+      );
+    };
+  }, [allNotificationsMuted, toast]);
+
   const startTimer = () => {
     if (
       pomodoroPhase === "focus" &&
@@ -2682,9 +2870,23 @@ export default function TimerPage() {
     } else if (timerMode === "pomodoro" && pomodoroPhase === "break") {
       broadcastLiveStatus(LIVE_BREAK_STATUS_TOKEN, now - accumulatedMs);
     }
+
+    pushTimerTransition({
+      status: "running",
+      startedAt: now,
+      accumulatedMs,
+      sessionStartedAt: sessionStartedAtRef.current,
+      activeBreakStartedAtMs: null,
+      activeBreakAutoResume: false,
+      idleReason: null,
+    });
   };
 
-  const pauseTimerInternal = (keepLiveStatus: boolean, silentCue = false) => {
+  const pauseTimerInternal = (
+    keepLiveStatus: boolean,
+    silentCue = false,
+    skipCloudPush = false
+  ) => {
     if (startedAt === null) return;
     if (!silentCue) {
       triggerHaptic("light");
@@ -2714,6 +2916,16 @@ export default function TimerPage() {
     cancelPomodoroFinishNotification();
     if (!keepLiveStatus) {
       broadcastLiveStatus(null);
+    }
+    if (!skipCloudPush) {
+      pushTimerTransition({
+        status: "paused",
+        startedAt: null,
+        accumulatedMs: totalMs,
+        studySegments: studySegmentsRef.current,
+        pauseCount: pauseCountRef.current,
+        idleReason: null,
+      });
     }
   };
 
@@ -2750,6 +2962,17 @@ export default function TimerPage() {
     clearOngoingTimerNotification();
     cancelPomodoroFinishNotification();
     broadcastLiveStatus(null);
+    pushTimerTransition({
+      status: "idle",
+      startedAt: null,
+      accumulatedMs: 0,
+      sessionStartedAt: null,
+      studySegments: [],
+      pauseCount: 0,
+      activeBreakStartedAtMs: null,
+      activeBreakAutoResume: false,
+      idleReason: "reset",
+    });
   };
 
   const requestResetTimer = () => {
@@ -2788,6 +3011,16 @@ export default function TimerPage() {
     clearOngoingTimerNotification();
     cancelPomodoroFinishNotification();
     void broadcastLiveStatus(null);
+    pushTimerTransition({
+      status: "idle",
+      pomodoroPhase: "focus",
+      startedAt: null,
+      accumulatedMs: 0,
+      sessionStartedAt: null,
+      studySegments: [],
+      pauseCount: 0,
+      idleReason: "reset",
+    });
   };
 
   useEffect(() => {
@@ -2861,12 +3094,16 @@ export default function TimerPage() {
     primeAudioEngine();
     const wasRunningStudy =
       startedAt !== null && !(timerMode === "pomodoro" && pomodoroPhase === "break");
+    const now = getNowMs();
+    const nextAccMs =
+      startedAt !== null
+        ? accumulatedMs + Math.max(0, now - startedAt)
+        : accumulatedMs;
     if (startedAt !== null) {
-      pauseTimerInternal(true, true);
+      pauseTimerInternal(true, true, true);
     }
     triggerHaptic("light");
     playSubtleCue("break_start");
-    const now = getNowMs();
     setActiveBreakStartedAtMs(now);
     setActiveBreakAutoResume(wasRunningStudy);
     setActiveBreakElapsedSeconds(0);
@@ -2877,6 +3114,16 @@ export default function TimerPage() {
     setStatusBanner("☕ On Break — your break time is being tracked.");
     void broadcastLiveStatus(LIVE_BREAK_STATUS_TOKEN, now);
     syncLiveLockScreenNotification({ trackedBreakStartMs: now });
+    pushTimerTransition({
+      status: nextAccMs > 0 ? "paused" : "idle",
+      startedAt: null,
+      accumulatedMs: nextAccMs,
+      studySegments: studySegmentsRef.current,
+      pauseCount: pauseCountRef.current,
+      activeBreakStartedAtMs: now,
+      activeBreakAutoResume: wasRunningStudy,
+      idleReason: null,
+    });
   };
 
   const endTrackedBreak = (resumeStudy: boolean) => {
@@ -2919,6 +3166,10 @@ export default function TimerPage() {
       void broadcastLiveStatus(null);
       triggerHaptic("light");
       playSubtleCue("break_end");
+      pushTimerTransition({
+        activeBreakStartedAtMs: null,
+        activeBreakAutoResume: false,
+      });
     }
   };
 
@@ -3068,6 +3319,21 @@ export default function TimerPage() {
       );
 
       void broadcastLiveStatus(LIVE_BREAK_STATUS_TOKEN, breakStartMs);
+      pushTimerTransition({
+        status: "running",
+        timerMode: "pomodoro",
+        pomodoroPhase: "break",
+        completedPomodoros: completedPomodoros + 1,
+        sessionIntention: "",
+        accumulatedMs: 0,
+        startedAt: breakStartMs,
+        sessionStartedAt: null,
+        studySegments: [],
+        pauseCount: 0,
+        activeBreakStartedAtMs: null,
+        activeBreakAutoResume: false,
+        idleReason: null,
+      });
       if (!allNotificationsMuted) {
         void requestNotificationPermissions({
           userInitiated: isAndroidNative(),
@@ -3301,6 +3567,23 @@ export default function TimerPage() {
         localStorage.removeItem("studyTimer");
         window.dispatchEvent(new CustomEvent(STUDY_TIMER_UPDATED_EVENT));
       }
+      pushTimerTransition({
+        status: "idle",
+        pomodoroPhase: "focus",
+        completedPomodoros: isPomodoroCompletedFocus
+          ? completedPomodoros + 1
+          : completedPomodoros,
+        sessionIntention: "",
+        accumulatedMs: 0,
+        startedAt: null,
+        sessionStartedAt: null,
+        studySegments: [],
+        pauseCount: 0,
+        activeBreakStartedAtMs: null,
+        activeBreakAutoResume: false,
+        idleReason: "finished",
+        lastFinishedAtMs: Date.now(),
+      });
 
       const splitLabel =
         daySlices.length > 1
@@ -4557,7 +4840,13 @@ export default function TimerPage() {
               </svg>
               <select
                 value={selectedSubject}
-                onChange={(e) => setSelectedSubject(e.target.value)}
+                onChange={(e) => {
+                  const nextSubject = e.target.value;
+                  setSelectedSubject(nextSubject);
+                  if (hasSessionProgress) {
+                    pushTimerTransition({ selectedSubject: nextSubject });
+                  }
+                }}
                 disabled={subjects.length === 0}
                 aria-label="Subject"
                 className="absolute inset-0 h-full w-full cursor-pointer rounded-full bg-[#111113] text-white opacity-0 disabled:cursor-not-allowed"
@@ -4988,8 +5277,17 @@ export default function TimerPage() {
           <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
             Study Timer
           </h1>
-          <p className="mt-0.5 text-xs text-white/55 sm:text-sm">
-            Open-ended stopwatch or structured Pomodoro focus.
+          <p className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-white/55 sm:text-sm">
+            <span>Open-ended stopwatch or structured Pomodoro focus.</span>
+            {syncedFromOtherDevice &&
+              (startedAt !== null ||
+                accumulatedMs > 0 ||
+                activeBreakStartedAtMs !== null) && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-500/12 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                  Synced across devices
+                </span>
+              )}
           </p>
         </div>
 
