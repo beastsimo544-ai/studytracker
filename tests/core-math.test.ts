@@ -79,6 +79,13 @@ import {
   renameSubjectInRecord,
   subjectsMatch,
 } from "../src/lib/subject-matching.ts";
+import {
+  ANDROID_BETA_MODAL_STORAGE_KEY,
+  ANDROID_BETA_STEPS,
+  isBetaStepUnlocked,
+  isTerminalBetaModalStatus,
+  shouldAutoOpenBetaModal,
+} from "../src/lib/android-beta-modal.ts";
 import { computeExamReadinessScore } from "../src/lib/study-insights.ts";
 import {
   AUTO_PAUSE_UNATTENDED_MS,
@@ -1599,4 +1606,41 @@ test("subject-matching handles accents, casing, whitespace, orphans, and exam pl
   assert.equal(plan.items.length, 1);
   assert.equal(plan.items[0].loggedTotalHours, 10);
   assert.equal(plan.items[0].loggedTodaySeconds, 3600);
+});
+
+test("android-beta-modal enforces storage statuses, native suppression, and sequential unlocking", () => {
+  assert.equal(ANDROID_BETA_MODAL_STORAGE_KEY, "studytracker_beta_modal_status");
+  assert.equal(ANDROID_BETA_STEPS.length, 3);
+  assert.deepEqual(
+    ANDROID_BETA_STEPS.map((s) => s.url),
+    [
+      "https://groups.google.com/g/studyingtracker",
+      "https://play.google.com/apps/testing/com.studytracker.mohamed.app",
+      "https://play.google.com/store/apps/details?id=com.studytracker.mohamed.app",
+    ]
+  );
+
+  // Terminal statuses
+  assert.equal(isTerminalBetaModalStatus("not_android"), true);
+  assert.equal(isTerminalBetaModalStatus("dismissed"), true);
+  assert.equal(isTerminalBetaModalStatus("completed"), true);
+  assert.equal(isTerminalBetaModalStatus(null), false);
+  assert.equal(isTerminalBetaModalStatus(""), false);
+  assert.equal(isTerminalBetaModalStatus("other"), false);
+
+  // Auto-open logic
+  assert.equal(shouldAutoOpenBetaModal(null, false), true);
+  assert.equal(shouldAutoOpenBetaModal(null, true), false);
+  assert.equal(shouldAutoOpenBetaModal("not_android", false), false);
+  assert.equal(shouldAutoOpenBetaModal("dismissed", false), false);
+  assert.equal(shouldAutoOpenBetaModal("completed", false), false);
+
+  // Sequential step unlocking
+  assert.equal(isBetaStepUnlocked(1, new Set()), true);
+  assert.equal(isBetaStepUnlocked(2, new Set()), false);
+  assert.equal(isBetaStepUnlocked(3, new Set()), false);
+  assert.equal(isBetaStepUnlocked(2, new Set([1])), true);
+  assert.equal(isBetaStepUnlocked(3, new Set([1])), false);
+  assert.equal(isBetaStepUnlocked(3, new Set([2])), false);
+  assert.equal(isBetaStepUnlocked(3, new Set([1, 2])), true);
 });
