@@ -93,6 +93,15 @@ import {
   shouldApplyRemoteTimerState,
   synthesizeSyncedTimerFromLegacyLiveStatus,
 } from "../src/lib/timer-sync-math.ts";
+import {
+  COLOR_MODE_STORAGE_KEY,
+  DARK_THEME_BG,
+  getThemeMetaColor,
+  LIGHT_THEME_BG,
+  normalizeColorModePreference,
+  OLED_THEME_BG,
+  resolveColorMode,
+} from "../src/lib/color-mode-math.ts";
 import { computeExamReadinessScore } from "../src/lib/study-insights.ts";
 import {
   AUTO_PAUSE_UNATTENDED_MS,
@@ -1773,4 +1782,24 @@ test("timer-sync-math parses, rejects echoes/stale/expired states, and builds lo
   assert.equal(legacy.selectedSubject, "Physics");
   assert.equal(legacy.status, "running");
   assert.equal(legacy.deviceId, "legacy_live");
+});
+
+test("color-mode-math normalizes preferences, follows system theme, and resolves meta colors", () => {
+  assert.equal(COLOR_MODE_STORAGE_KEY, "studytracker_color_mode_v1");
+
+  assert.equal(normalizeColorModePreference("light"), "light");
+  assert.equal(normalizeColorModePreference("dark"), "dark");
+  assert.equal(normalizeColorModePreference("system"), "system");
+  assert.equal(normalizeColorModePreference(null), "system");
+  assert.equal(normalizeColorModePreference("sepia"), "system");
+
+  assert.equal(resolveColorMode("system", true), "dark");
+  assert.equal(resolveColorMode("system", false), "light");
+  assert.equal(resolveColorMode("light", true), "light");
+  assert.equal(resolveColorMode("dark", false), "dark");
+
+  assert.equal(getThemeMetaColor("light", false), LIGHT_THEME_BG);
+  assert.equal(getThemeMetaColor("light", true), LIGHT_THEME_BG);
+  assert.equal(getThemeMetaColor("dark", false), DARK_THEME_BG);
+  assert.equal(getThemeMetaColor("dark", true), OLED_THEME_BG);
 });

@@ -4,6 +4,11 @@ import {
   loadAmbientBackground,
 } from "@/lib/ambient-background";
 import { BREAK_LOGS_UPDATED_EVENT } from "@/lib/break-tracker";
+import {
+  applyColorModeToDocument,
+  COLOR_MODE_STORAGE_KEY,
+  COLOR_MODE_UPDATED_EVENT,
+} from "@/lib/color-mode";
 import { EXAM_ARCHIVE_UPDATED_EVENT } from "@/lib/exam-archive";
 import { EXAM_SYLLABUS_UPDATED_EVENT } from "@/lib/exam-syllabus";
 import { MANUAL_SUBJECT_GOALS_UPDATED_EVENT } from "@/lib/manual-subject-goals";
@@ -47,6 +52,7 @@ const PER_USER_PREFIXES = [
 ] as const;
 
 const GLOBAL_SYNC_KEYS = [
+  COLOR_MODE_STORAGE_KEY,
   "studytracker_oled_mode_v1",
   "studytracker_ambient_bg_v1",
   "studytracker_ambient_bg_last_v1",
@@ -165,6 +171,8 @@ function dispatchPreferenceHydratedEvents() {
 
   const savedOled = window.localStorage.getItem("studytracker_oled_mode_v1");
   applyOledModeToDocument(savedOled === "1");
+  applyColorModeToDocument();
+  window.dispatchEvent(new CustomEvent(COLOR_MODE_UPDATED_EVENT));
   applyAmbientBackgroundToDocument(loadAmbientBackground());
   window.dispatchEvent(new CustomEvent(AMBIENT_BACKGROUND_UPDATED_EVENT));
   const savedTheme = window.localStorage.getItem(

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useResolvedColorMode } from "@/components/color-mode-sync";
 import { useEffectsDisabled } from "@/components/use-effects-disabled";
 import {
   AMBIENT_BACKGROUND_STORAGE_KEY,
@@ -95,6 +96,16 @@ const BACKDROP_GRADIENTS: Record<ActiveAmbientBackgroundId, string> = {
   wind: "radial-gradient(ellipse 85% 50% at 22% 18%, rgba(45, 212, 191, 0.12) 0%, transparent 64%), radial-gradient(ellipse 80% 48% at 78% 72%, rgba(16, 185, 129, 0.09) 0%, transparent 62%), linear-gradient(172deg, #050f12 0%, #07191b 50%, #060b0e 100%)",
   fireflies:
     "radial-gradient(ellipse 95% 48% at 50% 96%, rgba(34, 84, 48, 0.24) 0%, transparent 72%), radial-gradient(ellipse 75% 40% at 72% 16%, rgba(16, 185, 129, 0.08) 0%, transparent 65%), linear-gradient(180deg, #050c09 0%, #08150f 52%, #060908 100%)",
+};
+
+const LIGHT_BACKDROP_GRADIENTS: Record<ActiveAmbientBackgroundId, string> = {
+  snow: "radial-gradient(circle at 82% 14%, rgba(125, 211, 252, 0.28) 0%, rgba(186, 230, 253, 0.14) 30%, transparent 60%), linear-gradient(175deg, #eef4fb 0%, #f5f8fc 48%, #f1f5f9 100%)",
+  rain: "radial-gradient(ellipse 90% 45% at 50% 0%, rgba(96, 165, 250, 0.18) 0%, transparent 65%), linear-gradient(180deg, #eaf1f9 0%, #f2f6fb 52%, #edf2f7 100%)",
+  storm:
+    "radial-gradient(ellipse 85% 42% at 38% 8%, rgba(129, 140, 248, 0.18) 0%, transparent 62%), radial-gradient(ellipse 70% 36% at 74% 12%, rgba(167, 139, 250, 0.14) 0%, transparent 60%), linear-gradient(180deg, #eceef7 0%, #f3f4fa 48%, #eef0f6 100%)",
+  wind: "radial-gradient(ellipse 85% 50% at 22% 18%, rgba(45, 212, 191, 0.14) 0%, transparent 64%), radial-gradient(ellipse 80% 48% at 78% 72%, rgba(16, 185, 129, 0.1) 0%, transparent 62%), linear-gradient(172deg, #edf7f6 0%, #f2faf8 50%, #eef4f4 100%)",
+  fireflies:
+    "radial-gradient(ellipse 95% 48% at 50% 96%, rgba(134, 239, 172, 0.18) 0%, transparent 72%), radial-gradient(ellipse 75% 40% at 72% 16%, rgba(253, 224, 71, 0.12) 0%, transparent 65%), linear-gradient(180deg, #f1f8f3 0%, #f5faf6 52%, #f0f5f1 100%)",
 };
 
 function randBetween(min: number, max: number): number {
@@ -252,6 +263,8 @@ export default function AmbientBackground({
 }) {
   const chosenBg = useAmbientBackground();
   const effectsDisabled = useEffectsDisabled();
+  const colorMode = useResolvedColorMode();
+  const isLightMode = colorMode === "light";
   const activeBg = effectsDisabled ? "off" : chosenBg;
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -801,14 +814,29 @@ export default function AmbientBackground({
     >
       <div
         className="absolute inset-0 transition-opacity duration-500"
-        style={{ background: BACKDROP_GRADIENTS[activeBg] }}
+        style={{
+          background: isLightMode
+            ? LIGHT_BACKDROP_GRADIENTS[activeBg]
+            : BACKDROP_GRADIENTS[activeBg],
+        }}
       />
-      <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
+      <canvas
+        ref={canvasRef}
+        className={`absolute inset-0 h-full w-full ${
+          isLightMode ? "opacity-55" : ""
+        }`}
+        style={
+          isLightMode && activeBg !== "fireflies"
+            ? { filter: "brightness(0.45) saturate(1.15)" }
+            : undefined
+        }
+      />
       <div
         className="absolute inset-0"
         style={{
-          background:
-            "radial-gradient(ellipse at 50% 42%, transparent 40%, rgba(4, 5, 10, 0.54) 100%)",
+          background: isLightMode
+            ? "radial-gradient(ellipse at 50% 42%, transparent 45%, rgba(203, 213, 225, 0.38) 100%)"
+            : "radial-gradient(ellipse at 50% 42%, transparent 40%, rgba(4, 5, 10, 0.54) 100%)",
         }}
       />
     </div>

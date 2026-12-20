@@ -101,7 +101,17 @@ export function saveAndApplyOledMode(enabled: boolean): void {
     applyOledModeToDocument(enabled);
     if (typeof document !== "undefined" && enabled) {
       document.documentElement.dataset.ambientBg = "off";
+      if (document.documentElement.dataset.colorMode === "light") {
+        try {
+          window.localStorage.setItem("studytracker_color_mode_v1", "dark");
+        } catch {
+          // Ignore storage quota errors
+        }
+        document.documentElement.dataset.colorMode = "dark";
+        document.documentElement.dataset.colorModePref = "dark";
+      }
     }
+    window.dispatchEvent(new CustomEvent("studytracker:color-mode-updated"));
     window.dispatchEvent(new CustomEvent("studytracker:ambient-bg-updated"));
     notifyLocalPrefChanged();
   }

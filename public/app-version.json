@@ -1,8 +1,8 @@
 {
-  "version": "2.2.32",
-  "buildCode": 68,
+  "version": "2.2.33",
+  "buildCode": 69,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Added live cross-device timer sync (Web <-> Android), Ghost Mode privacy toggle, subject rename sync & orphan recovery, auto-equipped highest nameplate, and one-click special effects toggle.",
-  "releasedAt": "2026-12-20T15:35:00Z"
+  "notes": "Added adaptive System/Light/Dark theme matching phone settings, live cross-device timer sync (Web <-> Android), Ghost Mode privacy toggle, subject rename sync & orphan recovery, auto-equipped highest nameplate, and navbar FX toggle.",
+  "releasedAt": "2026-12-20T19:15:00Z"
 }

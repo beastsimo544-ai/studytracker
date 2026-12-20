@@ -1,7 +1,6 @@
 "use client";
 
 import { Capacitor } from "@capacitor/core";
-import { StatusBar, Style } from "@capacitor/status-bar";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -228,10 +227,6 @@ export default function Navbar() {
     const checkUser = async () => {
       const native = Capacitor.isNativePlatform();
       setIsNativeApp(native);
-      if (native) {
-        StatusBar.setStyle({ style: Style.Dark }).catch(() => {});
-        StatusBar.setBackgroundColor({ color: "#09090b" }).catch(() => {});
-      }
       const user = await getFastSessionUser();
 
       setIsLoggedIn(!!user);

@@ -45,6 +45,13 @@ import {
   toggleAmbientBackground,
 } from "@/lib/ambient-background";
 import {
+  COLOR_MODE_UPDATED_EVENT,
+  loadColorModePreference,
+  saveAndApplyColorMode,
+  type ColorModePreference,
+} from "@/lib/color-mode";
+import { useResolvedColorMode } from "@/components/color-mode-sync";
+import {
   PRO_ACCENT_THEMES,
   loadOledMode,
   loadSavedProTheme,
@@ -249,6 +256,9 @@ export default function SettingsPage() {
   const ambientBg = useAmbientBackground();
   const [accentTheme, setAccentTheme] = useState<ProAccentThemeId>("emerald");
   const [oledMode, setOledMode] = useState(false);
+  const [colorModePref, setColorModePref] =
+    useState<ColorModePreference>("system");
+  const resolvedColorMode = useResolvedColorMode();
   const [syncMeta, setSyncMeta] = useState<{
     cachedCount: number;
     pendingQueueCount: number;
@@ -702,6 +712,7 @@ export default function SettingsPage() {
     void Promise.resolve().then(() => {
       setAccentTheme(loadSavedProTheme());
       setOledMode(loadOledMode());
+      setColorModePref(loadColorModePreference());
     });
 
     const handleBillingUpdated = async () => {
@@ -743,10 +754,12 @@ export default function SettingsPage() {
     const handleAppearanceSync = () => {
       setAccentTheme(loadSavedProTheme());
       setOledMode(loadOledMode());
+      setColorModePref(loadColorModePreference());
     };
     window.addEventListener(PRIVACY_PREFS_UPDATED_EVENT, handlePrivacySync);
     window.addEventListener(CLOUD_PREFS_HYDRATED_EVENT, handlePrivacySync);
     window.addEventListener(CLOUD_PREFS_HYDRATED_EVENT, handleAppearanceSync);
+    window.addEventListener(COLOR_MODE_UPDATED_EVENT, handleAppearanceSync);
     window.addEventListener(
       AMBIENT_BACKGROUND_UPDATED_EVENT,
       handleAppearanceSync
@@ -804,6 +817,10 @@ export default function SettingsPage() {
       window.removeEventListener(CLOUD_PREFS_HYDRATED_EVENT, handlePrivacySync);
       window.removeEventListener(
         CLOUD_PREFS_HYDRATED_EVENT,
+        handleAppearanceSync
+      );
+      window.removeEventListener(
+        COLOR_MODE_UPDATED_EVENT,
         handleAppearanceSync
       );
       window.removeEventListener(
@@ -1921,6 +1938,89 @@ export default function SettingsPage() {
             setCustomGifUrl(nextBundle.customGifUrl);
           }}
         />
+      </section>
+
+      {/* APP THEME (SYSTEM / LIGHT / DARK) */}
+      <section className="mt-4 rounded-2xl border border-white/[0.08] bg-[#111113] p-4 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold">App Theme</h2>
+            <p className="mt-0.5 text-xs text-white/50">
+              {colorModePref === "system"
+                ? `Following your device (currently ${
+                    resolvedColorMode === "light" ? "Light" : "Dark"
+                  })`
+                : `Always using ${
+                    colorModePref === "light" ? "Light" : "Dark"
+                  } theme`}
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-3.5 grid grid-cols-3 gap-2.5">
+          {(
+            [
+              {
+                id: "system" as const,
+                icon: "📱",
+                label: "System",
+                desc: "Matches phone theme",
+              },
+              {
+                id: "light" as const,
+                icon: "☀️",
+                label: "Light",
+                desc: "White theme",
+              },
+              {
+                id: "dark" as const,
+                icon: "🌙",
+                label: "Dark",
+                desc: "Black theme",
+              },
+            ] as const
+          ).map((option) => {
+            const active = colorModePref === option.id;
+            return (
+              <button
+                key={option.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => {
+                  setColorModePref(option.id);
+                  const nextResolved = saveAndApplyColorMode(option.id);
+                  if (option.id === "light") {
+                    setOledMode(false);
+                  }
+                  triggerHaptic("light");
+                  toast.success(
+                    option.id === "system"
+                      ? "Following device theme"
+                      : `${option.label} theme enabled`,
+                    option.id === "system"
+                      ? `Using ${nextResolved === "light" ? "Light" : "Dark"} mode to match your device.`
+                      : undefined
+                  );
+                }}
+                className={`flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition ${
+                  active
+                    ? "border-emerald-400/55 bg-emerald-500/12 text-white ring-1 ring-emerald-400/30"
+                    : "border-white/10 bg-[#09090b] text-white/75 hover:border-white/25 hover:text-white"
+                }`}
+              >
+                <span className="text-base" aria-hidden="true">
+                  {option.icon}
+                </span>
+                <span className="text-xs font-semibold sm:text-sm">
+                  {option.label}
+                </span>
+                <span className="hidden text-[11px] text-white/45 sm:block">
+                  {option.desc}
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </section>
 
       {/* PRO ACCENT THEMES */}
