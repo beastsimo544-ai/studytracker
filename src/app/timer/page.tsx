@@ -4710,7 +4710,7 @@ export default function TimerPage() {
   if (isMinimalFocus) {
     if (deskClockMode) {
       return (
-        <main className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#000000] px-5 text-center">
+        <main className="st-keep-dark fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#000000] px-5 text-center">
           <button
             type="button"
             onClick={() => setDeskClockMode(false)}
