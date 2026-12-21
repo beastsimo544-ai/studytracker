@@ -62,7 +62,9 @@ import {
   sanitizeManualSubjectGoals,
 } from "../src/lib/manual-subject-goals.ts";
 import {
+  AMBIENT_LIGHTNING_FLASH_EVENT,
   SOUNDSCAPE_OPTIONS,
+  computeLightningThunderDelayMs,
   mapAmbientBackgroundToSoundscape,
 } from "../src/lib/focus-soundscapes.ts";
 import {
@@ -1802,4 +1804,25 @@ test("color-mode-math normalizes preferences, follows system theme, and resolves
   assert.equal(getThemeMetaColor("light", true), LIGHT_THEME_BG);
   assert.equal(getThemeMetaColor("dark", false), DARK_THEME_BG);
   assert.equal(getThemeMetaColor("dark", true), OLED_THEME_BG);
+});
+
+test("lightning soundscape flash event and thunder delay mapping behave consistently", () => {
+  assert.equal(
+    AMBIENT_LIGHTNING_FLASH_EVENT,
+    "studytracker:ambient-lightning-flash"
+  );
+
+  const closeDelay = computeLightningThunderDelayMs(1.0);
+  const distantDelay = computeLightningThunderDelayMs(0.4);
+  const overMaxDelay = computeLightningThunderDelayMs(2.5);
+  const underMinDelay = computeLightningThunderDelayMs(0.05);
+  const nanDelay = computeLightningThunderDelayMs(Number.NaN);
+
+  assert.equal(closeDelay, 180);
+  assert.equal(distantDelay, 440);
+  assert.ok(closeDelay < distantDelay);
+  assert.equal(overMaxDelay, 180);
+  assert.equal(underMinDelay, 440);
+  assert.ok(nanDelay >= 160 && nanDelay <= 480);
+  assert.equal(nanDelay, 245);
 });

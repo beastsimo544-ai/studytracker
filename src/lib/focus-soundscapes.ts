@@ -20,7 +20,7 @@ export const SOUNDSCAPE_OPTIONS: Array<{
     id: "storm",
     label: "Lightning",
     emoji: "⚡",
-    hint: "Night storm rain & distant rolling thunder",
+    hint: "Night storm rain, lightning cracks & rolling thunder",
   },
   {
     id: "wind",
@@ -57,6 +57,19 @@ export const SOUNDSCAPE_OPTIONS: Array<{
 const MODE_KEY = "studytracker_soundscape_mode_v1";
 const VOLUME_KEY = "studytracker_soundscape_vol_v1";
 const THEME_SYNC_KEY = "studytracker_soundscape_theme_sync_v1";
+
+export const AMBIENT_LIGHTNING_FLASH_EVENT =
+  "studytracker:ambient-lightning-flash";
+export const INITIAL_THUNDER_DELAY_MS = 650;
+export const MIN_THUNDER_INTERVAL_MS = 2800;
+
+export function computeLightningThunderDelayMs(intensity: number): number {
+  const safe = Number.isFinite(intensity) ? intensity : 0.85;
+  const clamped = Math.max(0.4, Math.min(1.0, safe));
+  const normalized = (clamped - 0.4) / 0.6;
+  const delayMs = 440 - normalized * (440 - 180);
+  return Math.max(160, Math.min(480, Math.round(delayMs)));
+}
 
 export function mapAmbientBackgroundToSoundscape(
   bg: string | null | undefined
@@ -150,11 +163,18 @@ export function saveSoundscapeVolume(volume: number): void {
 
 class ProceduralSoundscapeEngine {
   private ctx: AudioContext | null = null;
+  private mixBus: GainNode | null = null;
+  private compressor: DynamicsCompressorNode | null = null;
   private masterGain: GainNode | null = null;
   private activeNodes: AudioNode[] = [];
   private activeOscs: OscillatorNode[] = [];
   private activeSources: AudioBufferSourceNode[] = [];
   private thunderTimer: number | null = null;
+  private pendingStrikeTimers = new Set<number>();
+  private thunderSources = new Set<AudioBufferSourceNode>();
+  private thunderNodes = new Set<AudioNode>();
+  private lastThunderAtMs = 0;
+  private lightningListener: ((event: Event) => void) | null = null;
   private activeMode: SoundscapeMode = "off";
   private volume = 0.35;
 
@@ -167,8 +187,25 @@ class ProceduralSoundscapeEngine {
     if (!AudioCtx) return null;
     if (!this.ctx) {
       this.ctx = new AudioCtx();
+      this.mixBus = this.ctx.createGain();
+      this.mixBus.gain.value = 1;
+
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = 0;
+
+      if (typeof this.ctx.createDynamicsCompressor === "function") {
+        this.compressor = this.ctx.createDynamicsCompressor();
+        this.compressor.threshold.value = -10;
+        this.compressor.knee.value = 18;
+        this.compressor.ratio.value = 4;
+        this.compressor.attack.value = 0.008;
+        this.compressor.release.value = 0.25;
+        this.mixBus.connect(this.compressor);
+        this.compressor.connect(this.masterGain);
+      } else {
+        this.mixBus.connect(this.masterGain);
+      }
+
       this.masterGain.connect(this.ctx.destination);
     }
     if (this.ctx.state === "suspended") {
@@ -184,8 +221,48 @@ class ProceduralSoundscapeEngine {
     }
   }
 
-  private clearNodes(): void {
+  private clearThunderActivity(): void {
     this.clearThunderTimer();
+
+    if (typeof window !== "undefined") {
+      for (const timerId of this.pendingStrikeTimers) {
+        window.clearTimeout(timerId);
+      }
+      this.pendingStrikeTimers.clear();
+
+      if (this.lightningListener) {
+        window.removeEventListener(
+          AMBIENT_LIGHTNING_FLASH_EVENT,
+          this.lightningListener
+        );
+        this.lightningListener = null;
+      }
+    } else {
+      this.pendingStrikeTimers.clear();
+    }
+
+    for (const src of this.thunderSources) {
+      try {
+        src.stop();
+        src.disconnect();
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+    this.thunderSources.clear();
+
+    for (const node of this.thunderNodes) {
+      try {
+        node.disconnect();
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+    this.thunderNodes.clear();
+  }
+
+  private clearNodes(): void {
+    this.clearThunderActivity();
 
     for (const osc of this.activeOscs) {
       try {
@@ -269,50 +346,205 @@ class ProceduralSoundscapeEngine {
     return buffer;
   }
 
-  private scheduleThunderRumble(ctx: AudioContext, masterGain: GainNode): void {
-    this.clearThunderTimer();
-    if (this.activeMode !== "storm" || typeof window === "undefined") return;
+  private triggerThunderStrike(intensity = 0.85): void {
+    if (this.activeMode !== "storm" || !this.ctx || !this.mixBus) return;
+    const ctx = this.ctx;
+    const mixBus = this.mixBus;
 
-    const delayMs = 6800 + Math.floor(Math.random() * 6200);
-    this.thunderTimer = window.setTimeout(() => {
-      this.thunderTimer = null;
-      if (this.activeMode !== "storm" || !this.ctx || !this.masterGain) return;
+    if (ctx.state === "suspended") {
+      void ctx.resume();
+    }
 
-      const rumbleDuration = 3.2;
+    const strength = Math.max(
+      0.55,
+      Math.min(1.0, Number.isFinite(intensity) ? intensity : 0.85)
+    );
+    this.lastThunderAtMs = Date.now();
+
+    const totalDuration = 3.8 + Math.random() * 1.1;
+    const now = ctx.currentTime + 0.015;
+
+    const registerLayerCleanup = (
+      src: AudioBufferSourceNode,
+      nodes: AudioNode[]
+    ) => {
+      this.thunderSources.add(src);
+      for (const node of nodes) this.thunderNodes.add(node);
+      src.onended = () => {
+        this.thunderSources.delete(src);
+        try {
+          src.disconnect();
+        } catch {
+          // Ignore cleanup errors
+        }
+        for (const node of nodes) {
+          this.thunderNodes.delete(node);
+          try {
+            node.disconnect();
+          } catch {
+            // Ignore cleanup errors
+          }
+        }
+      };
+    };
+
+    // Layer 1: Electric lightning crack/snap (audible on phone & laptop speakers)
+    {
+      const crackDuration = 0.7;
+      const crackSrc = ctx.createBufferSource();
+      crackSrc.buffer = this.createNoiseBuffer(ctx, "white", crackDuration);
+
+      const crackFilter = ctx.createBiquadFilter();
+      crackFilter.type = "bandpass";
+      crackFilter.frequency.setValueAtTime(1750 + Math.random() * 500, now);
+      crackFilter.frequency.exponentialRampToValueAtTime(340, now + 0.42);
+      crackFilter.Q.value = 1.0;
+
+      const crackGain = ctx.createGain();
+      crackGain.gain.setValueAtTime(0.0001, now);
+      crackGain.gain.linearRampToValueAtTime(0.85 * strength, now + 0.014);
+      crackGain.gain.exponentialRampToValueAtTime(0.22 * strength, now + 0.09);
+      crackGain.gain.linearRampToValueAtTime(0.52 * strength, now + 0.15);
+      crackGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.62);
+
+      crackSrc.connect(crackFilter);
+      crackFilter.connect(crackGain);
+      crackGain.connect(mixBus);
+
+      registerLayerCleanup(crackSrc, [crackFilter, crackGain]);
+      crackSrc.start(now);
+      crackSrc.stop(now + crackDuration);
+    }
+
+    // Layer 2: Mid-range thunder clap & rolling sky echoes (core audible thunder body)
+    {
+      const bodySrc = ctx.createBufferSource();
+      bodySrc.buffer = this.createNoiseBuffer(ctx, "pink", totalDuration);
+
+      const bodyHighpass = ctx.createBiquadFilter();
+      bodyHighpass.type = "highpass";
+      bodyHighpass.frequency.value = 105;
+      bodyHighpass.Q.value = 0.7;
+
+      const bodyLowpass = ctx.createBiquadFilter();
+      bodyLowpass.type = "lowpass";
+      bodyLowpass.frequency.setValueAtTime(
+        strength >= 0.82 ? 920 : 680,
+        now
+      );
+      bodyLowpass.frequency.exponentialRampToValueAtTime(
+        210,
+        now + totalDuration * 0.75
+      );
+      bodyLowpass.Q.value = 1.15;
+
+      const bodyGain = ctx.createGain();
+      bodyGain.gain.setValueAtTime(0.0001, now);
+      bodyGain.gain.linearRampToValueAtTime(1.55 * strength, now + 0.075);
+      bodyGain.gain.exponentialRampToValueAtTime(0.55 * strength, now + 0.38);
+      bodyGain.gain.linearRampToValueAtTime(1.05 * strength, now + 0.68);
+      bodyGain.gain.exponentialRampToValueAtTime(0.38 * strength, now + 1.25);
+      bodyGain.gain.linearRampToValueAtTime(0.68 * strength, now + 1.62);
+      bodyGain.gain.exponentialRampToValueAtTime(
+        0.0001,
+        now + totalDuration - 0.1
+      );
+
+      bodySrc.connect(bodyHighpass);
+      bodyHighpass.connect(bodyLowpass);
+      bodyLowpass.connect(bodyGain);
+      bodyGain.connect(mixBus);
+
+      registerLayerCleanup(bodySrc, [bodyHighpass, bodyLowpass, bodyGain]);
+      bodySrc.start(now);
+      bodySrc.stop(now + totalDuration);
+    }
+
+    // Layer 3: Deep sub-bass sky rumble tail
+    {
+      const rumbleDuration = totalDuration + 0.3;
       const rumbleSrc = ctx.createBufferSource();
       rumbleSrc.buffer = this.createNoiseBuffer(ctx, "brown", rumbleDuration);
 
       const rumbleFilter = ctx.createBiquadFilter();
       rumbleFilter.type = "lowpass";
-      rumbleFilter.frequency.value = 115;
-      rumbleFilter.Q.value = 0.9;
+      rumbleFilter.frequency.setValueAtTime(280, now);
+      rumbleFilter.frequency.exponentialRampToValueAtTime(
+        95,
+        now + totalDuration
+      );
+      rumbleFilter.Q.value = 0.85;
 
       const rumbleGain = ctx.createGain();
-      const now = ctx.currentTime;
-      rumbleGain.gain.setValueAtTime(0.001, now);
-      rumbleGain.gain.linearRampToValueAtTime(0.85, now + 0.35);
-      rumbleGain.gain.exponentialRampToValueAtTime(0.32, now + 1.15);
-      rumbleGain.gain.exponentialRampToValueAtTime(0.001, now + rumbleDuration);
+      rumbleGain.gain.setValueAtTime(0.0001, now);
+      rumbleGain.gain.linearRampToValueAtTime(1.65 * strength, now + 0.22);
+      rumbleGain.gain.exponentialRampToValueAtTime(0.75 * strength, now + 0.95);
+      rumbleGain.gain.linearRampToValueAtTime(1.05 * strength, now + 1.45);
+      rumbleGain.gain.exponentialRampToValueAtTime(
+        0.0001,
+        now + totalDuration + 0.2
+      );
 
       rumbleSrc.connect(rumbleFilter);
       rumbleFilter.connect(rumbleGain);
-      rumbleGain.connect(masterGain);
+      rumbleGain.connect(mixBus);
 
-      rumbleSrc.onended = () => {
-        try {
-          rumbleSrc.disconnect();
-          rumbleFilter.disconnect();
-          rumbleGain.disconnect();
-        } catch {
-          // Ignore cleanup errors
-        }
-      };
-
+      registerLayerCleanup(rumbleSrc, [rumbleFilter, rumbleGain]);
       rumbleSrc.start(now);
       rumbleSrc.stop(now + rumbleDuration);
+    }
+  }
 
-      this.scheduleThunderRumble(ctx, masterGain);
+  private scheduleFallbackThunder(): void {
+    this.clearThunderTimer();
+    if (this.activeMode !== "storm" || typeof window === "undefined") return;
+
+    const delayMs = 5800 + Math.floor(Math.random() * 4800);
+    this.thunderTimer = window.setTimeout(() => {
+      this.thunderTimer = null;
+      if (this.activeMode !== "storm" || !this.ctx || !this.mixBus) return;
+      this.triggerThunderStrike(0.68 + Math.random() * 0.3);
+      this.scheduleFallbackThunder();
     }, delayMs);
+  }
+
+  private startStormThunder(): void {
+    this.clearThunderActivity();
+    if (this.activeMode !== "storm" || typeof window === "undefined") return;
+
+    this.lastThunderAtMs = 0;
+
+    this.lightningListener = (event: Event) => {
+      if (this.activeMode !== "storm") return;
+      if (this.pendingStrikeTimers.size > 0) return;
+      if (Date.now() - this.lastThunderAtMs < MIN_THUNDER_INTERVAL_MS) return;
+
+      const detail = (event as CustomEvent<{ intensity?: number }>).detail;
+      const intensity =
+        typeof detail?.intensity === "number" ? detail.intensity : 0.88;
+      const delayMs = computeLightningThunderDelayMs(intensity);
+
+      this.scheduleFallbackThunder();
+      const strikeTimer = window.setTimeout(() => {
+        this.pendingStrikeTimers.delete(strikeTimer);
+        if (this.activeMode !== "storm") return;
+        this.triggerThunderStrike(intensity);
+      }, delayMs);
+      this.pendingStrikeTimers.add(strikeTimer);
+    };
+
+    window.addEventListener(
+      AMBIENT_LIGHTNING_FLASH_EVENT,
+      this.lightningListener
+    );
+
+    const introTimer = window.setTimeout(() => {
+      this.pendingStrikeTimers.delete(introTimer);
+      if (this.activeMode !== "storm" || !this.ctx || !this.mixBus) return;
+      this.triggerThunderStrike(0.88);
+      this.scheduleFallbackThunder();
+    }, INITIAL_THUNDER_DELAY_MS);
+    this.pendingStrikeTimers.add(introTimer);
   }
 
   setMode(mode: SoundscapeMode, nextVolume?: number): void {
@@ -327,7 +559,7 @@ class ProceduralSoundscapeEngine {
     }
 
     const ctx = this.ensureContext();
-    if (!ctx || !this.masterGain) return;
+    if (!ctx || !this.mixBus || !this.masterGain) return;
 
     this.clearNodes();
 
@@ -365,7 +597,7 @@ class ProceduralSoundscapeEngine {
 
       src.connect(filter);
       filter.connect(layerGain);
-      layerGain.connect(this.masterGain!);
+      layerGain.connect(this.mixBus!);
       src.start();
 
       this.activeSources.push(src);
@@ -378,12 +610,12 @@ class ProceduralSoundscapeEngine {
         depth: 180,
       });
     } else if (mode === "storm") {
-      connectLayer("pink", "bandpass", 950, 0.4, 0.9, {
+      connectLayer("pink", "bandpass", 1050, 0.45, 0.65, {
         freq: 0.16,
-        depth: 200,
+        depth: 190,
       });
-      connectLayer("brown", "lowpass", 170, 0.8, 0.55);
-      this.scheduleThunderRumble(ctx, this.masterGain);
+      connectLayer("brown", "lowpass", 160, 0.7, 0.22);
+      this.startStormThunder();
     } else if (mode === "wind") {
       connectLayer("pink", "bandpass", 420, 1.6, 1.05, {
         freq: 0.11,

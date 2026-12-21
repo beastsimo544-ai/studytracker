@@ -11,6 +11,7 @@ import {
   loadAmbientBackground,
 } from "@/lib/ambient-background";
 import { CLOUD_PREFS_HYDRATED_EVENT } from "@/lib/cloud-prefs-sync";
+import { AMBIENT_LIGHTNING_FLASH_EVENT } from "@/lib/focus-soundscapes";
 import { THEME_UPDATED_EVENT } from "@/lib/pro-theme";
 
 let cachedAmbientBg: AmbientBackgroundId | null = null;
@@ -519,6 +520,13 @@ export default function AmbientBackground({
               lightningDuration = randBetween(0.55, 0.8);
               lightningTimer = lightningDuration;
               lightningCooldown = randBetween(5.5, 11.5);
+              if (!embedded && typeof window !== "undefined") {
+                window.dispatchEvent(
+                  new CustomEvent(AMBIENT_LIGHTNING_FLASH_EVENT, {
+                    detail: { intensity: randBetween(0.72, 1.0) },
+                  })
+                );
+              }
             }
           }
         }
@@ -801,7 +809,7 @@ export default function AmbientBackground({
       window.cancelAnimationFrame(rafId);
       window.removeEventListener("resize", handleResize);
     };
-  }, [activeBg]);
+  }, [activeBg, embedded]);
 
   if (activeBg === "off") return null;
 
