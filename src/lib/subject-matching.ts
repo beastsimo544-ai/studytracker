@@ -111,3 +111,67 @@ export function renameSubjectInRecord<T>(
   }
   return out;
 }
+
+function tokenizeSubjectKey(normalizedKey: string): string[] {
+  return normalizedKey
+    .split(/[^a-z0-9]+/)
+    .filter((token) => token.length >= 3);
+}
+
+export function suggestRenamedSubjectMatch(
+  orphanName: string,
+  activeSubjects: ReadonlyArray<{ name: string }>,
+  exams?: ReadonlyArray<{ title?: string | null; subject?: string | null }>
+): string | null {
+  if (activeSubjects.length === 0) return null;
+
+  const orphanKey = normalizeSubjectKey(orphanName);
+  if (!orphanKey) return activeSubjects[0]?.name ?? null;
+
+  // 1. Exact exam-title match whose linked exam subject exists in activeSubjects
+  if (exams && exams.length > 0) {
+    for (const exam of exams) {
+      if (!exam?.title || !exam?.subject) continue;
+      if (!subjectsMatch(exam.title, orphanName)) continue;
+      const matched = activeSubjects.find((s) =>
+        subjectsMatch(s.name, exam.subject)
+      );
+      if (matched) return matched.name;
+    }
+  }
+
+  // 2. Longest substring match (e.g. "Embedded Systems/RTOS" -> "Embedded Systems")
+  let bestSubstringMatch: { name: string; score: number } | null = null;
+  for (const sub of activeSubjects) {
+    const sk = normalizeSubjectKey(sub.name);
+    if (!sk) continue;
+    if (sk.includes(orphanKey) || orphanKey.includes(sk)) {
+      const overlapLen = Math.min(sk.length, orphanKey.length);
+      if (!bestSubstringMatch || overlapLen > bestSubstringMatch.score) {
+        bestSubstringMatch = { name: sub.name, score: overlapLen };
+      }
+    }
+  }
+  if (bestSubstringMatch) return bestSubstringMatch.name;
+
+  // 3. Significant word overlap (tokens with length >= 3)
+  const orphanTokens = new Set(tokenizeSubjectKey(orphanKey));
+  if (orphanTokens.size > 0) {
+    let bestTokenMatch: { name: string; overlap: number } | null = null;
+    for (const sub of activeSubjects) {
+      const sk = normalizeSubjectKey(sub.name);
+      const subTokens = new Set(tokenizeSubjectKey(sk));
+      let overlap = 0;
+      for (const t of orphanTokens) {
+        if (subTokens.has(t)) overlap += 1;
+      }
+      if (overlap >= 1 && (!bestTokenMatch || overlap > bestTokenMatch.overlap)) {
+        bestTokenMatch = { name: sub.name, overlap };
+      }
+    }
+    if (bestTokenMatch) return bestTokenMatch.name;
+  }
+
+  // 4. Fallback to first active subject
+  return activeSubjects[0]?.name ?? null;
+}

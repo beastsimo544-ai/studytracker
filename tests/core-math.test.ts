@@ -39,9 +39,11 @@ import {
 } from "../src/lib/session-day-split.ts";
 import { computeDeepWorkInsights } from "../src/lib/deep-work-insights.ts";
 import {
+  buildExamStudyDayGlowMap,
   computePauseAverageStats,
   encodeSessionNoteWithTags,
   parseSessionNoteAndTags,
+  STUDY_LOCATIONS,
 } from "../src/lib/session-tags.ts";
 import {
   formatCourseLabel,
@@ -80,6 +82,7 @@ import {
   normalizeSubjectKey,
   renameSubjectInRecord,
   subjectsMatch,
+  suggestRenamedSubjectMatch,
 } from "../src/lib/subject-matching.ts";
 import {
   ANDROID_BETA_MODAL_STORAGE_KEY,
@@ -1825,4 +1828,112 @@ test("lightning soundscape flash event and thunder delay mapping behave consiste
   assert.equal(underMinDelay, 440);
   assert.ok(nanDelay >= 160 && nanDelay <= 480);
   assert.equal(nanDelay, 245);
+});
+
+test("session-tags round-trips study locations alongside pauses, tags, and notes", () => {
+  assert.deepEqual(
+    STUDY_LOCATIONS.map((l) => l.id),
+    ["home", "coffee", "library"]
+  );
+
+  for (const loc of ["home", "coffee", "library"] as const) {
+    const encoded = encodeSessionNoteWithTags(
+      "Finished chapter 3",
+      ["deep_flow", "exam_drill"],
+      2,
+      loc
+    );
+    assert.ok(encoded?.includes(`[loc:${loc}]`));
+    const parsed = parseSessionNoteAndTags(encoded);
+    assert.equal(parsed.location, loc);
+    assert.equal(parsed.pauseCount, 2);
+    assert.deepEqual(parsed.tags, ["deep_flow", "exam_drill"]);
+    assert.equal(parsed.cleanNote, "Finished chapter 3");
+  }
+
+  // Legacy note without location keeps location null
+  const legacy = parseSessionNoteAndTags("[pauses:1] [tag:light_review] Quick recap");
+  assert.equal(legacy.location, null);
+  assert.equal(legacy.pauseCount, 1);
+  assert.equal(legacy.cleanNote, "Quick recap");
+});
+
+test("buildExamStudyDayGlowMap aggregates by local day, computes dominant location, and handles untagged sessions", () => {
+  const day1Morning = new Date(2026, 11, 10, 9, 0, 0).toISOString();
+  const day1Evening = new Date(2026, 11, 10, 18, 0, 0).toISOString();
+  const day2 = new Date(2026, 11, 12, 14, 0, 0).toISOString();
+  const day3 = new Date(2026, 11, 15, 11, 0, 0).toISOString();
+
+  const glowMap = buildExamStudyDayGlowMap(
+    [
+      {
+        subject: "Électronique de puissance",
+        duration: 1800,
+        created_at: day1Morning,
+        note: "[loc:home] warmup",
+      },
+      {
+        subject: "electronique de puissance",
+        duration: 3600,
+        created_at: day1Evening,
+        note: "[loc:library] deep session",
+      },
+      {
+        subject: "Électronique de puissance",
+        duration: 2400,
+        created_at: day2,
+        note: "[loc:coffee] notes",
+      },
+      {
+        subject: "Électronique de puissance",
+        duration: 1200,
+        created_at: day3,
+        note: "legacy untagged session",
+      },
+      {
+        subject: "Other Subject",
+        duration: 9999,
+        created_at: day2,
+        note: "[loc:home]",
+      },
+    ],
+    "Electronique de puissance"
+  );
+
+  assert.equal(Object.keys(glowMap).length, 3);
+  assert.equal(glowMap["2026-12-10"].totalSeconds, 5400);
+  assert.equal(glowMap["2026-12-10"].dominantLocation, "library");
+  assert.deepEqual(glowMap["2026-12-10"].locations, ["library", "home"]);
+  assert.equal(glowMap["2026-12-12"].dominantLocation, "coffee");
+  assert.equal(glowMap["2026-12-15"].dominantLocation, null);
+});
+
+test("suggestRenamedSubjectMatch prioritizes exam title, substring, and token overlap", () => {
+  const active = [
+    { name: "Mathématiques" },
+    { name: "Embedded Systems" },
+    { name: "Réseaux Informatiques" },
+  ];
+  const exams = [
+    { title: "Embedded Systems/RTOS", subject: "Embedded Systems" },
+    { title: "Midterm", subject: "Mathématiques" },
+  ];
+
+  // Exact exam-title match
+  assert.equal(
+    suggestRenamedSubjectMatch("Embedded Systems/RTOS", active, exams),
+    "Embedded Systems"
+  );
+
+  // Substring match without exams
+  assert.equal(
+    suggestRenamedSubjectMatch("Embedded Systems/RTOS", active),
+    "Embedded Systems"
+  );
+
+  // Word overlap match
+  assert.equal(
+    suggestRenamedSubjectMatch("Cours Reseaux Avances", active),
+    "Réseaux Informatiques"
+  );
 });

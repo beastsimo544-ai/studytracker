@@ -44,6 +44,7 @@ import {
   toStudyDayKey,
 } from "@/lib/study-day";
 import { resolveSubjectColor } from "@/lib/subject-colors";
+import { findOrphanedSessionSubjects } from "@/lib/subject-matching";
 import { getFastSessionUser, supabase } from "@/lib/supabase";
 
 type StudySession = {
@@ -216,13 +217,26 @@ export default function HistoryPage() {
         return persistedSubjects ?? [];
       };
 
-      const [subjectRows, deltaResult] = await Promise.all([
+      const [subjectRows, initialDeltaResult] = await Promise.all([
         fetchSubjectsForHistory(),
         syncUserSessionsDelta(user.id, {
           includeNote: true,
           maxRows: 5000,
         }),
       ]);
+
+      let deltaResult = initialDeltaResult;
+      if (
+        deltaResult.usedDelta &&
+        subjectRows.length > 0 &&
+        findOrphanedSessionSubjects(deltaResult.sessions, subjectRows).length > 0
+      ) {
+        deltaResult = await syncUserSessionsDelta(user.id, {
+          includeNote: true,
+          forceFull: true,
+          maxRows: 5000,
+        });
+      }
 
       const subjectNames = subjectRows.map((s) => s.name);
       const colors: Record<string, string | null> = {};

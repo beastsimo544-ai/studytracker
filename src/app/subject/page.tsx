@@ -10,23 +10,21 @@ import {
   FREE_MAX_SUBJECTS,
   loadUserBillingProfile,
 } from "@/lib/billing";
-import { renameSubjectInTodayOverrides } from "@/lib/exam-planner";
-import { renameSubjectInManualGoals } from "@/lib/manual-subject-goals";
-import { renameSubjectInMockScores } from "@/lib/mock-scores";
-import { renameSubjectInOfflineQueue } from "@/lib/offline-session-queue";
 import {
   SUBJECT_COLOR_OPTIONS,
   resolveSubjectColor,
 } from "@/lib/subject-colors";
 import {
-  escapePostgresIlikeExact,
   findOrphanedSessionSubjects,
-  normalizeSubjectKey,
+  suggestRenamedSubjectMatch,
   subjectsMatch,
 } from "@/lib/subject-matching";
 import {
+  cascadeRenameSubjectData,
+  invalidateUserViewCaches,
+} from "@/lib/subject-rename";
+import {
   readCachedSubjects,
-  renameSubjectInLocalCaches,
   syncUserSessionsDelta,
   writeCachedSubjects,
 } from "@/lib/local-study-cache";
@@ -55,109 +53,7 @@ function formatOrphanDuration(totalSeconds: number): string {
   return `${safe}s`;
 }
 
-async function cascadeRenameSubjectData(
-  userId: string,
-  oldName: string,
-  newName: string
-): Promise<{
-  updatedSessionsCount: number;
-  updatedExamsCount: number;
-  sessionsError: string | null;
-  examsError: string | null;
-}> {
-  const cleanOld = oldName.trim();
-  const cleanNew = newName.trim();
-  if (!userId || !cleanOld || !cleanNew || cleanOld === cleanNew) {
-    return {
-      updatedSessionsCount: 0,
-      updatedExamsCount: 0,
-      sessionsError: null,
-      examsError: null,
-    };
-  }
-
-  const pattern = escapePostgresIlikeExact(cleanOld);
-
-  const [sessionsRes, examsRes] = await Promise.all([
-    supabase
-      .from("study_sessions")
-      .update({ subject: cleanNew })
-      .eq("user_id", userId)
-      .ilike("subject", pattern)
-      .select("id"),
-    supabase
-      .from("exams")
-      .update({ subject: cleanNew })
-      .eq("user_id", userId)
-      .ilike("subject", pattern)
-      .select("id"),
-  ]);
-
-  // Also keep live studying status synced if user is currently studying the old name
-  await supabase
-    .from("profiles")
-    .update({ studying_subject: cleanNew })
-    .eq("user_id", userId)
-    .ilike("studying_subject", pattern);
-
-  renameSubjectInLocalCaches(userId, cleanOld, cleanNew);
-  renameSubjectInOfflineQueue(userId, cleanOld, cleanNew);
-  renameSubjectInManualGoals(userId, cleanOld, cleanNew);
-  renameSubjectInMockScores(userId, cleanOld, cleanNew);
-  renameSubjectInTodayOverrides(userId, cleanOld, cleanNew);
-
-  try {
-    const savedTimer = localStorage.getItem("studyTimer");
-    if (savedTimer) {
-      const parsed = JSON.parse(savedTimer) as { selectedSubject?: string };
-      if (subjectsMatch(parsed.selectedSubject, cleanOld)) {
-        localStorage.setItem(
-          "studyTimer",
-          JSON.stringify({ ...parsed, selectedSubject: cleanNew })
-        );
-      }
-    }
-  } catch {
-    // Ignore malformed timer state
-  }
-
-  try {
-    for (const k of [
-      LAST_SELECTED_SUBJECT_KEY,
-      `${LAST_SELECTED_SUBJECT_KEY}_${userId}`,
-    ]) {
-      if (subjectsMatch(localStorage.getItem(k), cleanOld)) {
-        localStorage.setItem(k, cleanNew);
-      }
-    }
-  } catch {
-    // Ignore storage errors
-  }
-
-  invalidateUserViewCaches(userId);
-
-  return {
-    updatedSessionsCount: Array.isArray(sessionsRes.data)
-      ? sessionsRes.data.length
-      : 0,
-    updatedExamsCount: Array.isArray(examsRes.data) ? examsRes.data.length : 0,
-    sessionsError: sessionsRes.error?.message ?? null,
-    examsError: examsRes.error?.message ?? null,
-  };
-}
-
 const LAST_SELECTED_SUBJECT_KEY = "studytracker_last_subject_v1";
-
-function invalidateUserViewCaches(userId: string) {
-  if (typeof window === "undefined" || !userId) return;
-  try {
-    sessionStorage.removeItem(`studytracker_dash_cache_v1_${userId}`);
-    sessionStorage.removeItem(`studytracker_history_v1_${userId}`);
-    sessionStorage.removeItem(`studytracker_friends_cache_v1_${userId}`);
-  } catch {
-    // Ignore storage quota errors
-  }
-}
 
 export default function SubjectPage() {
   const [subjects, setSubjects] = useState<Subject[]>([]);
@@ -208,19 +104,10 @@ export default function SubjectPage() {
       currentUid = user.id;
       setCurrentUserId(user.id);
       void refreshBilling(user.id);
-      void syncUserSessionsDelta(user.id, { includeNote: false }).then(
-        (res) => {
-          if (active && Array.isArray(res.sessions)) {
-            setSessions(
-              res.sessions.map((s) => ({
-                id: s.id,
-                subject: s.subject,
-                duration: s.duration,
-              }))
-            );
-          }
-        }
-      );
+
+      const sessionsPromise = syncUserSessionsDelta(user.id, {
+        includeNote: false,
+      });
 
       const cachedSubjects = readCachedSubjects(user.id);
       if (cachedSubjects && cachedSubjects.length > 0 && active) {
@@ -234,6 +121,7 @@ export default function SubjectPage() {
         .eq("user_id", user.id)
         .order("created_at", { ascending: true });
 
+      let loadedSubjects: Subject[] = [];
       if (fullRes.error && fullRes.error.message.includes("color")) {
         const fallbackRes = await supabase
           .from("subjects")
@@ -247,23 +135,41 @@ export default function SubjectPage() {
           return;
         }
 
-        const fallbackSubjects = (fallbackRes.data || []) as Subject[];
-        writeCachedSubjects(user.id, fallbackSubjects);
-        setSubjects(fallbackSubjects);
-        setIsLoading(false);
-        return;
-      }
-
-      if (fullRes.error) {
+        loadedSubjects = (fallbackRes.data || []) as Subject[];
+      } else if (fullRes.error) {
         console.error("Fetch subjects failed:", fullRes.error);
         setIsLoading(false);
         return;
+      } else {
+        loadedSubjects = (fullRes.data || []) as Subject[];
       }
 
-      const freshSubjects = (fullRes.data || []) as Subject[];
-      writeCachedSubjects(user.id, freshSubjects);
-      setSubjects(freshSubjects);
-      setIsLoading(false);
+      writeCachedSubjects(user.id, loadedSubjects);
+      if (active) {
+        setSubjects(loadedSubjects);
+        setIsLoading(false);
+      }
+
+      let sessionsRes = await sessionsPromise;
+      if (
+        sessionsRes.usedDelta &&
+        loadedSubjects.length > 0 &&
+        findOrphanedSessionSubjects(sessionsRes.sessions, loadedSubjects).length > 0
+      ) {
+        sessionsRes = await syncUserSessionsDelta(user.id, {
+          includeNote: false,
+          forceFull: true,
+        });
+      }
+      if (active && Array.isArray(sessionsRes.sessions)) {
+        setSessions(
+          sessionsRes.sessions.map((s) => ({
+            id: s.id,
+            subject: s.subject,
+            duration: s.duration,
+          }))
+        );
+      }
     };
 
     void fetchSubjects();
@@ -289,8 +195,8 @@ export default function SubjectPage() {
 
     if (!trimmedSubject) return;
 
-    const alreadyExists = subjects.some(
-      (subject) => subject.name.toLowerCase() === trimmedSubject.toLowerCase()
+    const alreadyExists = subjects.some((subject) =>
+      subjectsMatch(subject.name, trimmedSubject)
     );
 
     if (alreadyExists) {
@@ -577,12 +483,7 @@ export default function SubjectPage() {
     if (chosen && subjects.some((s) => s.name === chosen)) {
       return chosen;
     }
-    const orphanKey = normalizeSubjectKey(orphanName);
-    const fuzzy = subjects.find((s) => {
-      const sk = normalizeSubjectKey(s.name);
-      return sk && orphanKey && (sk.includes(orphanKey) || orphanKey.includes(sk));
-    });
-    return fuzzy?.name ?? subjects[0]?.name ?? "";
+    return suggestRenamedSubjectMatch(orphanName, subjects) ?? "";
   };
 
   const handleLinkOrphan = async (orphanName: string) => {

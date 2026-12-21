@@ -1314,6 +1314,7 @@ html[data-color-mode="light"] .hover\:text-amber-200:hover {
   color: #b45309;
 }
 
+html[data-color-mode="light"] .text-orange-100,
 html[data-color-mode="light"] .text-orange-200,
 html[data-color-mode="light"] .text-orange-300 {
   color: #c2410c;

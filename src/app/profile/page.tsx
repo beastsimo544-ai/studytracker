@@ -17,6 +17,7 @@ import ProfileEffectOverlay, {
 import { ProfileSkeleton } from "@/components/page-skeletons";
 import { ProBadge, ProChartGate } from "@/components/pro-gate-badge";
 import { syncUserSessionsDelta } from "@/lib/local-study-cache";
+import { findOrphanedSessionSubjects } from "@/lib/subject-matching";
 
 const MonthlyStudyTrendChart = dynamic(
   () => import("@/components/monthly-study-trend-chart"),
@@ -355,7 +356,7 @@ function ProfilePageContent() {
     const billingPromise = loadUserBillingProfile(user.id);
 
     if (likelySelfView) {
-      const [profileRow, sessionsRes, subjectsRes] = await Promise.all([
+      const [profileRow, initialSessionsRes, subjectsRes] = await Promise.all([
         resolveTargetRow(),
         syncUserSessionsDelta(user.id, {
           includeNote: false,
@@ -368,11 +369,26 @@ function ProfilePageContent() {
           .order("created_at", { ascending: true }),
       ]);
       resolvedProfile = profileRow;
-      prefetchedSelfSessions = sessionsRes.sessions as StudySession[];
       prefetchedSelfSubjects =
         !subjectsRes.error && subjectsRes.data
           ? (subjectsRes.data as { name: string; color?: string | null }[])
           : [];
+      let sessionsRes = initialSessionsRes;
+      if (
+        sessionsRes.usedDelta &&
+        prefetchedSelfSubjects.length > 0 &&
+        findOrphanedSessionSubjects(
+          sessionsRes.sessions,
+          prefetchedSelfSubjects
+        ).length > 0
+      ) {
+        sessionsRes = await syncUserSessionsDelta(user.id, {
+          includeNote: false,
+          forceFull: true,
+          maxRows: 5000,
+        });
+      }
+      prefetchedSelfSessions = sessionsRes.sessions as StudySession[];
     } else {
       resolvedProfile = await resolveTargetRow();
     }

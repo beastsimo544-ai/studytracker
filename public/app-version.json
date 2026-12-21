@@ -1,8 +1,8 @@
 {
-  "version": "2.2.34",
-  "buildCode": 70,
+  "version": "2.2.35",
+  "buildCode": 71,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Fixed Light Mode UI across Timer, Dashboard, bottom navigation, Rewards, Priority Advisor, toasts, and semantic accent text; upgraded Lightning soundscape with realistic cracks, rolling thunder, and visual flash sync.",
-  "releasedAt": "2026-12-21T10:30:00Z"
+  "notes": "Fixed subject rename sync with ID-based cascade & one-click Dashboard recovery, added Home/Coffee/Library Study Place picker in the Finish Session card (online & offline), and added exam hover/pin calendar glow colored by study place.",
+  "releasedAt": "2026-12-21T18:55:00Z"
 }

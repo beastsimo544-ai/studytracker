@@ -89,6 +89,33 @@ export function renameSubjectInOfflineQueue(
   return updatedCount;
 }
 
+export function updateOfflineQueuedSessionNote(
+  userId: string,
+  createdAtIso: string,
+  subject: string,
+  note: string | null
+): boolean {
+  if (!userId || !createdAtIso) return false;
+  const queue = loadOfflineSessionQueue();
+  let updated = false;
+  const next = queue.map((entry) => {
+    if (
+      !updated &&
+      entry.user_id === userId &&
+      entry.created_at === createdAtIso &&
+      subjectsMatch(entry.subject, subject)
+    ) {
+      updated = true;
+      return { ...entry, note };
+    }
+    return entry;
+  });
+  if (updated) {
+    saveOfflineSessionQueue(next);
+  }
+  return updated;
+}
+
 export function enqueueOfflineSession(
   session: Omit<QueuedStudySession, "localId" | "queuedAt">
 ): QueuedStudySession {

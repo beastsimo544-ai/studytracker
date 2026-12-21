@@ -19,12 +19,15 @@ import {
   markSessionsCacheDirty,
   upsertCachedSession,
 } from "@/lib/local-study-cache";
+import { updateOfflineQueuedSessionNote } from "@/lib/offline-session-queue";
 import { shareOrDownloadStoryCard } from "@/lib/story-card-generator";
 import {
   encodeSessionNoteWithTags,
   parseSessionNoteAndTags,
   SESSION_REFLECTION_TAGS,
+  STUDY_LOCATIONS,
   type SessionReflectionTagId,
+  type StudyLocationId,
 } from "@/lib/session-tags";
 import { supabase } from "@/lib/supabase";
 
@@ -87,11 +90,64 @@ function SessionReportModalContent({
   const [selectedTags, setSelectedTags] = useState<SessionReflectionTagId[]>(
     () => parsedNote.tags
   );
+  const [selectedLocation, setSelectedLocation] =
+    useState<StudyLocationId | null>(() => parsedNote.location);
   const [isSavingTag, setIsSavingTag] = useState(false);
+  const [isSavingLocation, setIsSavingLocation] = useState(false);
   const [isSharingStory, setIsSharingStory] = useState(false);
   const [scheduledReviewDays, setScheduledReviewDays] = useState<number | null>(
     null
   );
+
+  const persistSessionNoteMeta = async (
+    nextTags: SessionReflectionTagId[],
+    nextLocation: StudyLocationId | null
+  ) => {
+    const encoded = encodeSessionNoteWithTags(
+      parsedNote.cleanNote,
+      nextTags,
+      parsedNote.pauseCount,
+      nextLocation
+    );
+
+    if (report.sessionId) {
+      const { error: updateError } = await supabase
+        .from("study_sessions")
+        .update({ note: encoded })
+        .eq("id", report.sessionId);
+      if (!updateError && userId) {
+        upsertCachedSession(userId, {
+          id: report.sessionId,
+          subject: report.subject,
+          duration: report.durationSeconds,
+          created_at: report.completedAtIso,
+          note: encoded,
+        });
+        markSessionsCacheDirty(userId);
+      }
+      return;
+    }
+
+    if (userId) {
+      updateOfflineQueuedSessionNote(
+        userId,
+        report.completedAtIso,
+        report.subject,
+        encoded
+      );
+    }
+  };
+
+  const handleSelectLocation = async (locationId: StudyLocationId) => {
+    if ((!report.sessionId && !userId) || isSavingLocation) return;
+    triggerHaptic("light");
+    const nextLocation: StudyLocationId | null =
+      selectedLocation === locationId ? null : locationId;
+    setSelectedLocation(nextLocation);
+    setIsSavingLocation(true);
+    await persistSessionNoteMeta(selectedTags, nextLocation);
+    setIsSavingLocation(false);
+  };
 
   const handleToggleReflectionTag = async (tagId: SessionReflectionTagId) => {
     if (!report.sessionId || isSavingTag) return;
@@ -100,27 +156,8 @@ function SessionReportModalContent({
       ? selectedTags.filter((t) => t !== tagId)
       : [...selectedTags, tagId];
     setSelectedTags(nextTags);
-
-    const encoded = encodeSessionNoteWithTags(
-      parsedNote.cleanNote,
-      nextTags,
-      parsedNote.pauseCount
-    );
     setIsSavingTag(true);
-    const { error: tagUpdateError } = await supabase
-      .from("study_sessions")
-      .update({ note: encoded })
-      .eq("id", report.sessionId);
-    if (!tagUpdateError && userId) {
-      upsertCachedSession(userId, {
-        id: report.sessionId,
-        subject: report.subject,
-        duration: report.durationSeconds,
-        created_at: report.completedAtIso,
-        note: encoded,
-      });
-      markSessionsCacheDirty(userId);
-    }
+    await persistSessionNoteMeta(nextTags, selectedLocation);
     setIsSavingTag(false);
   };
 
@@ -667,6 +704,49 @@ function SessionReportModalContent({
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+
+          {/* Study Place Selector (Colors Exam Calendar Glow) */}
+          {(report.sessionId || userId) && (
+            <div className="mt-3 rounded-2xl border border-white/[0.08] bg-[#141418] p-3">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-white/55">
+                  Where did you study?
+                </p>
+                <span className="text-[10px] text-white/40">
+                  {isSavingLocation ? "Saving..." : "Colors calendar glow"}
+                </span>
+              </div>
+              <div className="mt-2 grid grid-cols-3 gap-1.5">
+                {STUDY_LOCATIONS.map((loc) => {
+                  const active = selectedLocation === loc.id;
+                  return (
+                    <button
+                      key={loc.id}
+                      type="button"
+                      onClick={() => void handleSelectLocation(loc.id)}
+                      className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border px-2 text-xs font-semibold transition ${
+                        active
+                          ? loc.activeClass
+                          : "border-white/10 bg-white/[0.03] text-white/70 hover:border-white/25 hover:text-white"
+                      }`}
+                    >
+                      <span
+                        className="h-2 w-2 shrink-0 rounded-full"
+                        style={{
+                          backgroundColor: loc.glowHex,
+                          boxShadow: active
+                            ? `0 0 8px rgba(${loc.glowRgb}, 0.9)`
+                            : undefined,
+                        }}
+                      />
+                      <span aria-hidden="true">{loc.emoji}</span>
+                      <span>{loc.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
 
