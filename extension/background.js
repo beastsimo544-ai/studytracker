@@ -1209,7 +1209,8 @@ async function fetchLiveFriends(authInput) {
 
     const inList = friendIds.map((id) => encodeURIComponent(id)).join(",");
     const profileColsAttempts = [
-      "user_id,username,studying_subject,studying_started_at,now_playing,share_listening,privacy_prefs,plan,is_comped,premium_expires_at",
+      "user_id,username,avatar_url,studying_subject,studying_started_at,now_playing,share_listening,privacy_prefs,plan,is_comped,premium_expires_at",
+      "user_id,username,avatar_url,studying_subject,studying_started_at,now_playing,share_listening,plan,is_comped,premium_expires_at",
       "user_id,username,studying_subject,studying_started_at,now_playing,share_listening,plan,is_comped,premium_expires_at",
       "user_id,username,studying_subject,studying_started_at",
     ];
@@ -1242,6 +1243,10 @@ async function fetchLiveFriends(authInput) {
       return {
         userId: p.user_id,
         username: p.username || "Student",
+        avatarUrl:
+          typeof p.avatar_url === "string" && /^https?:\/\//i.test(p.avatar_url)
+            ? p.avatar_url
+            : null,
         isPro: isProfilePro(p),
         isStudying: isFreshLive && !isBreak,
         isOnBreak: isFreshLive && isBreak,

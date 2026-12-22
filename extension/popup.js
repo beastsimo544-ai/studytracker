@@ -528,10 +528,12 @@ function renderState(res) {
 async function loadLiveFriends() {
   const statusEl = document.getElementById("friends-status");
   const listEl = document.getElementById("friends-list");
+  const liveBadgeEl = document.getElementById("friends-live-badge");
   if (!statusEl || !listEl) return;
 
   statusEl.textContent = "Checking live friends...";
   statusEl.classList.remove("hidden");
+  if (liveBadgeEl) liveBadgeEl.classList.add("hidden");
   while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
 
   const res = await sendMsg({ type: "GET_LIVE_FRIENDS" });
@@ -546,72 +548,150 @@ async function loadLiveFriends() {
     return;
   }
 
+  const liveCount = friends.filter((f) => f.isStudying || f.isOnBreak).length;
+  if (liveBadgeEl) {
+    if (liveCount > 0) {
+      liveBadgeEl.textContent = `${liveCount} live`;
+      liveBadgeEl.classList.remove("hidden");
+    } else {
+      liveBadgeEl.classList.add("hidden");
+    }
+  }
+
   statusEl.classList.add("hidden");
   const now = Date.now();
+  const baseUrl = dashboardUrl.replace(/\/dashboard\/?$/, "");
+
   for (const friend of friends) {
-    const row = document.createElement("div");
-    row.className = "friend-row";
+    const username = typeof friend.username === "string" && friend.username ? friend.username : "Student";
+    const statusClass = friend.isStudying
+      ? "is-studying"
+      : friend.isOnBreak
+        ? "is-break"
+        : "is-offline";
+    const dotClass = friend.isStudying
+      ? "dot-studying"
+      : friend.isOnBreak
+        ? "dot-break"
+        : "dot-offline";
+
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = `friend-card ${statusClass}`;
     if (friend.nowPlaying?.source) {
-      row.classList.add(`src-${friend.nowPlaying.source}`);
+      card.classList.add(`src-${friend.nowPlaying.source}`);
     }
+    card.title = `Open @${username}'s profile`;
+    card.addEventListener("click", () => {
+      chrome.tabs.create({
+        url: `${baseUrl}/profile?u=${encodeURIComponent(username)}`,
+      });
+    });
 
     const top = document.createElement("div");
-    top.className = "friend-top";
+    top.className = "friend-card-top";
+
+    const avatarWrap = document.createElement("div");
+    avatarWrap.className = "friend-avatar-wrap";
+
+    const buildFallbackAvatar = () => {
+      const fb = document.createElement("div");
+      fb.className = "friend-avatar-fallback";
+      fb.textContent = username.charAt(0).toUpperCase() || "?";
+      return fb;
+    };
+
+    if (friend.avatarUrl && /^https?:\/\//i.test(friend.avatarUrl)) {
+      const img = document.createElement("img");
+      img.className = "friend-avatar-img";
+      img.src = friend.avatarUrl;
+      img.alt = username;
+      img.onerror = () => {
+        if (img.parentNode === avatarWrap) {
+          avatarWrap.replaceChild(buildFallbackAvatar(), img);
+        }
+      };
+      avatarWrap.appendChild(img);
+    } else {
+      avatarWrap.appendChild(buildFallbackAvatar());
+    }
+
+    const statusDot = document.createElement("span");
+    statusDot.className = `friend-status-dot ${dotClass}`;
+    avatarWrap.appendChild(statusDot);
+
+    const meta = document.createElement("div");
+    meta.className = "friend-meta";
+
+    const nameRow = document.createElement("div");
+    nameRow.className = "friend-name-row";
 
     const name = document.createElement("span");
     name.className = "friend-name";
-    name.textContent = `@${friend.username}`;
-
-    top.appendChild(name);
+    name.textContent = `@${username}`;
+    nameRow.appendChild(name);
 
     if (friend.isStudying && friend.startedAtMs) {
       const time = document.createElement("span");
       time.className = "friend-time";
       time.textContent = formatDuration(Math.floor((now - friend.startedAtMs) / 1000));
-      top.appendChild(time);
+      nameRow.appendChild(time);
     } else if (friend.isOnBreak) {
       const time = document.createElement("span");
-      time.className = "friend-time";
-      time.style.color = "#93c5fd";
-      time.textContent = "☕ Break";
-      top.appendChild(time);
+      time.className = "friend-time is-break";
+      time.textContent = "Break";
+      nameRow.appendChild(time);
     }
-
-    row.appendChild(top);
 
     const sub = document.createElement("div");
     sub.className = "friend-sub";
+
+    const subDot = document.createElement("span");
+    subDot.className = `friend-sub-dot ${dotClass}`;
+    sub.appendChild(subDot);
+
+    const subText = document.createElement("span");
+    subText.className = "friend-sub-text";
     if (friend.isStudying) {
-      sub.textContent = `● Studying ${friend.subject || "Focus"}`;
+      subText.textContent = friend.subject || "Studying";
     } else if (friend.isOnBreak) {
-      sub.textContent = "Taking a short break";
+      subText.textContent = "On break";
     } else {
-      sub.textContent = "Offline / Idle";
+      subText.textContent = "Offline";
     }
-    row.appendChild(sub);
+    sub.appendChild(subText);
+
+    meta.appendChild(nameRow);
+    meta.appendChild(sub);
+
+    top.appendChild(avatarWrap);
+    top.appendChild(meta);
+    card.appendChild(top);
 
     if (friend.nowPlaying?.title) {
       const musicRow = document.createElement("div");
       musicRow.className = "friend-music";
+      const track = friend.nowPlaying.artist
+        ? `${friend.nowPlaying.title} · ${friend.nowPlaying.artist}`
+        : friend.nowPlaying.title;
+      const sourceLabel = SOURCE_LABELS[friend.nowPlaying.source] || "Music";
+      musicRow.title = `Listening on ${sourceLabel}: ${track}`;
+
+      const note = document.createElement("span");
+      note.className = "friend-music-note";
+      note.textContent = "♪";
+      note.style.color = SOURCE_COLORS[friend.nowPlaying.source] || "#10b981";
 
       const mText = document.createElement("span");
       mText.className = "friend-music-text";
-      const track = friend.nowPlaying.artist
-        ? `${friend.nowPlaying.title} - ${friend.nowPlaying.artist}`
-        : friend.nowPlaying.title;
-      mText.textContent = `🎵 ${track}`;
+      mText.textContent = track;
 
-      const badge = document.createElement("span");
-      badge.className = "friend-music-badge";
-      badge.textContent = SOURCE_LABELS[friend.nowPlaying.source] || "Music";
-      badge.style.color = SOURCE_COLORS[friend.nowPlaying.source] || "#10b981";
-
+      musicRow.appendChild(note);
       musicRow.appendChild(mText);
-      musicRow.appendChild(badge);
-      row.appendChild(musicRow);
+      card.appendChild(musicRow);
     }
 
-    listEl.appendChild(row);
+    listEl.appendChild(card);
   }
 }
 
