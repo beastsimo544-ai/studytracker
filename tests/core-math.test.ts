@@ -85,6 +85,10 @@ import {
   suggestRenamedSubjectMatch,
 } from "../src/lib/subject-matching.ts";
 import {
+  encodeDailyChampionQuote,
+  evaluateChampionQuoteEligibility,
+} from "../src/lib/champion-quote.ts";
+import {
   computeNotificationUnreadCount,
   removePendingFriendRequest,
   stripLegacyFriendRequestNotifications,
@@ -2025,4 +2029,65 @@ test("friend request notification helpers dedupe, sort, strip legacy freq_ items
   // Unread count combines unread notifications + pending friend requests
   assert.equal(computeNotificationUnreadCount(stripped, list.length), 3);
   assert.equal(computeNotificationUnreadCount(stripped, -5), 1);
+});
+
+test("evaluateChampionQuoteEligibility detects #1 without quote and handles expired/existing quotes", () => {
+  const now = new Date("2026-12-22T12:00:00");
+  const yesterday = new Date("2026-12-21T12:00:00");
+
+  // Eligible: #1 with no quote yet
+  const r1 = evaluateChampionQuoteEligibility({
+    userId: "me",
+    rawChampionQuote: null,
+    totalsByUserId: { me: 7200, f1: 3600, f2: 1800 },
+    now,
+  });
+  assert.equal(r1.eligible, true);
+  assert.equal(r1.reason, "champion_without_quote");
+  assert.equal(r1.myTodaySeconds, 7200);
+  assert.equal(r1.leadSeconds, 3600);
+
+  // Eligible: yesterday's quote expired
+  const expiredQuote = encodeDailyChampionQuote("Old win", null, yesterday);
+  const r2 = evaluateChampionQuoteEligibility({
+    userId: "me",
+    rawChampionQuote: expiredQuote,
+    totalsByUserId: { me: 1200, f1: 1200 },
+    now,
+  });
+  assert.equal(r2.eligible, true);
+  assert.equal(r2.reason, "champion_without_quote");
+  assert.equal(r2.leadSeconds, 0);
+
+  // Not eligible: already posted today's quote
+  const todayQuote = encodeDailyChampionQuote("Grind mode", null, now);
+  const r3 = evaluateChampionQuoteEligibility({
+    userId: "me",
+    rawChampionQuote: todayQuote,
+    totalsByUserId: { me: 7200, f1: 3600 },
+    now,
+  });
+  assert.equal(r3.eligible, false);
+  assert.equal(r3.reason, "already_quoted");
+
+  // Not eligible: behind a friend
+  const r4 = evaluateChampionQuoteEligibility({
+    userId: "me",
+    rawChampionQuote: null,
+    totalsByUserId: { me: 3000, f1: 4200 },
+    now,
+  });
+  assert.equal(r4.eligible, false);
+  assert.equal(r4.reason, "not_first");
+  assert.equal(r4.leadSeconds, -1200);
+
+  // Not eligible: zero study time today
+  const r5 = evaluateChampionQuoteEligibility({
+    userId: "me",
+    rawChampionQuote: null,
+    totalsByUserId: { me: 0, f1: 0 },
+    now,
+  });
+  assert.equal(r5.eligible, false);
+  assert.equal(r5.reason, "no_study_time");
 });

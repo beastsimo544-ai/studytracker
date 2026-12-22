@@ -562,6 +562,10 @@ export default function FriendsPage() {
     "friends" | "groups" | "rooms" | "courses" | "global"
   >("friends");
   const [initialRoomCode, setInitialRoomCode] = useState<string | null>(null);
+  const [quoteSpotlightActive, setQuoteSpotlightActive] = useState(false);
+  const [leaderboardPeriod, setLeaderboardPeriod] = useState<
+    "today" | "week" | "avg_rank"
+  >("today");
 
   useEffect(() => {
     let active = true;
@@ -571,6 +575,7 @@ export default function FriendsPage() {
       const params = new URLSearchParams(window.location.search);
       const tabParam = params.get("tab");
       const roomParam = params.get("room");
+      const spotlightParam = params.get("spotlight");
       if (
         tabParam === "global" ||
         tabParam === "groups" ||
@@ -582,6 +587,14 @@ export default function FriendsPage() {
       if (roomParam) {
         setInitialRoomCode(roomParam);
         setActiveTab("rooms");
+      }
+      if (
+        spotlightParam === "quote" ||
+        window.location.hash === "#champion-quote"
+      ) {
+        setActiveTab("friends");
+        setLeaderboardPeriod("today");
+        setQuoteSpotlightActive(true);
       }
     };
     void syncInitialTab();
@@ -615,9 +628,6 @@ export default function FriendsPage() {
     {}
   );
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
-  const [leaderboardPeriod, setLeaderboardPeriod] = useState<
-    "today" | "week" | "avg_rank"
-  >("today");
   const [selectedDayOffset, setSelectedDayOffset] = useState(0);
   const [snapshotTimestamp, setSnapshotTimestamp] = useState(() => Date.now());
 
@@ -653,6 +663,34 @@ export default function FriendsPage() {
   >([]);
 
   const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    if (!quoteSpotlightActive || isLoading || typeof window === "undefined") {
+      return;
+    }
+    const scrollTimer = window.setTimeout(() => {
+      const el = document.getElementById("champion-quote");
+      el?.scrollIntoView({ behavior: "smooth", block: "center" });
+      if (window.location.search.includes("spotlight=quote")) {
+        const url = new URL(window.location.href);
+        url.searchParams.delete("spotlight");
+        window.history.replaceState(
+          null,
+          "",
+          `${url.pathname}${url.search}${url.hash}`
+        );
+      }
+    }, 120);
+
+    const clearTimer = window.setTimeout(() => {
+      setQuoteSpotlightActive(false);
+    }, 4000);
+
+    return () => {
+      window.clearTimeout(scrollTimer);
+      window.clearTimeout(clearTimer);
+    };
+  }, [quoteSpotlightActive, isLoading]);
   const [setupRequired, setSetupRequired] = useState(false);
   const [sendingNudgeUserId, setSendingNudgeUserId] = useState<string | null>(
     null
@@ -3817,7 +3855,14 @@ export default function FriendsPage() {
           </section>
 
           {/* FRIENDS #1 DAILY CHAMPION QUOTE */}
-          <section className="mt-5 sm:mt-6">
+          <section
+            id="champion-quote"
+            className={`mt-5 scroll-mt-24 rounded-2xl transition-all duration-500 sm:mt-6 ${
+              quoteSpotlightActive
+                ? "ring-2 ring-amber-400/75 shadow-[0_0_40px_-8px_rgba(251,191,36,0.45)]"
+                : ""
+            }`}
+          >
             <ChampionQuoteBanner
               scopeLabel="Friends #1 Today"
               champion={

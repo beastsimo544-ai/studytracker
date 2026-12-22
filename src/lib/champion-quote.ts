@@ -51,9 +51,9 @@ export function encodeDailyChampionQuote(
 
 function isQuoteDateCurrent(
   dateStr: string,
-  acceptUtcToday: boolean
+  acceptUtcToday: boolean,
+  now: Date = new Date()
 ): boolean {
-  const now = new Date();
   if (dateStr === toLocalDateKey(now)) return true;
   if (acceptUtcToday && dateStr === now.toISOString().slice(0, 10)) {
     return true;
@@ -64,9 +64,10 @@ function isQuoteDateCurrent(
 export function parseDailyChampionQuote(
   raw: string | null | undefined,
   requireToday: boolean = true,
-  options?: { acceptUtcToday?: boolean }
+  options?: { acceptUtcToday?: boolean; now?: Date }
 ): ChampionQuoteContent {
   const acceptUtcToday = Boolean(options?.acceptUtcToday);
+  const now = options?.now ?? new Date();
   if (!raw) {
     return { text: null, imageUrl: null };
   }
@@ -95,7 +96,7 @@ export function parseDailyChampionQuote(
       if (
         requireToday &&
         typeof parsed.d === "string" &&
-        !isQuoteDateCurrent(parsed.d, acceptUtcToday)
+        !isQuoteDateCurrent(parsed.d, acceptUtcToday, now)
       ) {
         return { text: null, imageUrl: null };
       }
@@ -117,7 +118,7 @@ export function parseDailyChampionQuote(
   if (legacyMatch) {
     if (
       requireToday &&
-      !isQuoteDateCurrent(legacyMatch[1], acceptUtcToday)
+      !isQuoteDateCurrent(legacyMatch[1], acceptUtcToday, now)
     ) {
       return { text: null, imageUrl: null };
     }
@@ -130,6 +131,71 @@ export function parseDailyChampionQuote(
   return {
     text: trimmed.slice(0, MAX_QUOTE_CHARS) || null,
     imageUrl: null,
+  };
+}
+
+export type ChampionQuoteEligibilityResult = {
+  eligible: boolean;
+  reason: "champion_without_quote" | "already_quoted" | "no_study_time" | "not_first";
+  myTodaySeconds: number;
+  leadSeconds: number;
+};
+
+export function evaluateChampionQuoteEligibility(input: {
+  userId: string;
+  rawChampionQuote: string | null | undefined;
+  totalsByUserId: Record<string, number>;
+  now?: Date;
+}): ChampionQuoteEligibilityResult {
+  const parsed = parseDailyChampionQuote(input.rawChampionQuote, true, {
+    now: input.now,
+  });
+  const myTodaySeconds = Math.max(
+    0,
+    Math.floor(Number(input.totalsByUserId[input.userId]) || 0)
+  );
+
+  if (parsed.text) {
+    return {
+      eligible: false,
+      reason: "already_quoted",
+      myTodaySeconds,
+      leadSeconds: 0,
+    };
+  }
+
+  if (myTodaySeconds <= 0) {
+    return {
+      eligible: false,
+      reason: "no_study_time",
+      myTodaySeconds: 0,
+      leadSeconds: 0,
+    };
+  }
+
+  let maxOtherSeconds = 0;
+  for (const [id, seconds] of Object.entries(input.totalsByUserId)) {
+    if (id === input.userId) continue;
+    const safe = Math.max(0, Math.floor(Number(seconds) || 0));
+    if (safe > maxOtherSeconds) {
+      maxOtherSeconds = safe;
+    }
+  }
+
+  if (maxOtherSeconds > myTodaySeconds) {
+    return {
+      eligible: false,
+      reason: "not_first",
+      myTodaySeconds,
+      leadSeconds: myTodaySeconds - maxOtherSeconds,
+    };
+  }
+
+  return {
+    eligible: true,
+    reason: "champion_without_quote",
+    myTodaySeconds,
+    leadSeconds: Math.max(0, myTodaySeconds - maxOtherSeconds),
   };
 }
 

@@ -17,6 +17,11 @@ const FocusSoundscapeBar = dynamic(
   () => import("@/components/focus-soundscape-bar"),
   { ssr: false }
 );
+const ChampionQuotePromptModal = dynamic(
+  () => import("@/components/champion-quote-prompt-modal"),
+  { ssr: false }
+);
+import type { ChampionQuotePromptData } from "@/components/champion-quote-prompt-modal";
 const SessionReportModal = dynamic(
   () => import("@/components/session-report-modal"),
   { ssr: false }
@@ -25,6 +30,10 @@ const StudyRewardsCard = dynamic(
   () => import("@/components/study-rewards-card"),
   { ssr: false }
 );
+import {
+  evaluateChampionQuoteEligibility,
+  parseDailyChampionQuote,
+} from "@/lib/champion-quote";
 import {
   BILLING_UPDATED_EVENT,
   loadUserBillingProfile,
@@ -635,6 +644,8 @@ export default function TimerPage() {
   const [sessionReport, setSessionReport] = useState<SessionReportData | null>(
     null
   );
+  const [championQuotePrompt, setChampionQuotePrompt] =
+    useState<ChampionQuotePromptData | null>(null);
   const [isPro, setIsPro] = useState(false);
   const [studyPresets, setStudyPresets] = useState<StudyPreset[]>(
     DEFAULT_STUDY_PRESETS
@@ -2781,6 +2792,108 @@ export default function TimerPage() {
     };
   }, [allNotificationsMuted, toast]);
 
+  const checkChampionQuoteEligibilityAfterSave = useCallback(
+    async (uid: string, knownTodaySeconds: number) => {
+      try {
+        const [{ data: myProfile }, { data: friendshipRows }] =
+          await Promise.all([
+            supabase
+              .from("profiles")
+              .select("user_id, username, avatar_url, champion_quote")
+              .eq("user_id", uid)
+              .maybeSingle(),
+            supabase
+              .from("friendships")
+              .select("requester_id, addressee_id")
+              .eq("status", "accepted")
+              .or(`requester_id.eq.${uid},addressee_id.eq.${uid}`),
+          ]);
+
+        if (!myProfile) return;
+        if (parseDailyChampionQuote(myProfile.champion_quote, true).text) {
+          return;
+        }
+
+        const friendIds = Array.from(
+          new Set(
+            (friendshipRows ?? [])
+              .map((row) =>
+                row.requester_id === uid ? row.addressee_id : row.requester_id
+              )
+              .filter((id): id is string => Boolean(id) && id !== uid)
+          )
+        );
+
+        let visibleFriendIds = friendIds;
+        if (friendIds.length > 0) {
+          const ghostRes = await supabase
+            .from("profiles")
+            .select("user_id, ghost_mode")
+            .in("user_id", friendIds);
+
+          if (!ghostRes.error && ghostRes.data) {
+            const ghostSet = new Set(
+              ghostRes.data
+                .filter((p) => Boolean(p.ghost_mode))
+                .map((p) => p.user_id)
+            );
+            visibleFriendIds = friendIds.filter((id) => !ghostSet.has(id));
+          }
+        }
+
+        const participantIds = [uid, ...visibleFriendIds];
+        const todayStartIso = getStudyDayStartDate(new Date()).toISOString();
+        const { data: todayRows, error: sessionsError } = await supabase
+          .from("study_sessions")
+          .select("user_id, duration")
+          .in("user_id", participantIds)
+          .gte("created_at", todayStartIso);
+
+        if (sessionsError) return;
+
+        const totalsByUserId: Record<string, number> = {};
+        for (const row of todayRows ?? []) {
+          const ownerId = row.user_id;
+          const dur = Math.max(0, Math.floor(Number(row.duration) || 0));
+          if (!ownerId || dur <= 0) continue;
+          totalsByUserId[ownerId] = (totalsByUserId[ownerId] || 0) + dur;
+        }
+        totalsByUserId[uid] = Math.max(
+          totalsByUserId[uid] || 0,
+          Math.max(0, Math.floor(knownTodaySeconds))
+        );
+
+        const eligibility = evaluateChampionQuoteEligibility({
+          userId: uid,
+          rawChampionQuote: myProfile.champion_quote,
+          totalsByUserId,
+        });
+
+        if (eligibility.eligible) {
+          setChampionQuotePrompt({
+            username: myProfile.username || "student",
+            avatarUrl: myProfile.avatar_url ?? null,
+            todaySeconds: eligibility.myTodaySeconds,
+            leadSeconds: eligibility.leadSeconds,
+            hasFriends: visibleFriendIds.length > 0,
+          });
+        }
+      } catch {
+        // Non-critical celebration prompt; ignore transient errors
+      }
+    },
+    []
+  );
+
+  const handleCloseChampionQuotePrompt = useCallback(() => {
+    setChampionQuotePrompt(null);
+  }, []);
+
+  const handleChampionQuoteSaved = useCallback(() => {
+    setChampionQuotePrompt(null);
+    router.push("/friends?spotlight=quote#champion-quote");
+  }, [router]);
+
   const startTimer = () => {
     if (
       pomodoroPhase === "focus" &&
@@ -2817,6 +2930,7 @@ export default function TimerPage() {
     checkInCueShownRef.current = false;
     if (isFreshFocusStart) {
       pomodoroTargetChimedRef.current = false;
+      setChampionQuotePrompt(null);
     }
     setSessionGuardModal(null);
     setStartedAt(now);
@@ -3778,6 +3892,14 @@ export default function TimerPage() {
       }
 
       if (!savedOffline) {
+        if (todaySliceSeconds > 0) {
+          const resolvedTodaySeconds =
+            report?.todayStudySeconds ?? todayPriorSeconds + todaySliceSeconds;
+          void checkChampionQuoteEligibilityAfterSave(
+            resolvedUserId,
+            resolvedTodaySeconds
+          );
+        }
         await checkNewAchievements();
       }
     } finally {
@@ -5263,6 +5385,14 @@ export default function TimerPage() {
           isPro={isPro}
           userId={currentUserId}
           onClose={() => setSessionReport(null)}
+        />
+      )}
+      {!sessionReport && championQuotePrompt && (
+        <ChampionQuotePromptModal
+          prompt={championQuotePrompt}
+          userId={currentUserId}
+          onClose={handleCloseChampionQuotePrompt}
+          onSaved={handleChampionQuoteSaved}
         />
       )}
       </main>
@@ -6755,6 +6885,14 @@ export default function TimerPage() {
           isPro={isPro}
           userId={currentUserId}
           onClose={() => setSessionReport(null)}
+        />
+      )}
+      {!sessionReport && championQuotePrompt && (
+        <ChampionQuotePromptModal
+          prompt={championQuotePrompt}
+          userId={currentUserId}
+          onClose={handleCloseChampionQuotePrompt}
+          onSaved={handleChampionQuoteSaved}
         />
       )}
     </main>
