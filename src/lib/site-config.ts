@@ -5,7 +5,7 @@ export const SITE_URL = (
 ).replace(/\/+$/, "");
 
 export const SUPPORT_EMAIL =
-  process.env.NEXT_PUBLIC_SUPPORT_EMAIL || "beastsimo544@gmail.com";
+  process.env.NEXT_PUBLIC_SUPPORT_EMAIL || "studyingtracker545@gmail.com";
 
 export const FEEDBACK_FORM_URL = (
   process.env.NEXT_PUBLIC_FEEDBACK_FORM_URL || ""
