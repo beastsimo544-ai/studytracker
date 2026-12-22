@@ -46,6 +46,10 @@ import {
   parseProfileEffectBundle,
   type ProfileEffectId,
 } from "@/lib/profile-effects";
+import {
+  APP_NAV_GLOW_CLICKED_KEY,
+  shouldGlowAppNav,
+} from "@/lib/android-beta-modal";
 import { getFastSessionUser, supabase } from "@/lib/supabase";
 
 function formatRelativeTime(iso: string) {
@@ -77,6 +81,7 @@ export default function Navbar() {
 
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [isNativeApp, setIsNativeApp] = useState(false);
+  const [appNavClicked, setAppNavClicked] = useState(true);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [effectId, setEffectId] = useState<ProfileEffectId | null>(null);
   const [displayName, setDisplayName] = useState<string>("?");
@@ -128,6 +133,44 @@ export default function Navbar() {
 
   const normalizedPath =
     pathname && pathname !== "/" ? pathname.replace(/\/+$/, "") : "/";
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    let active = true;
+    const syncAppGlowState = async () => {
+      await Promise.resolve();
+      if (!active) return;
+      try {
+        if (normalizedPath === "/download") {
+          window.localStorage.setItem(APP_NAV_GLOW_CLICKED_KEY, "1");
+          setAppNavClicked(true);
+          return;
+        }
+        const clickedRaw = window.localStorage.getItem(APP_NAV_GLOW_CLICKED_KEY);
+        setAppNavClicked(clickedRaw === "1");
+      } catch {
+        setAppNavClicked(true);
+      }
+    };
+    void syncAppGlowState();
+    return () => {
+      active = false;
+    };
+  }, [normalizedPath]);
+
+  const markAppNavClicked = () => {
+    setAppNavClicked(true);
+    try {
+      window.localStorage.setItem(APP_NAV_GLOW_CLICKED_KEY, "1");
+    } catch {
+      // Ignore storage quota errors
+    }
+  };
+
+  const showAppNavGlow = shouldGlowAppNav(
+    appNavClicked ? "1" : null,
+    isNativeApp
+  );
 
   const isActive = (href: string) => normalizedPath === href;
 
@@ -844,19 +887,30 @@ export default function Navbar() {
             {desktopLinks.map((link) => {
               const active = isActive(link.href);
               const isInviteLink = link.href === "/invite";
+              const isAppLink = link.href === "/download";
+              const shouldGlow = isAppLink && !active && showAppNavGlow;
               return (
                 <Link
                   key={link.href}
                   href={link.href}
-                  className={`whitespace-nowrap rounded-full px-2 py-1.5 text-[11px] font-medium transition lg:text-xs xl:px-2.5 ${
+                  onClick={isAppLink ? markAppNavClicked : undefined}
+                  className={`relative whitespace-nowrap rounded-full px-2 py-1.5 text-[11px] font-medium transition lg:text-xs xl:px-2.5 ${
                     active
                       ? "bg-white text-black shadow-sm"
-                      : isInviteLink
-                        ? "text-amber-300 hover:bg-amber-400/10 hover:text-amber-200"
-                        : "text-white/65 hover:text-white"
+                      : shouldGlow
+                        ? "st-app-nav-glow inline-flex items-center gap-1.5 border border-emerald-400/70 bg-emerald-500/20 font-semibold text-emerald-100 hover:bg-emerald-500/30"
+                        : isInviteLink
+                          ? "text-amber-300 hover:bg-amber-400/10 hover:text-amber-200"
+                          : "text-white/65 hover:text-white"
                   }`}
                 >
-                  {isInviteLink ? "🎁 Invite" : link.label}
+                  {shouldGlow && (
+                    <span
+                      aria-hidden="true"
+                      className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-emerald-300"
+                    />
+                  )}
+                  <span>{isInviteLink ? "🎁 Invite" : link.label}</span>
                 </Link>
               );
             })}
@@ -948,13 +1002,22 @@ export default function Navbar() {
                 </Link>
                 <Link
                   href="/download"
-                  className={`flex h-8 items-center rounded-full border px-3 text-xs font-medium transition ${
+                  onClick={markAppNavClicked}
+                  className={`flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition ${
                     isActive("/download")
                       ? "border-white/35 bg-white/15 text-white"
-                      : "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                      : showAppNavGlow
+                        ? "st-app-nav-glow border-emerald-400/70 bg-emerald-500/20 font-semibold text-emerald-100"
+                        : "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
                   }`}
                 >
-                  App
+                  {showAppNavGlow && !isActive("/download") && (
+                    <span
+                      aria-hidden="true"
+                      className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-emerald-300"
+                    />
+                  )}
+                  <span>App</span>
                 </Link>
               </>
             )}

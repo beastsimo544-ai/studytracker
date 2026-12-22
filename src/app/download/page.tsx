@@ -11,6 +11,14 @@ import { useNotifications } from "@/components/notification-provider";
 import { ProBadge } from "@/components/pro-gate-badge";
 import SiteFooter from "@/components/site-footer";
 import {
+  ANDROID_BETA_CLICKED_STEPS_KEY,
+  ANDROID_BETA_MODAL_STORAGE_KEY,
+  ANDROID_BETA_STEPS,
+  APP_NAV_GLOW_CLICKED_KEY,
+  isBetaStepUnlocked,
+  parseClickedBetaSteps,
+} from "@/lib/android-beta-modal";
+import {
   CURRENT_APP_VERSION,
   IS_PLAY_STORE_BUILD,
   PLAY_STORE_URL,
@@ -94,6 +102,10 @@ export default function DownloadPage() {
   const [inAppBrowserName, setInAppBrowserName] = useState<string | null>(null);
   const [selectedPlatform, setSelectedPlatform] =
     useState<PlatformTabId>("android");
+  const [clickedBetaSteps, setClickedBetaSteps] = useState<Set<number>>(
+    () => new Set()
+  );
+  const [betaCompleted, setBetaCompleted] = useState(false);
 
   useEffect(() => {
     const detectPlatform = async () => {
@@ -105,6 +117,23 @@ export default function DownloadPage() {
         const fromHash = resolvePlatformFromHash(window.location.hash);
         if (fromHash) {
           setSelectedPlatform(fromHash);
+        }
+        try {
+          window.localStorage.setItem(APP_NAV_GLOW_CLICKED_KEY, "1");
+          const savedSteps = parseClickedBetaSteps(
+            window.localStorage.getItem(ANDROID_BETA_CLICKED_STEPS_KEY)
+          );
+          if (savedSteps.length > 0) {
+            setClickedBetaSteps(new Set(savedSteps));
+          }
+          if (
+            window.localStorage.getItem(ANDROID_BETA_MODAL_STORAGE_KEY) ===
+            "completed"
+          ) {
+            setBetaCompleted(true);
+          }
+        } catch {
+          // Ignore storage errors
         }
       }
     };
@@ -152,6 +181,35 @@ export default function DownloadPage() {
     setIsCheckingUpdate(true);
     await checkForAppUpdate({ manual: true });
     setIsCheckingUpdate(false);
+  };
+
+  const handleBetaStepClick = (stepNumber: 1 | 2 | 3) => {
+    setClickedBetaSteps((prev) => {
+      const next = new Set(prev);
+      next.add(stepNumber);
+      try {
+        window.localStorage.setItem(
+          ANDROID_BETA_CLICKED_STEPS_KEY,
+          JSON.stringify(Array.from(next).sort((a, b) => a - b))
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  };
+
+  const handleCompleteBetaSteps = () => {
+    setBetaCompleted(true);
+    try {
+      window.localStorage.setItem(ANDROID_BETA_MODAL_STORAGE_KEY, "completed");
+    } catch {
+      // Ignore storage quota errors
+    }
+    toast.success(
+      "You're in the Beta! 🎉",
+      "Keep the app installed for 14 days to lock in free lifetime Pro access."
+    );
   };
 
   const displayVersion = availableUpdate?.version ?? CURRENT_APP_VERSION;
@@ -317,6 +375,167 @@ export default function DownloadPage() {
               </div>
             ))}
         </section>
+
+        {/* SECTION 1.5: GLOWING GOOGLE PLAY CLOSED BETA (3 SEQUENTIAL STEPS) */}
+        {!isNativeApp && (
+          <section
+            id="play-beta"
+            className={`mt-4 scroll-mt-20 rounded-2xl border p-5 sm:p-6 transition ${
+              betaCompleted
+                ? "border-emerald-500/35 bg-gradient-to-br from-emerald-500/[0.08] via-[#111113] to-[#111113]"
+                : "st-play-beta-glow border-emerald-400/55 bg-gradient-to-br from-emerald-500/[0.11] via-[#111113] to-amber-500/[0.07]"
+            }`}
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="max-w-2xl">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-200">
+                    {!betaCompleted && (
+                      <span
+                        aria-hidden="true"
+                        className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-300"
+                      />
+                    )}
+                    Google Play Closed Beta
+                  </span>
+                  <span className="rounded-full border border-amber-300/45 bg-amber-400/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-200">
+                    ✨ Free Lifetime Pro After Launch
+                  </span>
+                </div>
+
+                <h2 className="mt-2.5 text-lg font-bold tracking-tight text-white sm:text-xl">
+                  Become a Tester &amp; Get StudyTracker Free for Life
+                </h2>
+                <p className="mt-1 text-xs leading-relaxed text-white/70 sm:text-sm">
+                  Complete these <strong>3 steps in order</strong> using the{" "}
+                  <strong>same Google account</strong> as your Android phone.
+                  Keep the app installed for 14 days to lock in{" "}
+                  <strong className="text-emerald-300">
+                    free lifetime Pro access
+                  </strong>{" "}
+                  when it goes live on Google Play.
+                </p>
+              </div>
+
+              <span className="shrink-0 rounded-full border border-white/12 bg-[#09090b] px-3 py-1 font-mono text-[11px] font-semibold text-white/80 tabular-nums">
+                {clickedBetaSteps.size} / 3 steps
+              </span>
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+              {ANDROID_BETA_STEPS.map((step) => {
+                const unlocked = isBetaStepUnlocked(
+                  step.stepNumber,
+                  clickedBetaSteps
+                );
+                const done = clickedBetaSteps.has(step.stepNumber);
+                const isCurrent = unlocked && !done && !betaCompleted;
+
+                return (
+                  <div
+                    key={step.stepNumber}
+                    className={`flex flex-col justify-between rounded-xl border p-3.5 transition ${
+                      done
+                        ? "border-emerald-400/45 bg-emerald-500/[0.08]"
+                        : isCurrent
+                          ? "st-app-nav-glow border-emerald-400/60 bg-[#09090b]"
+                          : "border-white/[0.08] bg-[#09090b]/70 opacity-60"
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold ${
+                            done
+                              ? "bg-emerald-400 text-black"
+                              : isCurrent
+                                ? "bg-white text-black"
+                                : "bg-white/10 text-white/45"
+                          }`}
+                        >
+                          {done ? "✓" : step.stepNumber}
+                        </span>
+                        <span
+                          className={`text-[10px] font-semibold uppercase tracking-wide ${
+                            done
+                              ? "text-emerald-300"
+                              : isCurrent
+                                ? "text-amber-200"
+                                : "text-white/40"
+                          }`}
+                        >
+                          {done
+                            ? "Completed"
+                            : isCurrent
+                              ? "Next Step"
+                              : `Locked · Do Step ${step.stepNumber - 1}`}
+                        </span>
+                      </div>
+
+                      <h3 className="mt-2.5 text-sm font-bold text-white">
+                        {step.title}
+                      </h3>
+                      <p className="mt-1 text-xs leading-relaxed text-white/60">
+                        {step.hint}
+                      </p>
+                    </div>
+
+                    <div className="mt-3.5">
+                      {unlocked ? (
+                        <a
+                          href={step.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={() => handleBetaStepClick(step.stepNumber)}
+                          className={`inline-flex h-9 w-full items-center justify-center rounded-xl px-3 text-xs font-semibold transition ${
+                            done
+                              ? "border border-emerald-400/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"
+                              : "bg-white text-black hover:bg-white/90"
+                          }`}
+                        >
+                          {done ? `Open Again (${step.label})` : `${step.label} ↗`}
+                        </a>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled
+                          className="inline-flex h-9 w-full cursor-not-allowed items-center justify-center rounded-xl border border-white/10 bg-white/[0.03] px-3 text-xs font-medium text-white/40"
+                        >
+                          Complete Step {step.stepNumber - 1} First
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.08] pt-3.5">
+              <p className="text-[11px] text-white/55">
+                {betaCompleted
+                  ? "✓ Lifetime beta access recorded! Keep StudyTracker installed for 14 days."
+                  : clickedBetaSteps.has(3)
+                    ? "All 3 links opened! Confirm below to record your lifetime beta spot."
+                    : "Steps unlock one by one so Google Play never shows \"Item not found\"."}
+              </p>
+
+              {betaCompleted ? (
+                <span className="inline-flex h-9 items-center rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3.5 text-xs font-semibold text-emerald-200">
+                  Lifetime Access Locked In ✓
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  disabled={!clickedBetaSteps.has(3)}
+                  onClick={handleCompleteBetaSteps}
+                  className="inline-flex h-9 items-center rounded-xl bg-emerald-400 px-4 text-xs font-bold text-black transition hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  I&apos;ve Completed All 3 Steps
+                </button>
+              )}
+            </div>
+          </section>
+        )}
 
         {/* SECTION 2: ALL 4 APPS AT A GLANCE */}
         <section className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">

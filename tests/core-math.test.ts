@@ -85,11 +85,15 @@ import {
   suggestRenamedSubjectMatch,
 } from "../src/lib/subject-matching.ts";
 import {
+  ANDROID_BETA_CLICKED_STEPS_KEY,
   ANDROID_BETA_MODAL_STORAGE_KEY,
   ANDROID_BETA_STEPS,
+  APP_NAV_GLOW_CLICKED_KEY,
   isBetaStepUnlocked,
   isTerminalBetaModalStatus,
+  parseClickedBetaSteps,
   shouldAutoOpenBetaModal,
+  shouldGlowAppNav,
 } from "../src/lib/android-beta-modal.ts";
 import {
   buildLocalStudyTimerPayloadFromSynced,
@@ -1936,4 +1940,22 @@ test("suggestRenamedSubjectMatch prioritizes exam title, substring, and token ov
     suggestRenamedSubjectMatch("Cours Reseaux Avances", active),
     "Réseaux Informatiques"
   );
+});
+
+test("app nav glow and persisted beta step helpers handle web/native and invalid JSON", () => {
+  assert.equal(APP_NAV_GLOW_CLICKED_KEY, "studytracker_app_nav_clicked_v1");
+  assert.equal(
+    ANDROID_BETA_CLICKED_STEPS_KEY,
+    "studytracker_beta_clicked_steps_v1"
+  );
+
+  assert.equal(shouldGlowAppNav(null, false), true);
+  assert.equal(shouldGlowAppNav("0", false), true);
+  assert.equal(shouldGlowAppNav("1", false), false);
+  assert.equal(shouldGlowAppNav(null, true), false);
+
+  assert.deepEqual(parseClickedBetaSteps(null), []);
+  assert.deepEqual(parseClickedBetaSteps("not-json"), []);
+  assert.deepEqual(parseClickedBetaSteps("[3,1,1,99,2]"), [1, 2, 3]);
+  assert.deepEqual(parseClickedBetaSteps("[1]"), [1]);
 });

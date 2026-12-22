@@ -1,5 +1,8 @@
 export const ANDROID_BETA_MODAL_STORAGE_KEY =
   "studytracker_beta_modal_status";
+export const APP_NAV_GLOW_CLICKED_KEY = "studytracker_app_nav_clicked_v1";
+export const ANDROID_BETA_CLICKED_STEPS_KEY =
+  "studytracker_beta_clicked_steps_v1";
 
 export type AndroidBetaModalStatus = "not_android" | "dismissed" | "completed";
 
@@ -56,4 +59,31 @@ export function isBetaStepUnlocked(
   if (stepNumber === 1) return true;
   if (stepNumber === 2) return completedSteps.has(1);
   return completedSteps.has(1) && completedSteps.has(2);
+}
+
+export function shouldGlowAppNav(
+  clickedRaw: string | null | undefined,
+  isNativeApp: boolean
+): boolean {
+  if (isNativeApp) return false;
+  return clickedRaw !== "1";
+}
+
+export function parseClickedBetaSteps(
+  raw: string | null | undefined
+): Array<1 | 2 | 3> {
+  if (!raw || typeof raw !== "string") return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const seen = new Set<1 | 2 | 3>();
+    for (const item of parsed) {
+      if (item === 1 || item === 2 || item === 3) {
+        seen.add(item);
+      }
+    }
+    return Array.from(seen).sort((a, b) => a - b);
+  } catch {
+    return [];
+  }
 }
