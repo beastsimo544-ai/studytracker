@@ -1,8 +1,8 @@
 {
-  "version": "2.2.35",
-  "buildCode": 71,
+  "version": "2.2.36",
+  "buildCode": 72,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Fixed subject rename sync with ID-based cascade & one-click Dashboard recovery, added Home/Coffee/Library Study Place picker in the Finish Session card (online & offline), and added exam hover/pin calendar glow colored by study place.",
-  "releasedAt": "2026-12-21T18:55:00Z"
+  "notes": "Redesigned the StudyTracker Apps page with an all-platform overview grid (Android, iPhone & iPad, Windows PC Guard, Browser Extension), tabbed setup guides, and a Browser Extension spotlight with live 'Listening to' sharing & all 3 animated Pro music effects.",
+  "releasedAt": "2026-12-22T08:55:00Z"
 }

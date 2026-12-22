@@ -7,6 +7,7 @@ import type { NowPlayingSource } from "@/lib/now-playing-math";
 type MusicNameplateEffectProps = {
   source: NowPlayingSource | null | undefined;
   variant?: "tile" | "card";
+  alwaysShow?: boolean;
 };
 
 const SPOTIFY_MOTES = [
@@ -69,11 +70,12 @@ export function getMusicAvatarRingClass(
 const MusicNameplateEffect = memo(function MusicNameplateEffect({
   source,
   variant = "tile",
+  alwaysShow = false,
 }: MusicNameplateEffectProps) {
   const effectsDisabled = useEffectsDisabled();
   const uid = useId().replace(/:/g, "");
 
-  if (!source || effectsDisabled) return null;
+  if (!source || (!alwaysShow && effectsDisabled)) return null;
 
   const isTile = variant === "tile";
   const ytOuterId = `stYtFlameOuter-${uid}`;
