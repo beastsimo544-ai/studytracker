@@ -155,7 +155,19 @@ import {
   recordBreakSeconds,
   saveActiveBreak,
 } from "@/lib/break-tracker";
+import {
+  computeNotificationUnreadCount,
+  FRIENDSHIPS_UPDATED_EVENT,
+  type FriendshipsUpdatedDetail,
+  notifyFriendshipsUpdated,
+  type PendingFriendRequest,
+  removePendingFriendRequest,
+  stripLegacyFriendRequestNotifications,
+  upsertPendingFriendRequest,
+} from "@/lib/friend-requests";
 import { getFastSessionUser, supabase } from "@/lib/supabase";
+
+export type { PendingFriendRequest };
 
 type CompletedReferralNotificationRow = {
   id: string;
@@ -185,6 +197,7 @@ type ToastVariant =
   | "info"
   | "achievement"
   | "friend_live"
+  | "friend_request"
   | "update";
 
 type ToastItem = {
@@ -193,11 +206,17 @@ type ToastItem = {
   title: string;
   body?: string;
   href?: string;
+  friendRequest?: PendingFriendRequest;
 };
 
 type NotificationContextValue = {
   notifications: AppNotification[];
   unreadCount: number;
+  pendingFriendRequests: PendingFriendRequest[];
+  processingFriendRequestIds: number[];
+  acceptFriendRequest: (friendshipId: number) => Promise<boolean>;
+  rejectFriendRequest: (friendshipId: number) => Promise<boolean>;
+  refreshPendingFriendRequests: (options?: { force?: boolean }) => Promise<void>;
   allNotificationsMuted: boolean;
   setAllNotificationsMuted: (muted: boolean) => void;
   toggleAllNotificationsMuted: () => void;
@@ -233,6 +252,51 @@ const NotificationContext = createContext<NotificationContextValue | null>(
 const MAX_STORED_NOTIFICATIONS = 25;
 const BREAK_ALARM_STORAGE_KEY = "studytracker_break_alarm_v1";
 const MAX_STALE_ALARM_MS = 2 * 60 * 60 * 1000;
+
+async function fetchRequesterProfileMap(
+  requesterIds: string[]
+): Promise<Record<string, { username: string; avatarUrl: string | null }>> {
+  const uniqueIds = Array.from(new Set(requesterIds.filter(Boolean)));
+  if (uniqueIds.length === 0) return {};
+
+  const fullRes = await supabase
+    .from("profiles")
+    .select("user_id, username, avatar_url")
+    .in("user_id", uniqueIds);
+
+  let rows: Array<{
+    user_id: string;
+    username?: string | null;
+    avatar_url?: string | null;
+  }> | null = fullRes.data as Array<{
+    user_id: string;
+    username?: string | null;
+    avatar_url?: string | null;
+  }> | null;
+
+  if (fullRes.error && fullRes.error.message.includes("avatar_url")) {
+    const fallbackRes = await supabase
+      .from("profiles")
+      .select("user_id, username")
+      .in("user_id", uniqueIds);
+    rows = fallbackRes.data as Array<{
+      user_id: string;
+      username?: string | null;
+    }> | null;
+  }
+
+  const profileMap: Record<
+    string,
+    { username: string; avatarUrl: string | null }
+  > = {};
+  (rows ?? []).forEach((p) => {
+    profileMap[p.user_id] = {
+      username: p.username || "student",
+      avatarUrl: p.avatar_url ?? null,
+    };
+  });
+  return profileMap;
+}
 
 function readStoredBreakAlarm(): BreakAlarmState | null {
   if (typeof window === "undefined") return null;
@@ -525,6 +589,12 @@ export default function NotificationProvider({
   const router = useRouter();
   const [userId, setUserId] = useState<string | null>(null);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [pendingFriendRequests, setPendingFriendRequests] = useState<
+    PendingFriendRequest[]
+  >([]);
+  const [processingFriendRequestIds, setProcessingFriendRequestIds] = useState<
+    number[]
+  >([]);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [allNotificationsMuted, setAllNotificationsMutedState] =
     useState(false);
@@ -542,6 +612,10 @@ export default function NotificationProvider({
   }, []);
 
   const userIdRef = useRef<string | null>(null);
+  const pendingFriendRequestsRef = useRef<PendingFriendRequest[]>([]);
+  const processingFriendIdsRef = useRef<Set<number>>(new Set());
+  const subscribeRealtimeRef = useRef<(() => Promise<void>) | null>(null);
+  const lastPendingRefreshAtRef = useRef<number>(0);
   const prefsRef = useRef<NotificationPrefs>(loadNotificationPrefs());
   const acceptedFriendIdsRef = useRef<Set<string>>(new Set());
   const friendLiveSeenRef = useRef<Record<string, string>>({});
@@ -614,6 +688,10 @@ export default function NotificationProvider({
   useEffect(() => {
     userIdRef.current = userId;
   }, [userId]);
+
+  useEffect(() => {
+    pendingFriendRequestsRef.current = pendingFriendRequests;
+  }, [pendingFriendRequests]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -743,7 +821,7 @@ export default function NotificationProvider({
       title: string,
       body?: string,
       href?: string,
-      options?: { bypassMute?: boolean }
+      options?: { bypassMute?: boolean; friendRequest?: PendingFriendRequest }
     ) => {
       if (
         prefsRef.current.allNotificationsMuted &&
@@ -753,10 +831,26 @@ export default function NotificationProvider({
         return;
       }
       const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      setToasts((prev) => [...prev.slice(-3), { id, variant, title, body, href }]);
+      setToasts((prev) => [
+        ...prev.slice(-3),
+        {
+          id,
+          variant,
+          title,
+          body,
+          href,
+          friendRequest: options?.friendRequest,
+        },
+      ]);
 
       const durationMs =
-        variant === "update" ? 8000 : variant === "friend_live" ? 6500 : 4500;
+        variant === "friend_request"
+          ? 8500
+          : variant === "update"
+            ? 8000
+            : variant === "friend_live"
+              ? 6500
+              : 4500;
       setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
       }, durationMs);
@@ -1418,6 +1512,212 @@ export default function NotificationProvider({
     }
   }, [userId]);
 
+  const removeLegacyFriendRequestNotification = useCallback(
+    (uid: string | null, friendshipId: number) => {
+      const legacyId = `freq_${friendshipId}`;
+      setNotifications((prev) => {
+        if (!prev.some((n) => n.id === legacyId)) return prev;
+        const next = prev.filter((n) => n.id !== legacyId);
+        persistNotifications(uid, next);
+        return next;
+      });
+    },
+    [persistNotifications]
+  );
+
+  const dismissFriendRequestToasts = useCallback((friendshipId: number) => {
+    setToasts((prev) => prev.filter((t) => t.friendRequest?.id !== friendshipId));
+  }, []);
+
+  const refreshPendingFriendRequests = useCallback(
+    async (options?: { force?: boolean }) => {
+      const uid = userIdRef.current;
+      if (!uid) return;
+      if (!options?.force && Date.now() - lastPendingRefreshAtRef.current < 10_000) {
+        return;
+      }
+
+      const { data: rows, error } = await supabase
+        .from("friendships")
+        .select("id, requester_id, created_at")
+        .eq("addressee_id", uid)
+        .eq("status", "pending");
+
+      if (error || userIdRef.current !== uid) return;
+
+      lastPendingRefreshAtRef.current = Date.now();
+      if (!rows || rows.length === 0) {
+        setPendingFriendRequests([]);
+        return;
+      }
+
+      const profileMap = await fetchRequesterProfileMap(
+        rows.map((r) => r.requester_id)
+      );
+      if (userIdRef.current !== uid) return;
+
+      let next: PendingFriendRequest[] = [];
+      for (const row of rows) {
+        const prof = profileMap[row.requester_id];
+        next = upsertPendingFriendRequest(next, {
+          id: row.id,
+          requesterId: row.requester_id,
+          username: prof?.username || "student",
+          avatarUrl: prof?.avatarUrl ?? null,
+          createdAt: row.created_at || new Date().toISOString(),
+        });
+      }
+      setPendingFriendRequests(next);
+    },
+    []
+  );
+
+  const acceptFriendRequest = useCallback(
+    async (friendshipId: number): Promise<boolean> => {
+      const uid = userIdRef.current;
+      if (!uid || processingFriendIdsRef.current.has(friendshipId)) {
+        return false;
+      }
+
+      processingFriendIdsRef.current.add(friendshipId);
+      setProcessingFriendRequestIds(Array.from(processingFriendIdsRef.current));
+      const existing = pendingFriendRequestsRef.current.find(
+        (r) => r.id === friendshipId
+      );
+
+      try {
+        const { data, error } = await supabase
+          .from("friendships")
+          .update({ status: "accepted" })
+          .eq("id", friendshipId)
+          .eq("addressee_id", uid)
+          .select("id");
+
+        if (error) {
+          pushToast("error", "Could not accept friend request", error.message);
+          return false;
+        }
+
+        setPendingFriendRequests((prev) =>
+          removePendingFriendRequest(prev, friendshipId)
+        );
+        dismissFriendRequestToasts(friendshipId);
+        removeLegacyFriendRequestNotification(uid, friendshipId);
+
+        if (!data || data.length === 0) {
+          pushToast(
+            "info",
+            "Friend request is no longer pending",
+            undefined,
+            undefined,
+            { bypassMute: true }
+          );
+          void refreshPendingFriendRequests({ force: true });
+          return false;
+        }
+
+        if (existing?.requesterId) {
+          acceptedFriendIdsRef.current.add(existing.requesterId);
+          friendUsernamesRef.current[existing.requesterId] = existing.username;
+          void subscribeRealtimeRef.current?.();
+        }
+
+        pushToast(
+          "success",
+          existing
+            ? `Accepted @${existing.username}! 🎉`
+            : "Friend added! 🎉",
+          "You can now compare study times on Friends.",
+          "/friends",
+          { bypassMute: true }
+        );
+        notifyFriendshipsUpdated({
+          source: "notification",
+          action: "accepted",
+          friendshipId,
+          requesterId: existing?.requesterId,
+        });
+        return true;
+      } finally {
+        processingFriendIdsRef.current.delete(friendshipId);
+        setProcessingFriendRequestIds(Array.from(processingFriendIdsRef.current));
+      }
+    },
+    [
+      dismissFriendRequestToasts,
+      pushToast,
+      refreshPendingFriendRequests,
+      removeLegacyFriendRequestNotification,
+    ]
+  );
+
+  const rejectFriendRequest = useCallback(
+    async (friendshipId: number): Promise<boolean> => {
+      const uid = userIdRef.current;
+      if (!uid || processingFriendIdsRef.current.has(friendshipId)) {
+        return false;
+      }
+
+      processingFriendIdsRef.current.add(friendshipId);
+      setProcessingFriendRequestIds(Array.from(processingFriendIdsRef.current));
+      const existing = pendingFriendRequestsRef.current.find(
+        (r) => r.id === friendshipId
+      );
+
+      try {
+        const { data, error } = await supabase
+          .from("friendships")
+          .delete()
+          .eq("id", friendshipId)
+          .eq("addressee_id", uid)
+          .select("id");
+
+        if (error) {
+          pushToast("error", "Could not reject friend request", error.message);
+          return false;
+        }
+
+        setPendingFriendRequests((prev) =>
+          removePendingFriendRequest(prev, friendshipId)
+        );
+        dismissFriendRequestToasts(friendshipId);
+        removeLegacyFriendRequestNotification(uid, friendshipId);
+
+        if (!data || data.length === 0) {
+          pushToast(
+            "info",
+            "Friend request is no longer pending",
+            undefined,
+            undefined,
+            { bypassMute: true }
+          );
+          return false;
+        }
+
+        pushToast(
+          "info",
+          existing
+            ? `Rejected request from @${existing.username}`
+            : "Friend request rejected",
+          undefined,
+          undefined,
+          { bypassMute: true }
+        );
+        notifyFriendshipsUpdated({
+          source: "notification",
+          action: "rejected",
+          friendshipId,
+          requesterId: existing?.requesterId,
+        });
+        return true;
+      } finally {
+        processingFriendIdsRef.current.delete(friendshipId);
+        setProcessingFriendRequestIds(Array.from(processingFriendIdsRef.current));
+      }
+    },
+    [dismissFriendRequestToasts, pushToast, removeLegacyFriendRequestNotification]
+  );
+
   const checkNewAchievements = useCallback(async () => {
     const user = await getFastSessionUser();
     if (!user) return;
@@ -1958,11 +2258,16 @@ export default function NotificationProvider({
         friendLivePollInterval = null;
       }
 
-      // Restore stored notifications
+      // Restore stored notifications (strip legacy passive friend request items)
       const rawStored = localStorage.getItem(`studyAppNotifications_${uid}`);
       if (rawStored) {
         try {
-          setNotifications(JSON.parse(rawStored) as AppNotification[]);
+          const parsed = JSON.parse(rawStored) as AppNotification[];
+          const cleaned = stripLegacyFriendRequestNotifications(parsed);
+          setNotifications(cleaned);
+          if (cleaned.length !== parsed.length) {
+            persistNotifications(uid, cleaned);
+          }
         } catch {
           setNotifications([]);
         }
@@ -2412,14 +2717,9 @@ export default function NotificationProvider({
           return fullRes;
         };
 
-        const [reqProfilesRes, friendProfilesRes, friendWeekSessionsRes] =
+        const [reqProfileMap, friendProfilesRes, friendWeekSessionsRes] =
           await Promise.all([
-            pendingRequesterIds.length > 0
-              ? supabase
-                  .from("profiles")
-                  .select("user_id, username")
-                  .in("user_id", pendingRequesterIds)
-              : Promise.resolve({ data: null }),
+            fetchRequesterProfileMap(pendingRequesterIds),
             fetchFriendProfilesWithQuote(),
             acceptedFriendList.length > 0
               ? supabase
@@ -2430,26 +2730,24 @@ export default function NotificationProvider({
               : Promise.resolve({ data: null, error: null }),
           ]);
 
-        if (reqProfilesRes.data) {
-          const nameMap: Record<string, string> = {};
-          reqProfilesRes.data.forEach((p) => {
-            if (p.username) nameMap[p.user_id] = p.username;
+        let nextPendingRequests: PendingFriendRequest[] = [];
+        friendshipRows
+          .filter((f) => f.status === "pending" && f.addressee_id === uid)
+          .forEach((f) => {
+            const prof = reqProfileMap[f.requester_id];
+            nextPendingRequests = upsertPendingFriendRequest(
+              nextPendingRequests,
+              {
+                id: f.id,
+                requesterId: f.requester_id,
+                username: prof?.username || "student",
+                avatarUrl: prof?.avatarUrl ?? null,
+                createdAt: f.created_at || new Date().toISOString(),
+              }
+            );
           });
-
-          friendshipRows
-            .filter((f) => f.status === "pending" && f.addressee_id === uid)
-            .forEach((f) => {
-              const uname = nameMap[f.requester_id] || "student";
-              upsertNotification(uid, {
-                id: `freq_${f.id}`,
-                icon: "👋",
-                title: `Friend request from @${uname}`,
-                body: "Tap to accept or decline on your Friends page.",
-                href: "/friends",
-                createdAt: f.created_at,
-              });
-            });
-        }
+        lastPendingRefreshAtRef.current = Date.now();
+        setPendingFriendRequests(nextPendingRequests);
 
         // Seed currently active friend sessions, usernames & champion quotes
         if (friendProfilesRes.data) {
@@ -2775,39 +3073,91 @@ export default function NotificationProvider({
               filter: `addressee_id=eq.${uid}`,
             },
             async (payload) => {
-              if (prefsRef.current.allNotificationsMuted) return;
+              const row = payload.new as {
+                id: number;
+                requester_id: string;
+                status: string;
+                created_at?: string;
+              };
+              if (row.status !== "pending") return;
+
+              const profileMap = await fetchRequesterProfileMap([
+                row.requester_id,
+              ]);
+              const sender = profileMap[row.requester_id];
+              const uname = sender?.username || "student";
+              const pendingItem: PendingFriendRequest = {
+                id: row.id,
+                requesterId: row.requester_id,
+                username: uname,
+                avatarUrl: sender?.avatarUrl ?? null,
+                createdAt: row.created_at || new Date().toISOString(),
+              };
+
+              setPendingFriendRequests((prev) =>
+                upsertPendingFriendRequest(prev, pendingItem)
+              );
+
+              if (!prefsRef.current.allNotificationsMuted) {
+                pushToast(
+                  "friend_request",
+                  `👋 Friend request from @${uname}`,
+                  "Accept or reject right here.",
+                  undefined,
+                  { friendRequest: pendingItem }
+                );
+                sendInstantSystemNotification({
+                  title: `New friend request from @${uname}`,
+                  body: "Open StudyTracker to accept or reject.",
+                });
+              }
+            }
+          )
+          .on(
+            "postgres_changes",
+            {
+              event: "UPDATE",
+              schema: "public",
+              table: "friendships",
+              filter: `addressee_id=eq.${uid}`,
+            },
+            (payload) => {
               const row = payload.new as {
                 id: number;
                 requester_id: string;
                 status: string;
               };
-              if (row.status !== "pending") return;
-
-              const { data: sender } = await supabase
-                .from("profiles")
-                .select("username")
-                .eq("user_id", row.requester_id)
-                .maybeSingle();
-
-              const uname = sender?.username || "someone";
-              const title = `New friend request from @${uname}`;
-              pushToast(
-                "info",
-                `👋 ${title}`,
-                "Open Friends to accept.",
-                "/friends"
-              );
-              upsertNotification(uid, {
-                id: `freq_${row.id}`,
-                icon: "👋",
-                title,
-                body: "Tap to accept or decline.",
-                href: "/friends",
-              });
-              sendInstantSystemNotification({
-                title,
-                body: "Open StudyTracker to accept or decline.",
-              });
+              if (row.status !== "pending") {
+                setPendingFriendRequests((prev) =>
+                  removePendingFriendRequest(prev, row.id)
+                );
+                dismissFriendRequestToasts(row.id);
+              }
+              if (
+                row.status === "accepted" &&
+                !acceptedFriendIdsRef.current.has(row.requester_id)
+              ) {
+                acceptedFriendIdsRef.current.add(row.requester_id);
+                void subscribeRealtimeChannel();
+              }
+            }
+          )
+          .on(
+            "postgres_changes",
+            {
+              event: "DELETE",
+              schema: "public",
+              table: "friendships",
+            },
+            (payload) => {
+              const oldRow = payload.old as { id?: unknown } | null;
+              if (typeof oldRow?.id === "number") {
+                const deletedId = oldRow.id;
+                setPendingFriendRequests((prev) =>
+                  removePendingFriendRequest(prev, deletedId)
+                );
+                dismissFriendRequestToasts(deletedId);
+              }
             }
           )
           .on(
@@ -3007,6 +3357,7 @@ export default function NotificationProvider({
         realtimeChannel = baseChannel.subscribe();
       };
 
+      subscribeRealtimeRef.current = subscribeRealtimeChannel;
       await subscribeRealtimeChannel();
 
       void flushOfflineSessionQueue(uid).then((res) => {
@@ -3088,6 +3439,8 @@ export default function NotificationProvider({
         setupGeneration += 1;
         setUserId(null);
         setNotifications([]);
+        setPendingFriendRequests([]);
+        subscribeRealtimeRef.current = null;
         if (realtimeChannel) {
           supabase.removeChannel(realtimeChannel);
           realtimeChannel = null;
@@ -3102,13 +3455,43 @@ export default function NotificationProvider({
         scheduleCloudPreferencesPush(targetUid);
       }
     };
+    const handleFriendshipsUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<FriendshipsUpdatedDetail>).detail;
+      if (
+        detail?.source === "friends_page" &&
+        typeof detail.friendshipId === "number"
+      ) {
+        setPendingFriendRequests((prev) =>
+          removePendingFriendRequest(prev, detail.friendshipId)
+        );
+        dismissFriendRequestToasts(detail.friendshipId);
+        removeLegacyFriendRequestNotification(
+          userIdRef.current || activeUid,
+          detail.friendshipId
+        );
+        if (
+          detail.action === "accepted" &&
+          detail.requesterId &&
+          !acceptedFriendIdsRef.current.has(detail.requesterId)
+        ) {
+          acceptedFriendIdsRef.current.add(detail.requesterId);
+          void subscribeRealtimeRef.current?.();
+        }
+      }
+    };
     window.addEventListener(LOCAL_PREF_CHANGED_EVENT, handleLocalPrefChanged);
+    window.addEventListener(FRIENDSHIPS_UPDATED_EVENT, handleFriendshipsUpdated);
 
     return () => {
       isUnmounted = true;
       setupGeneration += 1;
+      subscribeRealtimeRef.current = null;
       subscription.unsubscribe();
       window.removeEventListener(LOCAL_PREF_CHANGED_EVENT, handleLocalPrefChanged);
+      window.removeEventListener(
+        FRIENDSHIPS_UPDATED_EVENT,
+        handleFriendshipsUpdated
+      );
       if (friendLivePollInterval !== null) {
         window.clearInterval(friendLivePollInterval);
         friendLivePollInterval = null;
@@ -3120,9 +3503,12 @@ export default function NotificationProvider({
     };
   }, [
     announceCompletedReferralRewards,
+    dismissFriendRequestToasts,
     maybeTriggerWebDailyExamCountdown,
     maybeTriggerWebDailyQuote,
+    persistNotifications,
     pushToast,
+    removeLegacyFriendRequestNotification,
     upsertNotification,
   ]);
 
@@ -3295,8 +3681,12 @@ export default function NotificationProvider({
   }, [userId]);
 
   const unreadCount = useMemo(
-    () => notifications.filter((n) => !n.read).length,
-    [notifications]
+    () =>
+      computeNotificationUnreadCount(
+        notifications,
+        pendingFriendRequests.length
+      ),
+    [notifications, pendingFriendRequests.length]
   );
 
   const toastApi = useMemo(
@@ -3316,6 +3706,11 @@ export default function NotificationProvider({
     () => ({
       notifications,
       unreadCount,
+      pendingFriendRequests,
+      processingFriendRequestIds,
+      acceptFriendRequest,
+      rejectFriendRequest,
+      refreshPendingFriendRequests,
       allNotificationsMuted,
       setAllNotificationsMuted,
       toggleAllNotificationsMuted,
@@ -3335,6 +3730,11 @@ export default function NotificationProvider({
     [
       notifications,
       unreadCount,
+      pendingFriendRequests,
+      processingFriendRequestIds,
+      acceptFriendRequest,
+      rejectFriendRequest,
+      refreshPendingFriendRequests,
       allNotificationsMuted,
       setAllNotificationsMuted,
       toggleAllNotificationsMuted,
@@ -3417,7 +3817,10 @@ export default function NotificationProvider({
             if (item.variant === "success") {
               borderClass =
                 "border-emerald-500/35 bg-[#0d1f18]/95 text-emerald-100";
-            } else if (item.variant === "friend_live") {
+            } else if (
+              item.variant === "friend_live" ||
+              item.variant === "friend_request"
+            ) {
               borderClass =
                 "border-emerald-400/45 bg-[#0b1b16]/95 text-emerald-50 shadow-[0_14px_40px_-10px_rgba(16,185,129,0.28)]";
             } else if (item.variant === "error") {
@@ -3429,6 +3832,11 @@ export default function NotificationProvider({
               borderClass =
                 "border-sky-400/45 bg-[#0b1724]/95 text-sky-50 shadow-[0_14px_40px_-10px_rgba(56,189,248,0.28)]";
             }
+
+            const friendReq = item.friendRequest;
+            const friendReqBusy = friendReq
+              ? processingFriendRequestIds.includes(friendReq.id)
+              : false;
 
             const inner = (
               <div
@@ -3456,6 +3864,34 @@ export default function NotificationProvider({
                   <p className="text-sm font-semibold">{item.title}</p>
                   {item.body && (
                     <p className="mt-0.5 text-xs text-white/75">{item.body}</p>
+                  )}
+                  {friendReq && (
+                    <div className="mt-2.5 flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={friendReqBusy}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          void acceptFriendRequest(friendReq.id);
+                        }}
+                        className="flex-1 rounded-lg border border-emerald-400/40 bg-emerald-500/20 px-2.5 py-1.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/30 disabled:opacity-50"
+                      >
+                        {friendReqBusy ? "Accepting..." : "Accept"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={friendReqBusy}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          void rejectFriendRequest(friendReq.id);
+                        }}
+                        className="flex-1 rounded-lg border border-rose-400/30 bg-rose-500/15 px-2.5 py-1.5 text-xs font-medium text-rose-200 transition hover:bg-rose-500/25 disabled:opacity-50"
+                      >
+                        {friendReqBusy ? "..." : "Reject"}
+                      </button>
+                    </div>
                   )}
                 </div>
 

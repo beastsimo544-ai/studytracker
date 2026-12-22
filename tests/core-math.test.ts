@@ -85,6 +85,12 @@ import {
   suggestRenamedSubjectMatch,
 } from "../src/lib/subject-matching.ts";
 import {
+  computeNotificationUnreadCount,
+  removePendingFriendRequest,
+  stripLegacyFriendRequestNotifications,
+  upsertPendingFriendRequest,
+} from "../src/lib/friend-requests.ts";
+import {
   ANDROID_BETA_CLICKED_STEPS_KEY,
   ANDROID_BETA_MODAL_STORAGE_KEY,
   ANDROID_BETA_STEPS,
@@ -1958,4 +1964,65 @@ test("app nav glow and persisted beta step helpers handle web/native and invalid
   assert.deepEqual(parseClickedBetaSteps("not-json"), []);
   assert.deepEqual(parseClickedBetaSteps("[3,1,1,99,2]"), [1, 2, 3]);
   assert.deepEqual(parseClickedBetaSteps("[1]"), [1]);
+});
+
+test("friend request notification helpers dedupe, sort, strip legacy freq_ items, and count unread", () => {
+  const r1 = {
+    id: 1,
+    requesterId: "u1",
+    username: "alice",
+    avatarUrl: null,
+    createdAt: "2026-12-22T08:00:00.000Z",
+  };
+  const r2 = {
+    id: 2,
+    requesterId: "u2",
+    username: "bob",
+    avatarUrl: "https://example.com/bob.png",
+    createdAt: "2026-12-22T09:00:00.000Z",
+  };
+  const r3 = {
+    id: 3,
+    requesterId: "u3",
+    username: "carol",
+    avatarUrl: null,
+    createdAt: "2026-12-22T09:00:00.000Z",
+  };
+
+  let list = upsertPendingFriendRequest([], r1);
+  list = upsertPendingFriendRequest(list, r2);
+  list = upsertPendingFriendRequest(list, r3);
+  assert.deepEqual(
+    list.map((r) => r.id),
+    [3, 2, 1]
+  );
+
+  // Dedupe & update existing id
+  list = upsertPendingFriendRequest(list, { ...r1, username: "alice_new" });
+  assert.equal(list.length, 3);
+  assert.equal(list.find((r) => r.id === 1)?.username, "alice_new");
+
+  // Remove by id
+  list = removePendingFriendRequest(list, 2);
+  assert.deepEqual(
+    list.map((r) => r.id),
+    [3, 1]
+  );
+
+  // Strip legacy freq_ notifications
+  const notifs = [
+    { id: "freq_1", read: false },
+    { id: "cheer_9", read: false },
+    { id: "facc_2", read: true },
+    { id: "freq_99", read: true },
+  ];
+  const stripped = stripLegacyFriendRequestNotifications(notifs);
+  assert.deepEqual(
+    stripped.map((n) => n.id),
+    ["cheer_9", "facc_2"]
+  );
+
+  // Unread count combines unread notifications + pending friend requests
+  assert.equal(computeNotificationUnreadCount(stripped, list.length), 3);
+  assert.equal(computeNotificationUnreadCount(stripped, -5), 1);
 });

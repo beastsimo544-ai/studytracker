@@ -33,6 +33,11 @@ import {
   sendFriendCheer,
   sendStudyNudge,
 } from "@/lib/friend-cheers";
+import {
+  FRIENDSHIPS_UPDATED_EVENT,
+  type FriendshipsUpdatedDetail,
+  notifyFriendshipsUpdated,
+} from "@/lib/friend-requests";
 import { playSubtleCue, triggerHaptic } from "@/lib/haptics-audio";
 
 const ChallengesPanel = dynamic(() => import("@/components/challenges-panel"), {
@@ -1892,10 +1897,21 @@ export default function FriendsPage() {
       }
     };
 
+    const handleFriendshipsUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<FriendshipsUpdatedDetail>).detail;
+      if (detail?.source === "notification" && activeUserId) {
+        void loadFriendsData(activeUserId);
+      }
+    };
+
     window.addEventListener("profile-effect-updated", handleEffectUpdated);
     window.addEventListener(
       "challenge-effects-updated",
       handleChallengeEffectsUpdate
+    );
+    window.addEventListener(
+      FRIENDSHIPS_UPDATED_EVENT,
+      handleFriendshipsUpdated
     );
 
     return () => {
@@ -1914,6 +1930,10 @@ export default function FriendsPage() {
       window.removeEventListener(
         "challenge-effects-updated",
         handleChallengeEffectsUpdate
+      );
+      window.removeEventListener(
+        FRIENDSHIPS_UPDATED_EVENT,
+        handleFriendshipsUpdated
       );
     };
   }, [router, loadFriendsData, refreshLiveProfiles]);
@@ -2218,6 +2238,7 @@ export default function FriendsPage() {
 
   const acceptFriendRequest = async (friendshipId: number) => {
     if (!currentUserId) return;
+    const target = friendships.find((f) => f.id === friendshipId);
 
     const { data, error } = await supabase
       .from("friendships")
@@ -2231,6 +2252,12 @@ export default function FriendsPage() {
     }
 
     toast.success("Friend added! 🎉");
+    notifyFriendshipsUpdated({
+      source: "friends_page",
+      action: "accepted",
+      friendshipId,
+      requesterId: target?.requester_id,
+    });
     await loadFriendsData(currentUserId);
   };
 
@@ -2255,6 +2282,11 @@ export default function FriendsPage() {
       return;
     }
 
+    notifyFriendshipsUpdated({
+      source: "friends_page",
+      action: "rejected",
+      friendshipId,
+    });
     await loadFriendsData(currentUserId);
   };
 

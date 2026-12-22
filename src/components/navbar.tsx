@@ -72,6 +72,11 @@ export default function Navbar() {
   const {
     notifications,
     unreadCount,
+    pendingFriendRequests,
+    processingFriendRequestIds,
+    acceptFriendRequest,
+    rejectFriendRequest,
+    refreshPendingFriendRequests,
     allNotificationsMuted,
     toggleAllNotificationsMuted,
     markAsRead,
@@ -835,7 +840,13 @@ export default function Navbar() {
       type="button"
       onClick={() => {
         setAmbientOpen(false);
-        setBellOpen((prev) => !prev);
+        setBellOpen((prev) => {
+          const next = !prev;
+          if (next) {
+            void refreshPendingFriendRequests();
+          }
+          return next;
+        });
       }}
       aria-label="Notifications"
       className={`relative flex h-7 w-7 items-center justify-center rounded-full border border-white/[0.08] bg-white/[0.03] transition hover:bg-white/[0.08] hover:text-white md:h-8 md:w-8 ${
@@ -1068,7 +1079,7 @@ export default function Navbar() {
                 </span>
 
                 <div className="flex items-center gap-3 text-xs">
-                  {unreadCount > 0 && (
+                  {notifications.some((n) => !n.read) && (
                     <button
                       type="button"
                       onClick={markAllAsRead}
@@ -1147,8 +1158,100 @@ export default function Navbar() {
                 </button>
               </div>
 
-              <div className="max-h-72 overflow-y-auto">
-                {notifications.length === 0 ? (
+              <div className="max-h-80 overflow-y-auto">
+                {pendingFriendRequests.length > 0 && (
+                  <div className="border-b border-white/[0.08] bg-emerald-500/[0.03]">
+                    <div className="flex items-center justify-between gap-2 px-4 pb-1.5 pt-2.5">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] font-semibold uppercase tracking-wide text-emerald-300">
+                          Friend requests
+                        </span>
+                        <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-500/20 px-1 text-[10px] font-bold text-emerald-300">
+                          {pendingFriendRequests.length}
+                        </span>
+                      </div>
+                      <Link
+                        href="/friends"
+                        onClick={() => setBellOpen(false)}
+                        className="text-[11px] font-medium text-white/55 transition hover:text-white"
+                      >
+                        View all →
+                      </Link>
+                    </div>
+
+                    <div className="divide-y divide-white/[0.05]">
+                      {pendingFriendRequests.map((req) => {
+                        const busy = processingFriendRequestIds.includes(req.id);
+                        const profileHref =
+                          req.username !== "student"
+                            ? `/u/${encodeURIComponent(req.username)}`
+                            : "/friends";
+
+                        return (
+                          <div key={req.id} className="px-4 py-2.5">
+                            <div className="flex items-center gap-2.5">
+                              <UserAvatar
+                                avatarUrl={req.avatarUrl}
+                                name={req.username}
+                                size="xs"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <Link
+                                  href={profileHref}
+                                  onClick={() => setBellOpen(false)}
+                                  className="block truncate font-mono text-xs font-semibold text-white transition hover:text-emerald-300"
+                                >
+                                  @{req.username}
+                                </Link>
+                                <p className="text-[10px] text-white/50">
+                                  wants to be friends · {formatRelativeTime(req.createdAt)}
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="mt-2 flex items-center gap-2 pl-8">
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => {
+                                  triggerHaptic("success");
+                                  void acceptFriendRequest(req.id);
+                                }}
+                                className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/25 disabled:opacity-50"
+                              >
+                                <svg
+                                  viewBox="0 0 24 24"
+                                  fill="none"
+                                  stroke="currentColor"
+                                  strokeWidth="2.5"
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                  className="h-3.5 w-3.5"
+                                >
+                                  <path d="M20 6 9 17l-5-5" />
+                                </svg>
+                                {busy ? "Accepting..." : "Accept"}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => {
+                                  triggerHaptic("light");
+                                  void rejectFriendRequest(req.id);
+                                }}
+                                className="flex-1 rounded-lg border border-rose-500/25 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-300 transition hover:bg-rose-500/20 disabled:opacity-50"
+                              >
+                                {busy ? "..." : "Reject"}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {pendingFriendRequests.length === 0 && notifications.length === 0 ? (
                   <p className="px-4 py-8 text-center text-xs text-white/45">
                     No notifications right now.
                   </p>
