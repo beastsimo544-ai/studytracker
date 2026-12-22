@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>StudyTracker Screen Time</title>
+    <title>StudyTracker</title>
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
@@ -13,131 +13,303 @@
           <img src="icon.png" alt="StudyTracker" class="brand-icon" />
           <div>
             <h1>StudyTracker</h1>
-            <p class="subtitle">Screen Time Guard</p>
+            <p class="subtitle">Focus Suite &middot; v2.0</p>
           </div>
         </div>
         <span id="risk-badge" class="risk-badge">Safe</span>
       </header>
 
-      <div id="tracking-banner" class="tracking-banner tracking-standby">
-        <span class="tracking-dot"></span>
-        <span id="tracking-text">Standby · Start Focus Timer to track</span>
-      </div>
-
-      <div id="now-playing-banner" class="now-playing-banner hidden">
-        <span class="now-playing-dot"></span>
-        <span id="now-playing-text" class="now-playing-text"></span>
-        <span id="now-playing-source" class="now-playing-source"></span>
-      </div>
-
-      <div id="pro-lock-banner" class="pro-lock-banner hidden">
-        <div class="pro-lock-top">
-          <span class="pro-pill">PRO</span>
-          <p class="pro-lock-copy">Distraction Tracker &amp; Strict Blocker require StudyTracker Pro</p>
-        </div>
-        <button id="upgrade-pro-btn" type="button" class="btn-upgrade">
-          Unlock Pro / Free Trial ↗
+      <nav class="tab-bar" role="tablist" aria-label="Extension views">
+        <button type="button" class="tab-btn active" data-tab="timer" role="tab" aria-selected="true">
+          ⏱️ Timer
         </button>
-      </div>
+        <button type="button" class="tab-btn" data-tab="friends" role="tab" aria-selected="false">
+          👥 Friends
+        </button>
+        <button type="button" class="tab-btn" data-tab="guard" role="tab" aria-selected="false">
+          🛡️ Guard
+        </button>
+        <button type="button" class="tab-btn" data-tab="tools" role="tab" aria-selected="false">
+          🧰 Tools
+        </button>
+      </nav>
 
-      <section id="risk-card" class="card risk-card">
-        <div class="risk-top">
-          <div>
-            <p class="muted-label">Study Impact Score</p>
-            <p id="risk-headline" class="risk-headline">Checking usage...</p>
-          </div>
-          <span id="risk-score" class="risk-score">0</span>
-        </div>
-
-        <div class="gauge-track">
-          <div id="gauge-marker" class="gauge-marker"></div>
-        </div>
-        <div class="gauge-labels">
-          <span>Safe</span>
-          <span>Moderate</span>
-          <span>Danger</span>
+      <!-- TAB 1: MINI TIMER -->
+      <div id="tab-timer" class="tab-panel">
+        <div id="tracking-banner" class="tracking-banner tracking-standby">
+          <span class="tracking-dot"></span>
+          <span id="tracking-text">Standby &middot; Ready to focus</span>
         </div>
 
-        <div class="metrics-grid">
-          <div class="metric-box">
-            <span class="metric-label">Distracting</span>
-            <strong id="distracting-time" class="metric-value">0m</strong>
+        <section class="card timer-card">
+          <div class="mode-switch">
+            <button type="button" id="mode-stopwatch-btn" class="mode-btn active">
+              Stopwatch
+            </button>
+            <button type="button" id="mode-pomodoro-btn" class="mode-btn">
+              Pomodoro 25m
+            </button>
           </div>
-          <div class="metric-box">
-            <span class="metric-label">Study Screen</span>
-            <strong id="total-time" class="metric-value">0m</strong>
-          </div>
-          <div class="metric-box">
-            <span class="metric-label">Studied Today</span>
-            <strong id="study-time" class="metric-value">0m</strong>
-          </div>
-        </div>
-      </section>
 
-      <section id="sites-card" class="card">
-        <div class="section-head">
-          <h2>Sites During Study</h2>
-          <span class="hint">Tap pill to classify</span>
-        </div>
-        <div id="sites-list" class="sites-list">
-          <p class="empty-note">Start your Focus Timer to track distractions during study sessions.</p>
-        </div>
-      </section>
+          <div id="timer-display" class="timer-display">00:00:00</div>
+          <p id="timer-meta" class="timer-meta">Pick a subject &amp; press Start</p>
 
-      <section class="card strict-card">
-        <div class="strict-row">
-          <div>
-            <div class="strict-title-row">
-              <h2>🛡️ Strict Site Blocker</h2>
-              <span class="pro-pill">PRO</span>
-            </div>
-            <p id="strict-desc" class="strict-desc">
-              Blocks distracting sites while your Focus Timer runs.
-            </p>
+          <label class="field-label" for="timer-subject-select">Subject</label>
+          <select id="timer-subject-select" class="input-select">
+            <option value="Study">Study</option>
+          </select>
+
+          <div class="timer-controls">
+            <button type="button" id="timer-reset-btn" class="btn-secondary">Reset</button>
+            <button type="button" id="timer-primary-btn" class="btn-primary">Start</button>
+            <button type="button" id="timer-finish-btn" class="btn-emerald" disabled>Finish</button>
           </div>
-          <button id="strict-toggle-btn" type="button" class="btn-secondary">
-            Off
+          <p id="timer-feedback" class="feedback-line hidden"></p>
+        </section>
+
+        <div id="now-playing-banner" class="now-playing-banner hidden">
+          <span class="now-playing-dot"></span>
+          <span id="now-playing-text" class="now-playing-text"></span>
+          <span id="now-playing-source" class="now-playing-source"></span>
+        </div>
+
+        <div class="quick-chips">
+          <button type="button" id="chip-yt-mode" class="chip-btn">
+            🎯 YT: Timer
+          </button>
+          <button type="button" id="chip-park-tabs" class="chip-btn">
+            🧹 Park Tabs
+          </button>
+          <button type="button" id="chip-strict" class="chip-btn">
+            🛡️ Blocker: Off
           </button>
         </div>
-      </section>
 
-      <section class="card">
-        <div id="signed-out-box" class="auth-box hidden">
+        <section id="timer-signin-card" class="card hidden">
           <p class="auth-title">Connect StudyTracker Account</p>
-          <p class="auth-desc">Sign in to sync PC screen time to your Dashboard.</p>
+          <p class="auth-desc">Sign in once to sync your timer, subjects, music &amp; friends.</p>
           <form id="login-form" class="login-form">
             <input id="email-input" type="email" placeholder="Email" required />
-            <input
-              id="password-input"
-              type="password"
-              placeholder="Password"
-              required
-            />
+            <input id="password-input" type="password" placeholder="Password" required />
             <button id="login-btn" type="submit" class="btn-primary">
               Connect &amp; Sync
             </button>
           </form>
+          <p id="auth-error" class="error-text hidden"></p>
+        </section>
+      </div>
+
+      <!-- TAB 2: LIVE FRIENDS -->
+      <div id="tab-friends" class="tab-panel hidden">
+        <section class="card">
+          <div class="section-head">
+            <h2>Live Friends</h2>
+            <button type="button" id="refresh-friends-btn" class="btn-mini">
+              Refresh
+            </button>
+          </div>
+          <p id="friends-status" class="empty-note">Loading live friends...</p>
+          <div id="friends-list" class="friends-list"></div>
+          <button type="button" id="open-friends-page-btn" class="btn-dashboard mt-8">
+            Open Full Friends Board ↗
+          </button>
+        </section>
+      </div>
+
+      <!-- TAB 3: SCREEN TIME GUARD -->
+      <div id="tab-guard" class="tab-panel hidden">
+        <div id="pro-lock-banner" class="pro-lock-banner hidden">
+          <div class="pro-lock-top">
+            <span class="pro-pill">PRO</span>
+            <p class="pro-lock-copy">Distraction Tracker &amp; Strict Blocker require StudyTracker Pro</p>
+          </div>
+          <button id="upgrade-pro-btn" type="button" class="btn-upgrade">
+            Unlock Pro / Free Trial ↗
+          </button>
         </div>
 
-        <div id="signed-in-box" class="auth-box hidden">
-          <div class="sync-row">
+        <section id="risk-card" class="card risk-card">
+          <div class="risk-top">
             <div>
-              <p id="account-email" class="account-email"></p>
-              <p id="sync-status" class="sync-status">Synced</p>
+              <p class="muted-label">Study Impact Score</p>
+              <p id="risk-headline" class="risk-headline">Checking usage...</p>
             </div>
-            <div class="sync-actions">
-              <button id="sync-btn" type="button" class="btn-secondary">
-                Sync
-              </button>
-              <button id="logout-btn" type="button" class="btn-ghost">
-                Sign out
-              </button>
+            <span id="risk-score" class="risk-score">0</span>
+          </div>
+
+          <div class="gauge-track">
+            <div id="gauge-marker" class="gauge-marker"></div>
+          </div>
+          <div class="gauge-labels">
+            <span>Safe</span>
+            <span>Moderate</span>
+            <span>Danger</span>
+          </div>
+
+          <div class="metrics-grid">
+            <div class="metric-box">
+              <span class="metric-label">Distracting</span>
+              <strong id="distracting-time" class="metric-value">0m</strong>
+            </div>
+            <div class="metric-box">
+              <span class="metric-label">Study Screen</span>
+              <strong id="total-time" class="metric-value">0m</strong>
+            </div>
+            <div class="metric-box">
+              <span class="metric-label">Studied Today</span>
+              <strong id="study-time" class="metric-value">0m</strong>
             </div>
           </div>
-        </div>
+        </section>
 
-        <p id="auth-error" class="error-text hidden"></p>
-      </section>
+        <section id="sites-card" class="card">
+          <div class="section-head">
+            <h2>Sites During Study</h2>
+            <span class="hint">Tap pill to classify</span>
+          </div>
+          <div id="sites-list" class="sites-list">
+            <p class="empty-note">Start your Focus Timer to track distractions during study sessions.</p>
+          </div>
+        </section>
+
+        <section class="card strict-card">
+          <div class="strict-row">
+            <div>
+              <div class="strict-title-row">
+                <h2>🛡️ Strict Site Blocker</h2>
+                <span class="pro-pill">PRO</span>
+              </div>
+              <p id="strict-desc" class="strict-desc">
+                Blocks distracting sites while your Focus Timer runs.
+              </p>
+            </div>
+            <button id="strict-toggle-btn" type="button" class="btn-secondary">
+              Off
+            </button>
+          </div>
+        </section>
+      </div>
+
+      <!-- TAB 4: TOOLS & AUTOMATIONS -->
+      <div id="tab-tools" class="tab-panel hidden">
+        <!-- 1-Click Save Link to Course Hub -->
+        <section class="card">
+          <div class="section-head">
+            <h2>📚 Save Link to Course Hub</h2>
+            <span id="course-hub-platform" class="hint">Current tab</span>
+          </div>
+          <form id="save-resource-form" class="tool-form">
+            <input id="res-title-input" type="text" maxlength="120" placeholder="Resource title" required />
+            <input id="res-url-input" type="url" maxlength="500" placeholder="https://..." required />
+            <div class="two-col">
+              <select id="res-field-select" class="input-select">
+                <option value="computer_science">CS &amp; AI</option>
+                <option value="engineering">Engineering</option>
+                <option value="medicine">Medicine</option>
+                <option value="biology">Biology</option>
+                <option value="math_physics">Math &amp; Physics</option>
+                <option value="economics">Business</option>
+                <option value="law">Law</option>
+                <option value="languages">Humanities</option>
+                <option value="high_school">High School</option>
+                <option value="other">Other</option>
+              </select>
+              <select id="res-subject-select" class="input-select">
+                <option value="">General</option>
+              </select>
+            </div>
+            <button type="submit" id="save-resource-btn" class="btn-primary">
+              Save Current Page
+            </button>
+          </form>
+          <p id="save-resource-status" class="feedback-line hidden"></p>
+        </section>
+
+        <!-- Clean Desk Tab Park -->
+        <section class="card">
+          <div class="section-head">
+            <h2>🧹 Clean Desk Tab Park</h2>
+            <label class="toggle-inline">
+              <input type="checkbox" id="pref-clean-desk" />
+              <span>Auto on Start</span>
+            </label>
+          </div>
+          <div class="btn-row">
+            <button type="button" id="park-now-btn" class="btn-secondary flex-1">
+              Park Distracting Tabs
+            </button>
+            <button type="button" id="restore-all-btn" class="btn-mini">
+              Restore All
+            </button>
+            <button type="button" id="clear-parked-btn" class="btn-ghost">
+              Clear
+            </button>
+          </div>
+          <div id="parked-tabs-list" class="parked-list"></div>
+        </section>
+
+        <!-- Focus Automations -->
+        <section class="card">
+          <div class="section-head">
+            <h2>⚡ Focus Automations</h2>
+          </div>
+
+          <div class="pref-row">
+            <div>
+              <p class="pref-title">🎯 YouTube Study Mode</p>
+              <p class="pref-desc">Hide Shorts, Home feed &amp; sidebar</p>
+            </div>
+            <select id="pref-yt-mode" class="input-select compact-select">
+              <option value="timer">During Timer</option>
+              <option value="always">Always On</option>
+              <option value="off">Off</option>
+            </select>
+          </div>
+
+          <div class="pref-row">
+            <div>
+              <p class="pref-title">💤 Idle Auto-Pause</p>
+              <p class="pref-desc">Pause timer when away from PC</p>
+            </div>
+            <select id="pref-idle-pause" class="input-select compact-select">
+              <option value="5">5 min</option>
+              <option value="10">10 min</option>
+              <option value="15">15 min</option>
+              <option value="0">Off</option>
+            </select>
+          </div>
+
+          <div class="pref-row">
+            <div>
+              <p class="pref-title">🔔 Study-Site Prompt</p>
+              <p class="pref-desc">Nudge on Notion, Docs, PDFs</p>
+            </div>
+            <label class="toggle-inline">
+              <input type="checkbox" id="pref-study-prompt" />
+              <span>On</span>
+            </label>
+          </div>
+        </section>
+
+        <!-- Account -->
+        <section class="card">
+          <div id="signed-in-box" class="auth-box hidden">
+            <div class="sync-row">
+              <div>
+                <p id="account-email" class="account-email"></p>
+                <p id="sync-status" class="sync-status">Synced</p>
+              </div>
+              <div class="sync-actions">
+                <button id="sync-btn" type="button" class="btn-secondary">Sync</button>
+                <button id="logout-btn" type="button" class="btn-ghost">Sign out</button>
+              </div>
+            </div>
+          </div>
+          <p id="tools-signed-out-note" class="empty-note hidden">
+            Sign in from the Timer tab to sync with StudyTracker.
+          </p>
+        </section>
+      </div>
 
       <footer class="footer">
         <button id="open-dashboard-btn" type="button" class="btn-dashboard">

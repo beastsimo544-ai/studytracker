@@ -520,11 +520,12 @@ export default function DownloadPage() {
                 className="mt-3 block text-left"
               >
                 <h2 className="text-sm font-bold text-white">
-                  Browser Extension
+                  Browser Extension v2.0
                 </h2>
                 <p className="mt-1 text-xs leading-relaxed text-white/60">
-                  Auto-share <strong>Listening to</strong> music from Spotify,
-                  YT Music &amp; SoundCloud + Screen Time Guard.
+                  Mini timer, live badge, YouTube Study Mode,{" "}
+                  <strong>Listening to</strong> music sharing, Clean Desk tabs
+                  &amp; Screen Time Guard.
                 </p>
               </button>
               <p className="mt-2 text-[10px] font-medium text-white/40">
@@ -566,7 +567,7 @@ export default function DownloadPage() {
             <div className="max-w-2xl">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="rounded-full border border-sky-500/30 bg-sky-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-sky-300">
-                  Browser Extension &middot; PC &amp; Mac
+                  Browser Extension v2.0 &middot; PC &amp; Mac
                 </span>
                 <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[11px] text-white/60">
                   Chrome &middot; Edge &middot; Brave
@@ -574,12 +575,12 @@ export default function DownloadPage() {
               </div>
 
               <h2 className="mt-2.5 text-lg font-bold tracking-tight sm:text-xl">
-                Share What You&apos;re Listening To &amp; Guard Your Focus
+                Full Focus Suite &amp; Live &ldquo;Listening to&rdquo; Music
               </h2>
               <p className="mt-1 text-xs leading-relaxed text-white/60 sm:text-sm">
-                One lightweight extension powers both live music status on your
-                Profile &amp; Friends cards and automatic distraction tracking
-                while your timer runs.
+                Everything students need in one lightweight extension — live
+                timer controls, YouTube Study Mode, music status, friends board,
+                Clean Desk tab parking, and 1-click Course Hub saving.
               </p>
             </div>
 
@@ -594,33 +595,70 @@ export default function DownloadPage() {
               }
               className="inline-flex h-10 shrink-0 items-center justify-center rounded-xl bg-white px-4 text-xs font-semibold text-black transition hover:bg-white/90 sm:text-sm"
             >
-              Download Extension (.zip)
+              Download Extension v2.0 (.zip)
             </a>
           </div>
 
-          {/* 2 Core Extension Capabilities */}
-          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {/* 6 Core Extension Capabilities */}
+          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <div className="rounded-xl border border-emerald-500/20 bg-[#09090b] p-3.5">
               <p className="text-xs font-semibold text-white">
-                🎵 Live &ldquo;Listening to&rdquo; Music Sharing
+                ⏱️ Mini Timer &amp; Live Badge
               </p>
               <p className="mt-1 text-xs leading-relaxed text-white/60">
-                Auto-detects the track &amp; artist playing in open{" "}
-                <strong>Spotify</strong>, <strong>YouTube Music</strong>, and{" "}
-                <strong>SoundCloud</strong> tabs and shows a live pill to your
-                friends. Auto-hides when paused or closed, with a privacy toggle
-                in Settings.
+                Pick a subject and Start, Pause, or Finish Stopwatch / Pomodoro
+                blocks from any tab, with a live elapsed badge on your toolbar.
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-rose-500/20 bg-[#09090b] p-3.5">
+              <p className="text-xs font-semibold text-white">
+                🎯 YouTube Study Mode
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-white/60">
+                Keep watching lectures while automatically hiding Shorts, the
+                Home feed, recommended sidebar, end-screens, and comments.
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-emerald-500/20 bg-[#09090b] p-3.5">
+              <p className="text-xs font-semibold text-white">
+                🎵 Live &ldquo;Listening to&rdquo; Music
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-white/60">
+                Auto-detects active tracks from <strong>Spotify</strong>,{" "}
+                <strong>YouTube Music</strong>, and <strong>SoundCloud</strong>{" "}
+                and displays a live pill to friends (auto-hides when paused).
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-violet-500/20 bg-[#09090b] p-3.5">
+              <p className="text-xs font-semibold text-white">
+                👥 Live Friends Studying Now
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-white/60">
+                See which friends are studying right now, their elapsed time,
+                break status, and live music right inside the popup.
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-amber-500/20 bg-[#09090b] p-3.5">
+              <p className="text-xs font-semibold text-white">
+                🧹 Clean Desk &amp; Idle Auto-Pause
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-white/60">
+                Park distracting tabs on session start and restore them later.
+                Auto-pauses when idle and nudges you on Notion, Docs &amp; PDFs.
               </p>
             </div>
 
             <div className="rounded-xl border border-sky-500/20 bg-[#09090b] p-3.5">
               <p className="text-xs font-semibold text-white">
-                🛡️ Screen Time Guard
+                📚 Course Hub Saver &amp; Site Guard
               </p>
               <p className="mt-1 text-xs leading-relaxed text-white/60">
-                Tracks active distracting sites only while your Focus Timer is
-                running, alerts you when you drift off-task, and syncs live to
-                your Dashboard Green&rarr;Red distraction risk meter.
+                Save any useful link directly to Course Hub in 1 click, plus
+                Pro Screen Time Guard &amp; Strict Site Blocking.
               </p>
             </div>
           </div>

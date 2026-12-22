@@ -15,6 +15,33 @@ const MAX_TICK_SECONDS = 300;
 const SYNC_INTERVAL_MS = 30 * 1000;
 const CLOUD_TIMER_CHECK_INTERVAL_MS = 15 * 1000;
 const WARNING_COOLDOWN_MS = 15 * 60 * 1000;
+const STUDY_PROMPT_COOLDOWN_MS = 30 * 60 * 1000;
+const STUDY_PROMPT_NOTIF_ID = "st-study-prompt";
+const NOW_PLAYING_STALE_MS = 5 * 60 * 1000;
+const DEFAULT_IDLE_AUTO_PAUSE_MINUTES = 10;
+
+const STUDY_PROMPT_KEYWORDS = [
+  "notion.so",
+  "notion.site",
+  "docs.google.com",
+  "overleaf.com",
+  "coursera.org",
+  "udemy.com",
+  "edx.org",
+  "khanacademy.org",
+  "canvas",
+  "instructure.com",
+  "moodle",
+  "blackboard",
+  "arxiv.org",
+  "scholar.google.com",
+  "ankiweb.net",
+  "quizlet.com",
+  "developer.mozilla.org",
+  "stackoverflow.com",
+  "wolframalpha.com",
+  "desmos.com",
+];
 
 const DISTRACTING_KEYWORDS = [
   "tiktok",
@@ -209,6 +236,26 @@ function evaluateRisk({
   };
 }
 
+function createEmptyExtTimer(subject = null, timerMode = "stopwatch", focusMinutes = 25) {
+  return {
+    status: "idle",
+    timerMode: timerMode === "pomodoro" ? "pomodoro" : "stopwatch",
+    focusMinutes: Math.max(5, Math.min(180, Math.floor(Number(focusMinutes) || 25))),
+    subject: subject || null,
+    accumulatedMs: 0,
+    startedAt: null,
+    sessionStartedAt: null,
+    pauseCount: 0,
+    studySegments: [],
+    updatedAtMs: 0,
+  };
+}
+
+function getOrInitExtDeviceId(raw) {
+  if (typeof raw === "string" && raw.trim()) return raw.trim();
+  return `ext_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
 async function getStore() {
   const data = await chrome.storage.local.get([
     "dailyUsage",
@@ -220,8 +267,11 @@ async function getStore() {
     "lastSyncError",
     "lastWarningAt",
     "isIdle",
+    "idleSinceMs",
     "localTimer",
     "cloudTimer",
+    "extTimer",
+    "extDeviceId",
     "timerStoppedLocallyAt",
     "lastCloudCheckAt",
     "strictBlockerEnabled",
@@ -232,7 +282,20 @@ async function getStore() {
     "lastNowPlayingSync",
     "currentNowPlaying",
     "lastNowPlayingError",
+    "userSubjects",
+    "userStudyField",
+    "ytFocusMode",
+    "idleAutoPauseMinutes",
+    "studyPromptEnabled",
+    "lastStudyPromptAt",
+    "cleanDeskEnabled",
+    "parkedTabs",
   ]);
+  const ytMode = data.ytFocusMode;
+  const idleMins =
+    typeof data.idleAutoPauseMinutes === "number" && Number.isFinite(data.idleAutoPauseMinutes)
+      ? Math.max(0, Math.min(60, Math.floor(data.idleAutoPauseMinutes)))
+      : DEFAULT_IDLE_AUTO_PAUSE_MINUTES;
   return {
     dailyUsage: data.dailyUsage || {},
     overrides: data.overrides || {},
@@ -247,8 +310,11 @@ async function getStore() {
     lastSyncError: data.lastSyncError || "",
     lastWarningAt: data.lastWarningAt || 0,
     isIdle: Boolean(data.isIdle),
+    idleSinceMs: Number(data.idleSinceMs) || 0,
     localTimer: data.localTimer || null,
     cloudTimer: data.cloudTimer || null,
+    extTimer: data.extTimer || createEmptyExtTimer(),
+    extDeviceId: getOrInitExtDeviceId(data.extDeviceId),
     timerStoppedLocallyAt: data.timerStoppedLocallyAt || 0,
     lastCloudCheckAt: data.lastCloudCheckAt || 0,
     strictBlockerEnabled: Boolean(data.strictBlockerEnabled),
@@ -260,17 +326,69 @@ async function getStore() {
     lastNowPlayingSync: data.lastNowPlayingSync || null,
     currentNowPlaying: data.currentNowPlaying || null,
     lastNowPlayingError: data.lastNowPlayingError || "",
+    userSubjects: Array.isArray(data.userSubjects) ? data.userSubjects : [],
+    userStudyField: typeof data.userStudyField === "string" ? data.userStudyField : null,
+    ytFocusMode: ytMode === "always" || ytMode === "off" ? ytMode : "timer",
+    idleAutoPauseMinutes: idleMins,
+    studyPromptEnabled: data.studyPromptEnabled !== false,
+    lastStudyPromptAt: Number(data.lastStudyPromptAt) || 0,
+    cleanDeskEnabled: Boolean(data.cleanDeskEnabled),
+    parkedTabs: Array.isArray(data.parkedTabs) ? data.parkedTabs : [],
   };
 }
 
+function computeExtTimerElapsedMs(ext, now = Date.now()) {
+  if (!ext || ext.status === "idle") return 0;
+  const base = Math.max(0, Number(ext.accumulatedMs) || 0);
+  if (ext.status === "running" && typeof ext.startedAt === "number" && ext.startedAt > 0) {
+    return base + Math.max(0, now - ext.startedAt);
+  }
+  return base;
+}
+
 function getEffectiveTimerStatus(store, now = Date.now()) {
+  const ext = store.extTimer;
+  if (ext && ext.status === "running") {
+    const elapsedMs = computeExtTimerElapsedMs(ext, now);
+    const focusMs = Math.max(5, Number(ext.focusMinutes) || 25) * 60 * 1000;
+    const isPomodoro = ext.timerMode === "pomodoro";
+    const endsAt =
+      isPomodoro && typeof ext.startedAt === "number"
+        ? ext.startedAt + Math.max(0, focusMs - Math.max(0, Number(ext.accumulatedMs) || 0))
+        : null;
+    if (!isPomodoro || endsAt === null || now < endsAt) {
+      return {
+        active: true,
+        paused: false,
+        status: "running",
+        subject: ext.subject || null,
+        timerMode: isPomodoro ? "pomodoro" : "stopwatch",
+        focusMinutes: Number(ext.focusMinutes) || 25,
+        elapsedSeconds: Math.floor(elapsedMs / 1000),
+        startedAt: ext.startedAt || null,
+        endsAt,
+        source: "extension",
+      };
+    }
+  }
+
   const local = store.localTimer;
   if (local && local.active && (!local.endsAt || now < local.endsAt)) {
+    const elapsedSeconds =
+      typeof local.startedAt === "number" && local.startedAt > 0
+        ? Math.floor(Math.max(0, now - local.startedAt) / 1000)
+        : 0;
     return {
       active: true,
+      paused: false,
+      status: "running",
       subject: local.subject || null,
-      source: "local",
+      timerMode: local.timerMode === "pomodoro" ? "pomodoro" : "stopwatch",
+      focusMinutes: 25,
+      elapsedSeconds,
+      startedAt: local.startedAt || null,
       endsAt: local.endsAt || null,
+      source: "local",
     };
   }
 
@@ -282,19 +400,50 @@ function getEffectiveTimerStatus(store, now = Date.now()) {
     !stoppedRecently &&
     (!cloud.startedAt || now - cloud.startedAt < 12 * 3600 * 1000)
   ) {
+    const elapsedSeconds =
+      typeof cloud.startedAt === "number" && cloud.startedAt > 0
+        ? Math.floor(Math.max(0, now - cloud.startedAt) / 1000)
+        : 0;
     return {
       active: true,
+      paused: false,
+      status: "running",
       subject: cloud.subject || null,
-      source: "cloud",
+      timerMode: cloud.timerMode === "pomodoro" ? "pomodoro" : "stopwatch",
+      focusMinutes: Number(cloud.focusMinutes) || 25,
+      elapsedSeconds,
+      startedAt: cloud.startedAt || null,
       endsAt: null,
+      source: "cloud",
+    };
+  }
+
+  if (ext && ext.status === "paused") {
+    return {
+      active: false,
+      paused: true,
+      status: "paused",
+      subject: ext.subject || null,
+      timerMode: ext.timerMode === "pomodoro" ? "pomodoro" : "stopwatch",
+      focusMinutes: Number(ext.focusMinutes) || 25,
+      elapsedSeconds: Math.floor(computeExtTimerElapsedMs(ext, now) / 1000),
+      startedAt: null,
+      endsAt: null,
+      source: "extension",
     };
   }
 
   return {
     active: false,
-    subject: null,
-    source: "none",
+    paused: false,
+    status: "idle",
+    subject: ext?.subject || null,
+    timerMode: ext?.timerMode === "pomodoro" ? "pomodoro" : "stopwatch",
+    focusMinutes: Number(ext?.focusMinutes) || 25,
+    elapsedSeconds: 0,
+    startedAt: null,
     endsAt: null,
+    source: "none",
   };
 }
 
@@ -348,25 +497,26 @@ function buildTodaySummary(store) {
 
 async function updateBadgeAndAlert(store, activeDomain) {
   const summary = buildTodaySummary(store);
-  if (!store.isPro) {
+  const timerStatus = getEffectiveTimerStatus(store);
+
+  if (timerStatus.paused) {
     try {
-      await chrome.action.setBadgeText({ text: "" });
+      await chrome.action.setBadgeBackgroundColor({ color: "#f59e0b" });
+      await chrome.action.setBadgeText({ text: "||" });
       await chrome.action.setTitle({
-        title: "StudyTracker — Screen Time Guard (Pro)",
+        title: `StudyTracker — Paused (${timerStatus.subject || "Focus"})`,
       });
     } catch {
       // Ignore badge update errors
     }
     return summary;
   }
-
-  const timerStatus = getEffectiveTimerStatus(store);
 
   if (!timerStatus.active) {
     try {
       await chrome.action.setBadgeText({ text: "" });
       await chrome.action.setTitle({
-        title: "StudyTracker — Standby (Start Focus Timer to track)",
+        title: "StudyTracker — Focus Timer & Guard",
       });
     } catch {
       // Ignore badge update errors
@@ -374,26 +524,34 @@ async function updateBadgeAndAlert(store, activeDomain) {
     return summary;
   }
 
+  const onDistractingSite = Boolean(
+    activeDomain &&
+      classifyDomain(activeDomain, store.overrides) === "distracting"
+  );
+  const isRiskyLevel =
+    summary.risk.level === "danger" || summary.risk.level === "critical";
+
+  const badgeColor =
+    store.isPro && onDistractingSite && isRiskyLevel
+      ? summary.risk.color
+      : "#10b981";
+  const timerBadge = formatCompactBadge(timerStatus.elapsedSeconds);
+
   try {
-    await chrome.action.setBadgeBackgroundColor({ color: summary.risk.color });
-    const compact = formatCompactBadge(
-      summary.distractingSeconds || summary.totalSeconds
-    );
-    await chrome.action.setBadgeText({ text: compact || "ON" });
+    await chrome.action.setBadgeBackgroundColor({ color: badgeColor });
+    await chrome.action.setBadgeText({ text: timerBadge || "0m" });
     await chrome.action.setTitle({
-      title: `StudyTracker — Tracking (${timerStatus.subject || "Focus"})`,
+      title: `StudyTracker — Studying ${timerStatus.subject || "Focus"} (${timerBadge || "<1m"})`,
     });
   } catch {
     // Ignore badge update errors
   }
 
-  const now = Date.now();
-  const isRiskyLevel =
-    summary.risk.level === "danger" || summary.risk.level === "critical";
-  const onDistractingSite =
-    activeDomain &&
-    classifyDomain(activeDomain, store.overrides) === "distracting";
+  if (!store.isPro) {
+    return summary;
+  }
 
+  const now = Date.now();
   if (
     isRiskyLevel &&
     onDistractingSite &&
@@ -541,35 +699,656 @@ async function fetchProfileRow(auth) {
     Authorization: `Bearer ${auth.accessToken}`,
   };
   const encodedId = encodeURIComponent(auth.userId);
+  const selectAttempts = [
+    "daily_goal_minutes,studying_subject,studying_started_at,plan,is_comped,premium_expires_at,share_listening,active_timer_state,study_field",
+    "daily_goal_minutes,studying_subject,studying_started_at,plan,is_comped,premium_expires_at,share_listening,study_field",
+    "daily_goal_minutes,studying_subject,studying_started_at,plan,is_comped,premium_expires_at,share_listening",
+    "daily_goal_minutes,studying_subject,studying_started_at,plan,is_comped,premium_expires_at",
+    "daily_goal_minutes,studying_subject,studying_started_at",
+    "daily_goal_minutes",
+  ];
+
+  for (const cols of selectAttempts) {
+    const res = await fetch(
+      `${CONFIG.SUPABASE_URL}/rest/v1/profiles?select=${cols}&user_id=eq.${encodedId}`,
+      { headers }
+    );
+    if (res.ok) {
+      const rows = await res.json().catch(() => []);
+      return Array.isArray(rows) && rows[0] ? rows[0] : null;
+    }
+    if (res.status !== 400) {
+      return null;
+    }
+  }
+  return null;
+}
+
+async function fetchUserSubjects(auth) {
+  if (!auth) return [];
+  const headers = {
+    apikey: CONFIG.SUPABASE_ANON_KEY,
+    Authorization: `Bearer ${auth.accessToken}`,
+  };
+  const encodedId = encodeURIComponent(auth.userId);
   let res = await fetch(
-    `${CONFIG.SUPABASE_URL}/rest/v1/profiles?select=daily_goal_minutes,studying_subject,studying_started_at,plan,is_comped,premium_expires_at,share_listening&user_id=eq.${encodedId}`,
+    `${CONFIG.SUPABASE_URL}/rest/v1/subjects?select=name,color&user_id=eq.${encodedId}&order=created_at.asc`,
     { headers }
   );
-
   if (!res.ok && res.status === 400) {
     res = await fetch(
-      `${CONFIG.SUPABASE_URL}/rest/v1/profiles?select=daily_goal_minutes,studying_subject,studying_started_at,plan,is_comped,premium_expires_at&user_id=eq.${encodedId}`,
+      `${CONFIG.SUPABASE_URL}/rest/v1/subjects?select=name&user_id=eq.${encodedId}&order=created_at.asc`,
       { headers }
     );
   }
-
-  if (!res.ok && res.status === 400) {
-    res = await fetch(
-      `${CONFIG.SUPABASE_URL}/rest/v1/profiles?select=daily_goal_minutes,studying_subject,studying_started_at&user_id=eq.${encodedId}`,
-      { headers }
-    );
-  }
-
-  if (!res.ok && res.status === 400) {
-    res = await fetch(
-      `${CONFIG.SUPABASE_URL}/rest/v1/profiles?select=daily_goal_minutes&user_id=eq.${encodedId}`,
-      { headers }
-    );
-  }
-
   if (!res.ok) return null;
   const rows = await res.json().catch(() => []);
-  return Array.isArray(rows) && rows[0] ? rows[0] : null;
+  return Array.isArray(rows)
+    ? rows.filter((r) => r && typeof r.name === "string" && r.name.trim())
+    : [];
+}
+
+function buildSyncedTimerPayload(ext, deviceId, idleReason = null) {
+  const now = Date.now();
+  const isRunning = ext.status === "running";
+  return {
+    v: 1,
+    deviceId,
+    updatedAtMs: now,
+    status: ext.status,
+    timerMode: ext.timerMode === "pomodoro" ? "pomodoro" : "stopwatch",
+    pomodoroPhase: "focus",
+    focusMinutes: Math.max(5, Math.min(180, Number(ext.focusMinutes) || 25)),
+    breakMinutes: 5,
+    targetMinutes: 60,
+    preset: Number(ext.focusMinutes) === 50 ? "50-10" : "25-5",
+    completedPomodoros: 0,
+    selectedSubject: ext.subject || "",
+    sessionIntention: "",
+    accumulatedMs: Math.max(0, Math.floor(Number(ext.accumulatedMs) || 0)),
+    startedAt: isRunning ? ext.startedAt || now : null,
+    sessionStartedAt: ext.sessionStartedAt || null,
+    studySegments: Array.isArray(ext.studySegments) ? ext.studySegments.slice(-60) : [],
+    pauseCount: Math.max(0, Math.floor(Number(ext.pauseCount) || 0)),
+    activeBreakStartedAtMs: null,
+    activeBreakAutoResume: false,
+    idleReason,
+    lastFinishedAtMs: idleReason === "finished" ? now : null,
+  };
+}
+
+async function pushExtTimerToCloud(auth, ext, deviceId, idleReason = null) {
+  if (!auth) return;
+  const encodedId = encodeURIComponent(auth.userId);
+  const headers = {
+    "Content-Type": "application/json",
+    apikey: CONFIG.SUPABASE_ANON_KEY,
+    Authorization: `Bearer ${auth.accessToken}`,
+  };
+  const isRunning = ext.status === "running";
+  const legacyPatch = {
+    studying_subject: isRunning && ext.subject ? ext.subject : null,
+    studying_started_at:
+      isRunning && ext.startedAt ? new Date(ext.startedAt).toISOString() : null,
+  };
+  const fullPatch = {
+    ...legacyPatch,
+    active_timer_state: buildSyncedTimerPayload(ext, deviceId, idleReason),
+  };
+
+  try {
+    let res = await fetch(
+      `${CONFIG.SUPABASE_URL}/rest/v1/profiles?user_id=eq.${encodedId}`,
+      { method: "PATCH", headers, body: JSON.stringify(fullPatch) }
+    );
+    if (!res.ok && res.status === 400) {
+      await fetch(
+        `${CONFIG.SUPABASE_URL}/rest/v1/profiles?user_id=eq.${encodedId}`,
+        { method: "PATCH", headers, body: JSON.stringify(legacyPatch) }
+      );
+    }
+  } catch {
+    // Ignore transient network errors
+  }
+}
+
+function isDomainDistractingWithPrefs(domain, store) {
+  if (!domain) return false;
+  const key = domain.toLowerCase().trim().replace(/^www\./, "");
+  const hasExplicitYoutubeOverride = Object.keys(store.overrides || {}).some((rawRule) => {
+    const rule = String(rawRule || "").toLowerCase().trim().replace(/^www\./, "");
+    return rule === "youtube.com" || rule === "m.youtube.com" || rule === "www.youtube.com";
+  });
+  if (
+    store.ytFocusMode !== "off" &&
+    !hasExplicitYoutubeOverride &&
+    (key === "youtube.com" || key.endsWith(".youtube.com")) &&
+    key !== "music.youtube.com"
+  ) {
+    return false;
+  }
+  return classifyDomain(key, store.overrides) === "distracting";
+}
+
+function isStudyPromptUrl(url) {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.replace(/^www\./i, "").toLowerCase();
+    const pathLower = parsed.pathname.toLowerCase();
+    if (pathLower.endsWith(".pdf")) return true;
+    return STUDY_PROMPT_KEYWORDS.some((kw) => host === kw || host.includes(kw));
+  } catch {
+    return false;
+  }
+}
+
+async function parkDistractingTabs(storeInput) {
+  const store = storeInput || (await getStore());
+  try {
+    const win = await chrome.windows.getLastFocused({ populate: true });
+    if (!win?.tabs || win.tabs.length <= 1) {
+      return { parkedCount: 0, parkedTabs: store.parkedTabs };
+    }
+
+    const toPark = [];
+    for (const tab of win.tabs) {
+      if (!tab || typeof tab.id !== "number" || tab.pinned || !tab.url) continue;
+      const domain = getHostnameFromUrl(tab.url);
+      if (!domain) continue;
+      if (detectMusicSourceFromUrl(tab.url)) continue;
+      if (!isDomainDistractingWithPrefs(domain, store)) continue;
+      toPark.push({
+        id: `pt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        url: tab.url,
+        title: String(tab.title || domain).slice(0, 140),
+        domain,
+        parkedAt: Date.now(),
+        _tabId: tab.id,
+      });
+    }
+
+    if (toPark.length === 0) {
+      return { parkedCount: 0, parkedTabs: store.parkedTabs };
+    }
+
+    // Always leave at least 1 tab open in the window
+    const maxClose = Math.max(0, win.tabs.length - 1);
+    const closing = toPark.slice(0, maxClose);
+    if (closing.length === 0) {
+      return { parkedCount: 0, parkedTabs: store.parkedTabs };
+    }
+
+    const nextParked = [
+      ...closing.map(({ _tabId, ...rest }) => rest),
+      ...(store.parkedTabs || []),
+    ].slice(0, 40);
+
+    await chrome.storage.local.set({ parkedTabs: nextParked });
+    await chrome.tabs.remove(closing.map((t) => t._tabId)).catch(() => {});
+    return { parkedCount: closing.length, parkedTabs: nextParked };
+  } catch {
+    return { parkedCount: 0, parkedTabs: store.parkedTabs || [] };
+  }
+}
+
+async function restoreParkedTabs(singleId = null) {
+  const store = await getStore();
+  const list = store.parkedTabs || [];
+  if (list.length === 0) return { restoredCount: 0, parkedTabs: [] };
+
+  const targets = singleId ? list.filter((t) => t.id === singleId) : list;
+  const remaining = singleId ? list.filter((t) => t.id !== singleId) : [];
+
+  for (const item of targets) {
+    if (item.url && (item.url.startsWith("https://") || item.url.startsWith("http://"))) {
+      await chrome.tabs.create({ url: item.url, active: Boolean(singleId) }).catch(() => {});
+    }
+  }
+
+  await chrome.storage.local.set({ parkedTabs: remaining });
+  return { restoredCount: targets.length, parkedTabs: remaining };
+}
+
+async function startExtTimer(options = {}) {
+  const store = await getStore();
+  const now = Date.now();
+  const prev = store.extTimer || createEmptyExtTimer();
+  const isResuming = prev.status === "paused";
+  const nextSubject =
+    typeof options.subject === "string" && options.subject.trim()
+      ? options.subject.trim()
+      : prev.subject || store.userSubjects?.[0]?.name || "Study";
+  const nextMode =
+    options.timerMode === "pomodoro" || options.timerMode === "stopwatch"
+      ? options.timerMode
+      : prev.timerMode || "stopwatch";
+  const nextFocusMins =
+    typeof options.focusMinutes === "number" && Number.isFinite(options.focusMinutes)
+      ? Math.max(5, Math.min(180, Math.floor(options.focusMinutes)))
+      : prev.focusMinutes || 25;
+
+  const nextExt = {
+    status: "running",
+    timerMode: isResuming ? prev.timerMode : nextMode,
+    focusMinutes: isResuming ? prev.focusMinutes : nextFocusMins,
+    subject: nextSubject,
+    accumulatedMs: isResuming ? Math.max(0, Number(prev.accumulatedMs) || 0) : 0,
+    startedAt: now,
+    sessionStartedAt: isResuming && prev.sessionStartedAt ? prev.sessionStartedAt : now,
+    pauseCount: isResuming ? Number(prev.pauseCount) || 0 : 0,
+    studySegments: isResuming && Array.isArray(prev.studySegments) ? prev.studySegments : [],
+    updatedAtMs: now,
+  };
+
+  await chrome.storage.local.set({
+    extTimer: nextExt,
+    extDeviceId: store.extDeviceId,
+    timerStoppedLocallyAt: 0,
+    idleSinceMs: 0,
+    localTimer: null,
+  });
+
+  if (store.cleanDeskEnabled && !isResuming) {
+    await parkDistractingTabs(store);
+  }
+
+  const activeDomain = await detectCurrentFocusedDomain();
+  const nextStore = await flushElapsedTime(activeDomain);
+
+  if (store.auth) {
+    const auth = await ensureValidAccessToken(store.auth);
+    if (auth) {
+      void pushExtTimerToCloud(auth, nextExt, store.extDeviceId, null);
+    }
+  }
+
+  return { ok: true, extTimer: nextExt, timerStatus: getEffectiveTimerStatus(nextStore) };
+}
+
+async function pauseExtTimer(opts = {}) {
+  const store = await getStore();
+  const now = Date.now();
+  const prev = store.extTimer || createEmptyExtTimer();
+  if (prev.status !== "running") {
+    return { ok: true, extTimer: prev, timerStatus: getEffectiveTimerStatus(store) };
+  }
+
+  await flushElapsedTime(null, { forceCloseAt: now });
+  const segmentEnd = opts.fromIdle && opts.pauseAtMs ? Math.min(now, opts.pauseAtMs) : now;
+  const startedAt = typeof prev.startedAt === "number" && prev.startedAt > 0 ? prev.startedAt : now;
+  const deltaMs = Math.max(0, segmentEnd - startedAt);
+  const nextSegments = Array.isArray(prev.studySegments) ? [...prev.studySegments] : [];
+  if (deltaMs > 1000) {
+    nextSegments.push({ startMs: startedAt, endMs: segmentEnd });
+  }
+
+  const nextExt = {
+    ...prev,
+    status: "paused",
+    accumulatedMs: Math.max(0, Number(prev.accumulatedMs) || 0) + deltaMs,
+    startedAt: null,
+    pauseCount: (Number(prev.pauseCount) || 0) + 1,
+    studySegments: nextSegments.slice(-60),
+    updatedAtMs: now,
+  };
+
+  await chrome.storage.local.set({
+    extTimer: nextExt,
+    extDeviceId: store.extDeviceId,
+    cloudTimer: { active: false, subject: null, startedAt: null },
+    timerStoppedLocallyAt: now,
+    activeSession: null,
+  });
+
+  const nextStore = await getStore();
+  await updateBadgeAndAlert(nextStore, null);
+
+  if (store.auth) {
+    const auth = await ensureValidAccessToken(store.auth);
+    if (auth) {
+      void pushExtTimerToCloud(auth, nextExt, store.extDeviceId, null);
+    }
+  }
+
+  if (opts.fromIdle) {
+    try {
+      chrome.notifications.create(`st-idle-pause-${now}`, {
+        type: "basic",
+        iconUrl: "icon.png",
+        title: "StudyTracker Timer Auto-Paused",
+        message: `Paused "${nextExt.subject || "Study"}" after ${store.idleAutoPauseMinutes}m of inactivity so your hours stay accurate.`,
+        priority: 1,
+      });
+    } catch {
+      // Ignore notification errors
+    }
+  }
+
+  return { ok: true, extTimer: nextExt, timerStatus: getEffectiveTimerStatus(nextStore) };
+}
+
+async function finishExtTimer() {
+  const store = await getStore();
+  const now = Date.now();
+  const prev = store.extTimer || createEmptyExtTimer();
+  const totalMs = computeExtTimerElapsedMs(prev, now);
+  const durationSeconds = Math.max(0, Math.round(totalMs / 1000));
+  const subject = prev.subject || store.userSubjects?.[0]?.name || "Study";
+
+  await flushElapsedTime(null, { forceCloseAt: now });
+
+  const resetExt = createEmptyExtTimer(subject, prev.timerMode, prev.focusMinutes);
+  resetExt.updatedAtMs = now;
+
+  let savedSession = false;
+  let saveError = "";
+
+  if (durationSeconds >= 10 && store.auth) {
+    const auth = await ensureValidAccessToken(store.auth);
+    if (auth) {
+      const note =
+        (Number(prev.pauseCount) || 0) > 0
+          ? `[pauses:${Math.min(999, Math.floor(prev.pauseCount))}]`
+          : null;
+      try {
+        const res = await fetch(`${CONFIG.SUPABASE_URL}/rest/v1/study_sessions`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            apikey: CONFIG.SUPABASE_ANON_KEY,
+            Authorization: `Bearer ${auth.accessToken}`,
+            Prefer: "return=representation",
+          },
+          body: JSON.stringify({
+            user_id: auth.userId,
+            subject,
+            duration: durationSeconds,
+            ...(note ? { note } : {}),
+            created_at: new Date(now).toISOString(),
+          }),
+        });
+        if (res.ok) {
+          savedSession = true;
+        } else {
+          const fallbackRes = await fetch(`${CONFIG.SUPABASE_URL}/rest/v1/study_sessions`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              apikey: CONFIG.SUPABASE_ANON_KEY,
+              Authorization: `Bearer ${auth.accessToken}`,
+            },
+            body: JSON.stringify({
+              user_id: auth.userId,
+              subject,
+              duration: durationSeconds,
+              created_at: new Date(now).toISOString(),
+            }),
+          });
+          savedSession = fallbackRes.ok;
+          if (!fallbackRes.ok) saveError = `Could not save session (${fallbackRes.status})`;
+        }
+      } catch {
+        saveError = "Network error saving study session.";
+      }
+
+      void pushExtTimerToCloud(auth, resetExt, store.extDeviceId, "finished");
+    }
+  } else if (store.auth) {
+    const auth = await ensureValidAccessToken(store.auth);
+    if (auth) {
+      void pushExtTimerToCloud(auth, resetExt, store.extDeviceId, "finished");
+    }
+  }
+
+  const dateKey = getTodayDateKey();
+  const nextStudyToday =
+    savedSession && store.studyMeta.dateKey === dateKey
+      ? (Number(store.studyMeta.studySecondsToday) || 0) + durationSeconds
+      : store.studyMeta.studySecondsToday || 0;
+
+  await chrome.storage.local.set({
+    extTimer: resetExt,
+    localTimer: null,
+    cloudTimer: { active: false, subject: null, startedAt: null },
+    timerStoppedLocallyAt: now,
+    activeSession: null,
+    studyMeta: {
+      ...store.studyMeta,
+      dateKey,
+      studySecondsToday: nextStudyToday,
+    },
+  });
+
+  const nextStore = await getStore();
+  await updateBadgeAndAlert(nextStore, null);
+  return {
+    ok: !saveError,
+    savedSession,
+    durationSeconds,
+    error: saveError,
+    extTimer: resetExt,
+    timerStatus: getEffectiveTimerStatus(nextStore),
+  };
+}
+
+async function resetExtTimer() {
+  const store = await getStore();
+  const now = Date.now();
+  const prev = store.extTimer || createEmptyExtTimer();
+  const resetExt = createEmptyExtTimer(prev.subject, prev.timerMode, prev.focusMinutes);
+  resetExt.updatedAtMs = now;
+
+  await flushElapsedTime(null, { forceCloseAt: now });
+  await chrome.storage.local.set({
+    extTimer: resetExt,
+    localTimer: null,
+    cloudTimer: { active: false, subject: null, startedAt: null },
+    timerStoppedLocallyAt: now,
+    activeSession: null,
+  });
+
+  const nextStore = await getStore();
+  await updateBadgeAndAlert(nextStore, null);
+  if (store.auth) {
+    const auth = await ensureValidAccessToken(store.auth);
+    if (auth) {
+      void pushExtTimerToCloud(auth, resetExt, store.extDeviceId, "reset");
+    }
+  }
+  return { ok: true, extTimer: resetExt, timerStatus: getEffectiveTimerStatus(nextStore) };
+}
+
+function isFriendGhostMode(profile) {
+  const prefs = profile?.privacy_prefs;
+  return Boolean(prefs && typeof prefs === "object" && prefs.ghostMode === true);
+}
+
+function resolveFreshNowPlaying(profile, now = Date.now()) {
+  if (!profile || profile.share_listening === false) return null;
+  const np = profile.now_playing;
+  if (!np || typeof np !== "object" || typeof np.title !== "string" || !np.title.trim()) {
+    return null;
+  }
+  if (!VALID_MUSIC_SOURCES.has(np.source)) return null;
+  const updatedMs = np.updated_at ? Date.parse(np.updated_at) : 0;
+  if (!Number.isFinite(updatedMs) || now - updatedMs > NOW_PLAYING_STALE_MS) return null;
+  return {
+    title: np.title.trim().slice(0, 120),
+    artist: typeof np.artist === "string" ? np.artist.trim().slice(0, 120) : "",
+    source: np.source,
+  };
+}
+
+async function fetchLiveFriends(authInput) {
+  const auth = await ensureValidAccessToken(authInput);
+  if (!auth) return { ok: false, error: "Sign in to see live friends.", friends: [] };
+  const headers = {
+    apikey: CONFIG.SUPABASE_ANON_KEY,
+    Authorization: `Bearer ${auth.accessToken}`,
+  };
+  const encodedId = encodeURIComponent(auth.userId);
+  try {
+    const frRes = await fetch(
+      `${CONFIG.SUPABASE_URL}/rest/v1/friendships?select=requester_id,addressee_id&status=eq.accepted&or=(requester_id.eq.${encodedId},addressee_id.eq.${encodedId})`,
+      { headers }
+    );
+    if (!frRes.ok) {
+      return { ok: false, error: `Could not load friends (${frRes.status}).`, friends: [] };
+    }
+    const rows = await frRes.json().catch(() => []);
+    const friendIds = Array.from(
+      new Set(
+        (Array.isArray(rows) ? rows : [])
+          .map((r) => (r.requester_id === auth.userId ? r.addressee_id : r.requester_id))
+          .filter((id) => typeof id === "string" && id && id !== auth.userId)
+      )
+    );
+    if (friendIds.length === 0) return { ok: true, friends: [] };
+
+    const inList = friendIds.map((id) => encodeURIComponent(id)).join(",");
+    const profileColsAttempts = [
+      "user_id,username,studying_subject,studying_started_at,now_playing,share_listening,privacy_prefs,plan,is_comped,premium_expires_at",
+      "user_id,username,studying_subject,studying_started_at,now_playing,share_listening,plan,is_comped,premium_expires_at",
+      "user_id,username,studying_subject,studying_started_at",
+    ];
+    let profileRows = [];
+    for (const cols of profileColsAttempts) {
+      const pRes = await fetch(
+        `${CONFIG.SUPABASE_URL}/rest/v1/profiles?select=${cols}&user_id=in.(${inList})`,
+        { headers }
+      );
+      if (pRes.ok) {
+        profileRows = await pRes.json().catch(() => []);
+        break;
+      }
+      if (pRes.status !== 400) break;
+    }
+
+    const now = Date.now();
+    const friends = (Array.isArray(profileRows) ? profileRows : []).map((p) => {
+      const ghost = isFriendGhostMode(p);
+      const rawSubject = typeof p.studying_subject === "string" ? p.studying_subject.trim() : "";
+      const isBreak = rawSubject.startsWith("__BREAK__");
+      const startedMs = p.studying_started_at ? Date.parse(p.studying_started_at) : 0;
+      const isFreshLive =
+        !ghost &&
+        Boolean(rawSubject) &&
+        Number.isFinite(startedMs) &&
+        startedMs > 0 &&
+        now - startedMs < 12 * 3600 * 1000;
+      const nowPlaying = resolveFreshNowPlaying(p, now);
+      return {
+        userId: p.user_id,
+        username: p.username || "Student",
+        isPro: isProfilePro(p),
+        isStudying: isFreshLive && !isBreak,
+        isOnBreak: isFreshLive && isBreak,
+        subject: isFreshLive && !isBreak ? rawSubject : null,
+        startedAtMs: isFreshLive ? startedMs : null,
+        nowPlaying,
+      };
+    });
+
+    friends.sort((a, b) => {
+      const score = (f) => (f.isStudying ? 3 : f.isOnBreak ? 2 : f.nowPlaying ? 1 : 0);
+      const diff = score(b) - score(a);
+      if (diff !== 0) return diff;
+      return String(a.username).localeCompare(String(b.username));
+    });
+
+    return { ok: true, friends };
+  } catch {
+    return { ok: false, error: "Network error loading friends.", friends: [] };
+  }
+}
+
+function detectResourcePlatformFromUrl(url) {
+  const lower = String(url || "").toLowerCase();
+  if (lower.includes("notion.so") || lower.includes("notion.site")) return "notion";
+  if (lower.includes("drive.google.com") || lower.includes("docs.google.com")) return "google_drive";
+  if (lower.includes("youtube.com") || lower.includes("youtu.be")) return "youtube";
+  if (lower.includes("github.com")) return "github";
+  if (lower.split("?")[0].endsWith(".pdf")) return "pdf";
+  return "web";
+}
+
+async function saveLinkToCourseHub(authInput, payload) {
+  const auth = await ensureValidAccessToken(authInput);
+  if (!auth) return { ok: false, error: "Sign in first to save resources." };
+
+  const title = String(payload?.title || "").trim().slice(0, 120);
+  const url = String(payload?.url || "").trim().slice(0, 500);
+  const description = String(payload?.description || "").trim().slice(0, 280);
+  const subject = String(payload?.subject || "").trim().slice(0, 60);
+  const studyField = String(payload?.studyField || "other").trim() || "other";
+
+  if (title.length < 2) {
+    return { ok: false, error: "Title must be at least 2 characters." };
+  }
+  if (!/^https:\/\//i.test(url)) {
+    return { ok: false, error: "Only https:// links can be saved to Course Hub." };
+  }
+
+  try {
+    const res = await fetch(`${CONFIG.SUPABASE_URL}/rest/v1/course_resources`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        apikey: CONFIG.SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${auth.accessToken}`,
+        Prefer: "return=representation",
+      },
+      body: JSON.stringify({
+        user_id: auth.userId,
+        study_field: studyField,
+        subject,
+        title,
+        description,
+        url,
+        platform: detectResourcePlatformFromUrl(url),
+      }),
+    });
+
+    if (!res.ok) {
+      const txt = await res.text().catch(() => "");
+      return {
+        ok: false,
+        error: txt.includes("course_resources")
+          ? "Course Hub table not set up yet."
+          : `Could not save link (${res.status}).`,
+      };
+    }
+
+    return { ok: true };
+  } catch {
+    return { ok: false, error: "Network error saving resource." };
+  }
+}
+
+async function maybePromptStudySite(url) {
+  const store = await getStore();
+  if (!store.studyPromptEnabled || !store.auth) return;
+  if (getEffectiveTimerStatus(store).active) return;
+  if (!isStudyPromptUrl(url)) return;
+  const now = Date.now();
+  if (now - (store.lastStudyPromptAt || 0) < STUDY_PROMPT_COOLDOWN_MS) return;
+
+  const domain = getHostnameFromUrl(url) || "study site";
+  await chrome.storage.local.set({ lastStudyPromptAt: now });
+  try {
+    chrome.notifications.create(STUDY_PROMPT_NOTIF_ID, {
+      type: "basic",
+      iconUrl: "icon.png",
+      title: `Studying on ${domain}?`,
+      message: "Start your StudyTracker focus timer to track this session.",
+      buttons: [{ title: "▶ Start Timer" }, { title: "Dismiss" }],
+      priority: 1,
+    });
+  } catch {
+    // Ignore notification errors
+  }
 }
 
 const VALID_MUSIC_SOURCES = new Set(["spotify", "youtube_music", "soundcloud"]);
@@ -843,7 +1622,7 @@ async function maybeBlockDistractingTab(tabId, url, store) {
 
   const domain = getHostnameFromUrl(url);
   if (!domain) return false;
-  if (classifyDomain(domain, store.overrides) !== "distracting") return false;
+  if (!isDomainDistractingWithPrefs(domain, store)) return false;
 
   const timerUrl = (CONFIG.DASHBOARD_URL || "https://studyingtracker.com/dashboard").replace(
     /\/dashboard\/?$/,
@@ -929,6 +1708,10 @@ async function checkCloudTimerStatus(force = false) {
       ...(Object.prototype.hasOwnProperty.call(profileRow, "share_listening")
         ? { shareListening: profileRow.share_listening !== false }
         : {}),
+      ...(Object.prototype.hasOwnProperty.call(profileRow, "study_field") &&
+      typeof profileRow.study_field === "string"
+        ? { userStudyField: profileRow.study_field }
+        : {}),
     };
     if (cloudTimerUpdate) {
       patch.cloudTimer = cloudTimerUpdate;
@@ -968,7 +1751,7 @@ async function syncTodayToSupabase(force = false) {
     const startOfDay = new Date();
     startOfDay.setHours(0, 0, 0, 0);
 
-    const [sessionsRes, profileRow] = await Promise.all([
+    const [sessionsRes, profileRow, fetchedSubjects] = await Promise.all([
       fetch(
         `${CONFIG.SUPABASE_URL}/rest/v1/study_sessions?select=duration&user_id=eq.${encodeURIComponent(
           auth.userId
@@ -981,6 +1764,7 @@ async function syncTodayToSupabase(force = false) {
         }
       ),
       fetchProfileRow(auth),
+      fetchUserSubjects(auth),
     ]);
 
     let studySecondsToday = store.studyMeta.studySecondsToday || 0;
@@ -1010,6 +1794,10 @@ async function syncTodayToSupabase(force = false) {
       },
       lastCloudCheckAt: now,
       isPro: resolvedIsPro,
+      ...(Array.isArray(fetchedSubjects) ? { userSubjects: fetchedSubjects } : {}),
+      ...(profileRow && typeof profileRow.study_field === "string"
+        ? { userStudyField: profileRow.study_field }
+        : {}),
     };
     if (cloudTimerUpdate) {
       metaPatch.cloudTimer = cloudTimerUpdate;
@@ -1121,6 +1909,7 @@ chrome.tabs.onActivated.addListener(async (activeInfo) => {
     await maybeBlockDistractingTab(activeInfo.tabId, tab?.url, nextStore);
     if (nextStore.auth && !getEffectiveTimerStatus(nextStore).active) {
       void checkCloudTimerStatus(false);
+      void maybePromptStudySite(tab?.url);
     }
   } catch {
     await flushElapsedTime(null);
@@ -1145,6 +1934,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   await maybeBlockDistractingTab(tabId, tab.url, nextStore);
   if (nextStore.auth && !getEffectiveTimerStatus(nextStore).active) {
     void checkCloudTimerStatus(false);
+    void maybePromptStudySite(tab.url);
   }
 });
 
@@ -1162,11 +1952,27 @@ chrome.windows.onFocusChanged.addListener(async (windowId) => {
 
 chrome.idle.onStateChanged.addListener(async (newState) => {
   const isIdle = newState !== "active";
-  await chrome.storage.local.set({ isIdle });
+  const now = Date.now();
+  await chrome.storage.local.set({
+    isIdle,
+    idleSinceMs: isIdle ? now : 0,
+  });
   const domain = isIdle ? null : await detectCurrentFocusedDomain();
   await flushElapsedTime(domain);
   if (isIdle) {
     await syncTodayToSupabase(true);
+  }
+});
+
+chrome.notifications.onButtonClicked.addListener(async (notificationId, buttonIndex) => {
+  if (notificationId === STUDY_PROMPT_NOTIF_ID) {
+    chrome.notifications.clear(notificationId);
+    if (buttonIndex === 0) {
+      const store = await getStore();
+      await startExtTimer({
+        subject: store.extTimer?.subject || store.userSubjects?.[0]?.name || "Study",
+      });
+    }
   }
 });
 
@@ -1183,6 +1989,17 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name !== ALARM_NAME) return;
+  const preStore = await getStore();
+  const now = Date.now();
+  if (
+    preStore.isIdle &&
+    preStore.idleSinceMs > 0 &&
+    preStore.idleAutoPauseMinutes > 0 &&
+    preStore.extTimer?.status === "running" &&
+    now - preStore.idleSinceMs >= preStore.idleAutoPauseMinutes * 60 * 1000
+  ) {
+    await pauseExtTimer({ fromIdle: true, pauseAtMs: preStore.idleSinceMs });
+  }
   await checkCloudTimerStatus(false);
   const domain = await detectCurrentFocusedDomain();
   await flushElapsedTime(domain);
@@ -1279,6 +2096,14 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         lastSyncError: store.lastSyncError,
         activeDomain: domain,
         timerStatus: getEffectiveTimerStatus(store),
+        extTimer: store.extTimer,
+        userSubjects: store.userSubjects,
+        userStudyField: store.userStudyField,
+        ytFocusMode: store.ytFocusMode,
+        idleAutoPauseMinutes: store.idleAutoPauseMinutes,
+        studyPromptEnabled: store.studyPromptEnabled,
+        cleanDeskEnabled: store.cleanDeskEnabled,
+        parkedTabs: store.parkedTabs,
         strictBlockerEnabled: Boolean(store.strictBlockerEnabled),
         isPro: Boolean(store.isPro),
         nowPlaying: store.currentNowPlaying,
@@ -1286,6 +2111,103 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         lastNowPlayingError: store.lastNowPlayingError || "",
         summary,
       });
+      return;
+    }
+
+    if (message?.type === "TIMER_START") {
+      const result = await startExtTimer({
+        subject: message.subject,
+        timerMode: message.timerMode,
+        focusMinutes: message.focusMinutes,
+      });
+      sendResponse(result);
+      return;
+    }
+
+    if (message?.type === "TIMER_PAUSE") {
+      const result = await pauseExtTimer();
+      sendResponse(result);
+      return;
+    }
+
+    if (message?.type === "TIMER_FINISH") {
+      const result = await finishExtTimer();
+      sendResponse(result);
+      return;
+    }
+
+    if (message?.type === "TIMER_RESET") {
+      const result = await resetExtTimer();
+      sendResponse(result);
+      return;
+    }
+
+    if (message?.type === "GET_LIVE_FRIENDS") {
+      const store = await getStore();
+      if (!store.auth) {
+        sendResponse({ ok: false, error: "Sign in to see live friends.", friends: [] });
+        return;
+      }
+      const result = await fetchLiveFriends(store.auth);
+      sendResponse(result);
+      return;
+    }
+
+    if (message?.type === "SAVE_COURSE_RESOURCE") {
+      const store = await getStore();
+      if (!store.auth) {
+        sendResponse({ ok: false, error: "Sign in first to save links." });
+        return;
+      }
+      const result = await saveLinkToCourseHub(store.auth, message.resource || {});
+      sendResponse(result);
+      return;
+    }
+
+    if (message?.type === "SET_EXTENSION_PREFS") {
+      const prefs = message.prefs || {};
+      const patch = {};
+      if (prefs.ytFocusMode === "timer" || prefs.ytFocusMode === "always" || prefs.ytFocusMode === "off") {
+        patch.ytFocusMode = prefs.ytFocusMode;
+      }
+      if (typeof prefs.idleAutoPauseMinutes === "number" && Number.isFinite(prefs.idleAutoPauseMinutes)) {
+        patch.idleAutoPauseMinutes = Math.max(0, Math.min(60, Math.floor(prefs.idleAutoPauseMinutes)));
+      }
+      if (typeof prefs.studyPromptEnabled === "boolean") {
+        patch.studyPromptEnabled = prefs.studyPromptEnabled;
+      }
+      if (typeof prefs.cleanDeskEnabled === "boolean") {
+        patch.cleanDeskEnabled = prefs.cleanDeskEnabled;
+      }
+      if (Object.keys(patch).length > 0) {
+        await chrome.storage.local.set(patch);
+      }
+      const updatedStore = await getStore();
+      sendResponse({
+        ok: true,
+        ytFocusMode: updatedStore.ytFocusMode,
+        idleAutoPauseMinutes: updatedStore.idleAutoPauseMinutes,
+        studyPromptEnabled: updatedStore.studyPromptEnabled,
+        cleanDeskEnabled: updatedStore.cleanDeskEnabled,
+      });
+      return;
+    }
+
+    if (message?.type === "PARK_DISTRACTING_TABS") {
+      const result = await parkDistractingTabs();
+      sendResponse({ ok: true, ...result });
+      return;
+    }
+
+    if (message?.type === "RESTORE_PARKED_TABS") {
+      const result = await restoreParkedTabs(message.id || null);
+      sendResponse({ ok: true, ...result });
+      return;
+    }
+
+    if (message?.type === "CLEAR_PARKED_TABS") {
+      await chrome.storage.local.set({ parkedTabs: [] });
+      sendResponse({ ok: true, parkedTabs: [] });
       return;
     }
 
@@ -1346,7 +2268,12 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         "lastNowPlayingSync",
         "currentNowPlaying",
         "lastNowPlayingError",
+        "extTimer",
+        "userSubjects",
+        "userStudyField",
+        "idleSinceMs",
       ]);
+      await chrome.action.setBadgeText({ text: "" }).catch(() => {});
       sendResponse({ ok: true });
       return;
     }

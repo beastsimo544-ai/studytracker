@@ -1,4 +1,8 @@
 let dashboardUrl = "https://studyingtracker.com/dashboard";
+let lastState = null;
+let selectedMode = "stopwatch";
+let tickInterval = null;
+let activeTabName = "timer";
 
 const CATEGORY_CYCLE = {
   distracting: "study",
@@ -10,6 +14,18 @@ const CATEGORY_LABELS = {
   distracting: "Distracting",
   study: "Study",
   neutral: "Neutral",
+};
+
+const SOURCE_LABELS = {
+  spotify: "Spotify",
+  youtube_music: "YT Music",
+  soundcloud: "SoundCloud",
+};
+
+const SOURCE_COLORS = {
+  spotify: "#1DB954",
+  youtube_music: "#FF0033",
+  soundcloud: "#FF5500",
 };
 
 function formatDuration(seconds) {
@@ -24,14 +40,229 @@ function formatDuration(seconds) {
   return `${mins}m`;
 }
 
+function formatClock(totalSeconds) {
+  const safe = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+  const h = Math.floor(safe / 3600);
+  const m = Math.floor((safe % 3600) / 60);
+  const s = safe % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
 function sendMsg(payload) {
   return new Promise((resolve) => {
-    chrome.runtime.sendMessage(payload, (res) => resolve(res));
+    chrome.runtime.sendMessage(payload, (res) => {
+      if (chrome.runtime.lastError) {
+        resolve({ ok: false, error: chrome.runtime.lastError.message });
+        return;
+      }
+      resolve(res);
+    });
   });
+}
+
+function showFeedback(elId, message, isError = false) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  el.textContent = message;
+  el.style.color = isError ? "#fb7185" : "#6ee7b7";
+  el.classList.remove("hidden");
+  window.setTimeout(() => {
+    if (el.textContent === message) {
+      el.classList.add("hidden");
+    }
+  }, 4000);
+}
+
+function switchTab(tabId) {
+  activeTabName = tabId;
+  document.querySelectorAll(".tab-btn").forEach((btn) => {
+    const active = btn.dataset.tab === tabId;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+  });
+  ["timer", "friends", "guard", "tools"].forEach((id) => {
+    const panel = document.getElementById(`tab-${id}`);
+    if (panel) panel.classList.toggle("hidden", id !== tabId);
+  });
+
+  if (tabId === "friends") {
+    void loadLiveFriends();
+  }
+  if (tabId === "tools") {
+    void populateCurrentTabResource();
+  }
+}
+
+document.querySelectorAll(".tab-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    switchTab(btn.dataset.tab || "timer");
+  });
+});
+
+function populateSubjectSelect(selectEl, subjects, preferred, includeBlank = false) {
+  if (!selectEl) return;
+  const previous = preferred || selectEl.value;
+  while (selectEl.firstChild) selectEl.removeChild(selectEl.firstChild);
+
+  if (includeBlank) {
+    const opt = document.createElement("option");
+    opt.value = "";
+    opt.textContent = "General";
+    selectEl.appendChild(opt);
+  }
+
+  const names = [];
+  if (Array.isArray(subjects)) {
+    for (const s of subjects) {
+      const name = typeof s?.name === "string" ? s.name.trim() : "";
+      if (name && !names.includes(name)) names.push(name);
+    }
+  }
+  if (names.length === 0 && !includeBlank) {
+    names.push("Study");
+  }
+
+  for (const name of names) {
+    const opt = document.createElement("option");
+    opt.value = name;
+    opt.textContent = name;
+    selectEl.appendChild(opt);
+  }
+
+  if (previous && names.includes(previous)) {
+    selectEl.value = previous;
+  } else if (!includeBlank && names[0]) {
+    selectEl.value = names[0];
+  }
+}
+
+function updateTimerClockDisplay() {
+  if (!lastState) return;
+  const timerStatus = lastState.timerStatus || {};
+  const displayEl = document.getElementById("timer-display");
+  const metaEl = document.getElementById("timer-meta");
+  const primaryBtn = document.getElementById("timer-primary-btn");
+  const finishBtn = document.getElementById("timer-finish-btn");
+  const subjectSelect = document.getElementById("timer-subject-select");
+  const trackingBanner = document.getElementById("tracking-banner");
+  const trackingText = document.getElementById("tracking-text");
+  const swBtn = document.getElementById("mode-stopwatch-btn");
+  const pomoBtn = document.getElementById("mode-pomodoro-btn");
+
+  const now = Date.now();
+  let elapsedSeconds = Number(timerStatus.elapsedSeconds) || 0;
+  if (timerStatus.active && typeof timerStatus.startedAt === "number" && lastState.extTimer?.status === "running") {
+    elapsedSeconds = Math.floor(
+      ((Number(lastState.extTimer.accumulatedMs) || 0) + Math.max(0, now - lastState.extTimer.startedAt)) / 1000
+    );
+  } else if (timerStatus.active && typeof timerStatus.startedAt === "number") {
+    elapsedSeconds = Math.floor(Math.max(0, now - timerStatus.startedAt) / 1000);
+  }
+
+  const isPomodoro =
+    (timerStatus.active || timerStatus.paused ? timerStatus.timerMode : selectedMode) === "pomodoro";
+  const focusSeconds = Math.max(5, Number(timerStatus.focusMinutes) || 25) * 60;
+  const shownSeconds =
+    isPomodoro && (timerStatus.active || timerStatus.paused)
+      ? Math.max(0, focusSeconds - elapsedSeconds)
+      : isPomodoro
+        ? focusSeconds
+        : elapsedSeconds;
+
+  if (displayEl) displayEl.textContent = formatClock(shownSeconds);
+
+  if (swBtn && pomoBtn) {
+    swBtn.classList.toggle("active", !isPomodoro);
+    pomoBtn.classList.toggle("active", isPomodoro);
+    swBtn.disabled = Boolean(timerStatus.active || timerStatus.paused);
+    pomoBtn.disabled = Boolean(timerStatus.active || timerStatus.paused);
+  }
+
+  if (timerStatus.active) {
+    if (trackingBanner) trackingBanner.className = "tracking-banner tracking-active";
+    if (trackingText) {
+      trackingText.textContent = timerStatus.subject
+        ? `Live · Studying ${timerStatus.subject}`
+        : "Live · Focus timer running";
+    }
+    if (metaEl) {
+      metaEl.textContent = isPomodoro
+        ? `${timerStatus.subject || "Study"} · Pomodoro running`
+        : `${timerStatus.subject || "Study"} · Elapsed ${formatDuration(elapsedSeconds)}`;
+    }
+    if (primaryBtn) primaryBtn.textContent = "Pause";
+    if (finishBtn) finishBtn.disabled = false;
+    if (subjectSelect) subjectSelect.disabled = true;
+  } else if (timerStatus.paused) {
+    if (trackingBanner) trackingBanner.className = "tracking-banner tracking-paused";
+    if (trackingText) {
+      trackingText.textContent = `Paused · ${timerStatus.subject || "Study"}`;
+    }
+    if (metaEl) metaEl.textContent = `${formatDuration(elapsedSeconds)} logged so far`;
+    if (primaryBtn) primaryBtn.textContent = "Resume";
+    if (finishBtn) finishBtn.disabled = elapsedSeconds < 1;
+    if (subjectSelect) subjectSelect.disabled = true;
+  } else {
+    if (trackingBanner) trackingBanner.className = "tracking-banner tracking-standby";
+    if (trackingText) trackingText.textContent = "Standby · Ready to focus";
+    if (metaEl) {
+      metaEl.textContent = isPomodoro
+        ? "25 min focused block"
+        : "Pick a subject & press Start";
+    }
+    if (primaryBtn) primaryBtn.textContent = "Start";
+    if (finishBtn) finishBtn.disabled = true;
+    if (subjectSelect) subjectSelect.disabled = false;
+  }
+}
+
+function renderParkedTabs(parkedTabs) {
+  const listEl = document.getElementById("parked-tabs-list");
+  if (!listEl) return;
+  while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
+
+  const items = Array.isArray(parkedTabs) ? parkedTabs : [];
+  const chipPark = document.getElementById("chip-park-tabs");
+  if (chipPark) {
+    chipPark.textContent = items.length > 0 ? `🧹 Parked (${items.length})` : "🧹 Park Tabs";
+    chipPark.classList.toggle("chip-on", items.length > 0);
+  }
+
+  if (items.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "empty-note";
+    empty.textContent = "No parked tabs yet.";
+    listEl.appendChild(empty);
+    return;
+  }
+
+  for (const item of items.slice(0, 12)) {
+    const row = document.createElement("div");
+    row.className = "parked-row";
+
+    const title = document.createElement("span");
+    title.className = "parked-title";
+    title.textContent = item.title || item.domain || "Tab";
+    title.title = item.url || "";
+
+    const openBtn = document.createElement("button");
+    openBtn.type = "button";
+    openBtn.className = "btn-mini";
+    openBtn.textContent = "Open";
+    openBtn.addEventListener("click", async () => {
+      await sendMsg({ type: "RESTORE_PARKED_TABS", id: item.id });
+      await refresh();
+    });
+
+    row.appendChild(title);
+    row.appendChild(openBtn);
+    listEl.appendChild(row);
+  }
 }
 
 function renderState(res) {
   if (!res || !res.ok) return;
+  lastState = res;
   if (res.dashboardUrl) dashboardUrl = res.dashboardUrl;
 
   const {
@@ -45,22 +276,68 @@ function renderState(res) {
     nowPlaying,
     shareListening,
     lastNowPlayingError,
+    userSubjects,
+    userStudyField,
+    ytFocusMode,
+    idleAutoPauseMinutes,
+    studyPromptEnabled,
+    cleanDeskEnabled,
+    parkedTabs,
   } = res;
 
+  // Subjects dropdowns
+  populateSubjectSelect(
+    document.getElementById("timer-subject-select"),
+    userSubjects,
+    timerStatus?.subject || res.extTimer?.subject,
+    false
+  );
+  populateSubjectSelect(
+    document.getElementById("res-subject-select"),
+    userSubjects,
+    timerStatus?.subject || "",
+    true
+  );
+
+  // Study field default for Course Hub saver
+  const fieldSelect = document.getElementById("res-field-select");
+  if (fieldSelect && userStudyField) {
+    const hasOption = Array.from(fieldSelect.options).some(
+      (o) => o.value === userStudyField
+    );
+    if (hasOption) fieldSelect.value = userStudyField;
+  }
+
+  // Preferences
+  const ytSelect = document.getElementById("pref-yt-mode");
+  if (ytSelect) ytSelect.value = ytFocusMode || "timer";
+  const idleSelect = document.getElementById("pref-idle-pause");
+  if (idleSelect) idleSelect.value = String(typeof idleAutoPauseMinutes === "number" ? idleAutoPauseMinutes : 10);
+  const promptToggle = document.getElementById("pref-study-prompt");
+  if (promptToggle) promptToggle.checked = studyPromptEnabled !== false;
+  const cleanDeskToggle = document.getElementById("pref-clean-desk");
+  if (cleanDeskToggle) cleanDeskToggle.checked = Boolean(cleanDeskEnabled);
+
+  // Quick chips on Timer tab
+  const ytChip = document.getElementById("chip-yt-mode");
+  if (ytChip) {
+    const labelMap = { timer: "YT: Timer", always: "YT: Always", off: "YT: Off" };
+    ytChip.textContent = `🎯 ${labelMap[ytFocusMode] || "YT: Timer"}`;
+    ytChip.classList.toggle("chip-on", ytFocusMode !== "off");
+  }
+  const strictChip = document.getElementById("chip-strict");
+  if (strictChip) {
+    strictChip.textContent = strictBlockerEnabled && isPro ? "🛡️ Blocker: On" : "🛡️ Blocker: Off";
+    strictChip.classList.toggle("chip-on", Boolean(strictBlockerEnabled && isPro));
+  }
+
+  renderParkedTabs(parkedTabs);
+
+  // Now Playing banner
   const npBanner = document.getElementById("now-playing-banner");
   const npText = document.getElementById("now-playing-text");
   const npSource = document.getElementById("now-playing-source");
   if (npBanner && npText && npSource) {
-    const sourceLabels = {
-      spotify: "Spotify",
-      youtube_music: "YT Music",
-      soundcloud: "SoundCloud",
-    };
-    const sourceColors = {
-      spotify: "#1DB954",
-      youtube_music: "#FF0033",
-      soundcloud: "#FF5500",
-    };
     if (auth && shareListening === false) {
       npBanner.classList.remove("hidden");
       npText.textContent = "🎵 Listening sharing is Off in Settings";
@@ -74,8 +351,8 @@ function renderState(res) {
         ? `${nowPlaying.title} - ${nowPlaying.artist}`
         : nowPlaying.title;
       npText.textContent = `🎵 Listening to ${label}`;
-      npSource.textContent = sourceLabels[nowPlaying.source] || "Music";
-      const accent = sourceColors[nowPlaying.source] || "#10b981";
+      npSource.textContent = SOURCE_LABELS[nowPlaying.source] || "Music";
+      const accent = SOURCE_COLORS[nowPlaying.source] || "#10b981";
       npSource.style.color = accent;
       const dot = npBanner.querySelector(".now-playing-dot");
       if (dot) dot.style.background = accent;
@@ -91,6 +368,7 @@ function renderState(res) {
     }
   }
 
+  // Strict Blocker controls
   const strictBtn = document.getElementById("strict-toggle-btn");
   const strictDesc = document.getElementById("strict-desc");
   if (strictBtn && strictDesc) {
@@ -114,12 +392,10 @@ function renderState(res) {
       strictDesc.textContent = "Blocks distracting sites while your Focus Timer runs.";
     }
   }
-  const trackingBanner = document.getElementById("tracking-banner");
-  const trackingText = document.getElementById("tracking-text");
+
   const proLockBanner = document.getElementById("pro-lock-banner");
   const riskCard = document.getElementById("risk-card");
   const sitesCard = document.getElementById("sites-card");
-
   if (proLockBanner && riskCard && sitesCard) {
     if (!isPro) {
       proLockBanner.classList.remove("hidden");
@@ -132,21 +408,7 @@ function renderState(res) {
     }
   }
 
-  if (trackingBanner && trackingText) {
-    if (!isPro) {
-      trackingBanner.className = "tracking-banner tracking-standby";
-      trackingText.textContent = "Pro Feature · Upgrade to enable Screen Time Guard";
-    } else if (timerStatus && timerStatus.active) {
-      trackingBanner.className = "tracking-banner tracking-active";
-      trackingText.textContent = timerStatus.subject
-        ? `Tracking live · Studying ${timerStatus.subject}`
-        : "Tracking live · Focus timer running";
-    } else {
-      trackingBanner.className = "tracking-banner tracking-standby";
-      trackingText.textContent = "Standby · Start Focus Timer to track";
-    }
-  }
-
+  // Risk Gauge
   const badge = document.getElementById("risk-badge");
   const headline = document.getElementById("risk-headline");
   const scoreEl = document.getElementById("risk-score");
@@ -172,8 +434,9 @@ function renderState(res) {
     summary.studySecondsToday
   );
 
+  // Sites list
   const listEl = document.getElementById("sites-list");
-  listEl.innerHTML = "";
+  while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
 
   if (!summary.apps || summary.apps.length === 0) {
     const empty = document.createElement("p");
@@ -221,13 +484,16 @@ function renderState(res) {
     }
   }
 
-  const signedOutBox = document.getElementById("signed-out-box");
+  // Auth cards
+  const timerSigninCard = document.getElementById("timer-signin-card");
   const signedInBox = document.getElementById("signed-in-box");
+  const toolsSignedOutNote = document.getElementById("tools-signed-out-note");
   const errEl = document.getElementById("auth-error");
 
   if (auth && auth.email) {
-    signedOutBox.classList.add("hidden");
-    signedInBox.classList.remove("hidden");
+    if (timerSigninCard) timerSigninCard.classList.add("hidden");
+    if (signedInBox) signedInBox.classList.remove("hidden");
+    if (toolsSignedOutNote) toolsSignedOutNote.classList.add("hidden");
     document.getElementById("account-email").textContent = auth.email;
     const syncText = lastSyncAt
       ? `Last synced ${new Date(lastSyncAt).toLocaleTimeString([], {
@@ -237,16 +503,148 @@ function renderState(res) {
       : "Connected";
     document.getElementById("sync-status").textContent = syncText;
   } else {
-    signedInBox.classList.add("hidden");
-    signedOutBox.classList.remove("hidden");
+    if (timerSigninCard) timerSigninCard.classList.remove("hidden");
+    if (signedInBox) signedInBox.classList.add("hidden");
+    if (toolsSignedOutNote) toolsSignedOutNote.classList.remove("hidden");
   }
 
-  if (lastSyncError) {
-    errEl.textContent = lastSyncError;
-    errEl.classList.remove("hidden");
-  } else {
-    errEl.textContent = "";
-    errEl.classList.add("hidden");
+  if (errEl) {
+    if (lastSyncError && !auth) {
+      errEl.textContent = lastSyncError;
+      errEl.classList.remove("hidden");
+    } else {
+      errEl.textContent = "";
+      errEl.classList.add("hidden");
+    }
+  }
+
+  updateTimerClockDisplay();
+  if (tickInterval) window.clearInterval(tickInterval);
+  if (timerStatus?.active) {
+    tickInterval = window.setInterval(updateTimerClockDisplay, 1000);
+  }
+}
+
+async function loadLiveFriends() {
+  const statusEl = document.getElementById("friends-status");
+  const listEl = document.getElementById("friends-list");
+  if (!statusEl || !listEl) return;
+
+  statusEl.textContent = "Checking live friends...";
+  statusEl.classList.remove("hidden");
+  while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
+
+  const res = await sendMsg({ type: "GET_LIVE_FRIENDS" });
+  if (!res || !res.ok) {
+    statusEl.textContent = res?.error || "Could not load friends.";
+    return;
+  }
+
+  const friends = Array.isArray(res.friends) ? res.friends : [];
+  if (friends.length === 0) {
+    statusEl.textContent = "No accepted friends yet — add friends on the web app.";
+    return;
+  }
+
+  statusEl.classList.add("hidden");
+  const now = Date.now();
+  for (const friend of friends) {
+    const row = document.createElement("div");
+    row.className = "friend-row";
+    if (friend.nowPlaying?.source) {
+      row.classList.add(`src-${friend.nowPlaying.source}`);
+    }
+
+    const top = document.createElement("div");
+    top.className = "friend-top";
+
+    const name = document.createElement("span");
+    name.className = "friend-name";
+    name.textContent = `@${friend.username}`;
+
+    top.appendChild(name);
+
+    if (friend.isStudying && friend.startedAtMs) {
+      const time = document.createElement("span");
+      time.className = "friend-time";
+      time.textContent = formatDuration(Math.floor((now - friend.startedAtMs) / 1000));
+      top.appendChild(time);
+    } else if (friend.isOnBreak) {
+      const time = document.createElement("span");
+      time.className = "friend-time";
+      time.style.color = "#93c5fd";
+      time.textContent = "☕ Break";
+      top.appendChild(time);
+    }
+
+    row.appendChild(top);
+
+    const sub = document.createElement("div");
+    sub.className = "friend-sub";
+    if (friend.isStudying) {
+      sub.textContent = `● Studying ${friend.subject || "Focus"}`;
+    } else if (friend.isOnBreak) {
+      sub.textContent = "Taking a short break";
+    } else {
+      sub.textContent = "Offline / Idle";
+    }
+    row.appendChild(sub);
+
+    if (friend.nowPlaying?.title) {
+      const musicRow = document.createElement("div");
+      musicRow.className = "friend-music";
+
+      const mText = document.createElement("span");
+      mText.className = "friend-music-text";
+      const track = friend.nowPlaying.artist
+        ? `${friend.nowPlaying.title} - ${friend.nowPlaying.artist}`
+        : friend.nowPlaying.title;
+      mText.textContent = `🎵 ${track}`;
+
+      const badge = document.createElement("span");
+      badge.className = "friend-music-badge";
+      badge.textContent = SOURCE_LABELS[friend.nowPlaying.source] || "Music";
+      badge.style.color = SOURCE_COLORS[friend.nowPlaying.source] || "#10b981";
+
+      musicRow.appendChild(mText);
+      musicRow.appendChild(badge);
+      row.appendChild(musicRow);
+    }
+
+    listEl.appendChild(row);
+  }
+}
+
+async function populateCurrentTabResource() {
+  try {
+    const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+    const tab = tabs?.[0];
+    if (!tab) return;
+    const titleInput = document.getElementById("res-title-input");
+    const urlInput = document.getElementById("res-url-input");
+    const platEl = document.getElementById("course-hub-platform");
+    if (titleInput && !titleInput.value && tab.title) {
+      titleInput.value = tab.title.slice(0, 120);
+    }
+    if (urlInput && tab.url && /^https:\/\//i.test(tab.url)) {
+      urlInput.value = tab.url.slice(0, 500);
+      if (platEl) {
+        const lower = tab.url.toLowerCase();
+        platEl.textContent = lower.includes("notion")
+          ? "Notion"
+          : lower.includes("youtube") || lower.includes("youtu.be")
+            ? "YouTube"
+            : lower.includes("github")
+              ? "GitHub"
+              : lower.includes("drive.google") || lower.includes("docs.google")
+                ? "Google"
+                : lower.split("?")[0].endsWith(".pdf")
+                  ? "PDF"
+                  : "Web link";
+      }
+    }
+  } catch {
+    // Ignore tab read errors
   }
 }
 
@@ -255,6 +653,164 @@ async function refresh() {
   renderState(res);
 }
 
+// Timer buttons
+document.getElementById("mode-stopwatch-btn").addEventListener("click", () => {
+  selectedMode = "stopwatch";
+  updateTimerClockDisplay();
+});
+
+document.getElementById("mode-pomodoro-btn").addEventListener("click", () => {
+  selectedMode = "pomodoro";
+  updateTimerClockDisplay();
+});
+
+document.getElementById("timer-primary-btn").addEventListener("click", async () => {
+  const status = lastState?.timerStatus;
+  if (status?.active) {
+    await sendMsg({ type: "TIMER_PAUSE" });
+    showFeedback("timer-feedback", "Timer paused.");
+  } else {
+    const subject = document.getElementById("timer-subject-select")?.value || "Study";
+    await sendMsg({
+      type: "TIMER_START",
+      subject,
+      timerMode: selectedMode,
+      focusMinutes: 25,
+    });
+    showFeedback("timer-feedback", `Started "${subject}".`);
+  }
+  await refresh();
+});
+
+document.getElementById("timer-finish-btn").addEventListener("click", async () => {
+  const res = await sendMsg({ type: "TIMER_FINISH" });
+  if (res?.savedSession) {
+    showFeedback("timer-feedback", `Saved ${formatDuration(res.durationSeconds)} to StudyTracker ✓`);
+  } else if (res?.error) {
+    showFeedback("timer-feedback", res.error, true);
+  } else {
+    showFeedback("timer-feedback", "Timer finished (under 10s not logged).");
+  }
+  await refresh();
+});
+
+document.getElementById("timer-reset-btn").addEventListener("click", async () => {
+  await sendMsg({ type: "TIMER_RESET" });
+  showFeedback("timer-feedback", "Timer reset.");
+  await refresh();
+});
+
+// Quick chips
+document.getElementById("chip-yt-mode").addEventListener("click", async () => {
+  const order = { timer: "always", always: "off", off: "timer" };
+  const next = order[lastState?.ytFocusMode || "timer"] || "timer";
+  await sendMsg({ type: "SET_EXTENSION_PREFS", prefs: { ytFocusMode: next } });
+  await refresh();
+});
+
+document.getElementById("chip-park-tabs").addEventListener("click", async () => {
+  if ((lastState?.parkedTabs || []).length > 0) {
+    switchTab("tools");
+    return;
+  }
+  const res = await sendMsg({ type: "PARK_DISTRACTING_TABS" });
+  showFeedback(
+    "timer-feedback",
+    res?.parkedCount > 0
+      ? `Parked ${res.parkedCount} distracting tab${res.parkedCount === 1 ? "" : "s"}.`
+      : "No distracting tabs to park."
+  );
+  await refresh();
+});
+
+document.getElementById("chip-strict").addEventListener("click", async () => {
+  if (!lastState?.isPro) {
+    chrome.tabs.create({ url: dashboardUrl.replace(/\/dashboard\/?$/, "/pricing") });
+    return;
+  }
+  await sendMsg({
+    type: "SET_STRICT_BLOCKER",
+    enabled: !lastState.strictBlockerEnabled,
+  });
+  await refresh();
+});
+
+// Friends
+document.getElementById("refresh-friends-btn").addEventListener("click", () => {
+  void loadLiveFriends();
+});
+document.getElementById("open-friends-page-btn").addEventListener("click", () => {
+  chrome.tabs.create({ url: dashboardUrl.replace(/\/dashboard\/?$/, "/friends") });
+});
+
+// Course Hub Saver
+document.getElementById("save-resource-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const btn = document.getElementById("save-resource-btn");
+  btn.disabled = true;
+  btn.textContent = "Saving...";
+  const res = await sendMsg({
+    type: "SAVE_COURSE_RESOURCE",
+    resource: {
+      title: document.getElementById("res-title-input").value.trim(),
+      url: document.getElementById("res-url-input").value.trim(),
+      studyField: document.getElementById("res-field-select").value,
+      subject: document.getElementById("res-subject-select").value,
+      description: "",
+    },
+  });
+  btn.disabled = false;
+  btn.textContent = "Save Current Page";
+  if (res?.ok) {
+    showFeedback("save-resource-status", "Saved to Course Hub ✓");
+  } else {
+    showFeedback("save-resource-status", res?.error || "Could not save link.", true);
+  }
+});
+
+// Clean Desk buttons
+document.getElementById("park-now-btn").addEventListener("click", async () => {
+  const res = await sendMsg({ type: "PARK_DISTRACTING_TABS" });
+  renderParkedTabs(res?.parkedTabs || []);
+  await refresh();
+});
+document.getElementById("restore-all-btn").addEventListener("click", async () => {
+  await sendMsg({ type: "RESTORE_PARKED_TABS" });
+  await refresh();
+});
+document.getElementById("clear-parked-btn").addEventListener("click", async () => {
+  await sendMsg({ type: "CLEAR_PARKED_TABS" });
+  await refresh();
+});
+
+// Automation preference controls
+document.getElementById("pref-clean-desk").addEventListener("change", async (e) => {
+  await sendMsg({
+    type: "SET_EXTENSION_PREFS",
+    prefs: { cleanDeskEnabled: Boolean(e.target.checked) },
+  });
+});
+document.getElementById("pref-yt-mode").addEventListener("change", async (e) => {
+  await sendMsg({
+    type: "SET_EXTENSION_PREFS",
+    prefs: { ytFocusMode: e.target.value },
+  });
+  await refresh();
+});
+document.getElementById("pref-idle-pause").addEventListener("change", async (e) => {
+  await sendMsg({
+    type: "SET_EXTENSION_PREFS",
+    prefs: { idleAutoPauseMinutes: Number(e.target.value) },
+  });
+});
+document.getElementById("pref-study-prompt").addEventListener("change", async (e) => {
+  await sendMsg({
+    type: "SET_EXTENSION_PREFS",
+    prefs: { studyPromptEnabled: Boolean(e.target.checked) },
+  });
+});
+
+// Auth & existing Guard buttons
 document.getElementById("login-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const email = document.getElementById("email-input").value.trim();
@@ -297,8 +853,7 @@ document.getElementById("logout-btn").addEventListener("click", async () => {
 document.getElementById("strict-toggle-btn").addEventListener("click", async () => {
   const btn = document.getElementById("strict-toggle-btn");
   if (btn.dataset.pro !== "1") {
-    const pricingUrl = dashboardUrl.replace(/\/dashboard\/?$/, "/pricing");
-    chrome.tabs.create({ url: pricingUrl });
+    chrome.tabs.create({ url: dashboardUrl.replace(/\/dashboard\/?$/, "/pricing") });
     return;
   }
   const nextEnabled = btn.dataset.enabled !== "1";
@@ -311,8 +866,7 @@ document.getElementById("open-dashboard-btn").addEventListener("click", () => {
 });
 
 document.getElementById("upgrade-pro-btn").addEventListener("click", () => {
-  const pricingUrl = dashboardUrl.replace(/\/dashboard\/?$/, "/pricing");
-  chrome.tabs.create({ url: pricingUrl });
+  chrome.tabs.create({ url: dashboardUrl.replace(/\/dashboard\/?$/, "/pricing") });
 });
 
 function nowPlayingSig(val) {
@@ -329,7 +883,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   const shareChanged =
     Boolean(changes.shareListening) &&
     changes.shareListening.newValue !== changes.shareListening.oldValue;
-  if (trackChanged || shareChanged) {
+  if (trackChanged || shareChanged || changes.extTimer || changes.parkedTabs) {
     void refresh();
   }
 });
