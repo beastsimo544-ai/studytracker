@@ -45,8 +45,37 @@ const KeyboardShortcutsModal = dynamic(
   () => import("@/components/keyboard-shortcuts-modal"),
   { ssr: false }
 );
-import { OPEN_SHORTCUTS_MODAL_EVENT } from "@/lib/ui-events";
-import { evaluateAchievements } from "@/lib/achievements";
+const EffectUnlockModal = dynamic(
+  () => import("@/components/effect-unlock-modal"),
+  { ssr: false }
+);
+import {
+  OPEN_SHORTCUTS_MODAL_EVENT,
+  STUDY_TIMER_UPDATED_EVENT,
+} from "@/lib/ui-events";
+import {
+  evaluateAchievements,
+  type Achievement,
+} from "@/lib/achievements";
+import {
+  canShowEffectUnlockModal,
+  getEffectsTabHref,
+  getPendingEffectUnlocksStorageKey,
+  isFocusTimerRunningFromRaw,
+  mergePendingEffectUnlocks,
+  parsePendingEffectUnlocks,
+  type PendingEffectUnlockItem,
+} from "@/lib/effect-unlock-queue";
+import {
+  getNameplateEffectById,
+  getNameplateEffectForAchievement,
+} from "@/lib/nameplate-effects";
+import {
+  getProfileEffectById,
+  getProfileEffectsForAchievement,
+  loadUnlockedChallengeEffects,
+  type ProfileEffectId,
+} from "@/lib/profile-effects";
 import {
   consumeAndroidWidgetRoute,
   isAndroidNative,
@@ -230,6 +259,7 @@ type NotificationContextValue = {
     achievement: (title: string, body?: string) => void;
   };
   checkNewAchievements: () => Promise<void>;
+  setDeferEffectUnlockModal: (deferred: boolean) => void;
   refreshSchedules: () => Promise<void>;
   availableUpdate: AppVersionManifest | null;
   checkForAppUpdate: (options?: {
@@ -252,6 +282,36 @@ const NotificationContext = createContext<NotificationContextValue | null>(
 const MAX_STORED_NOTIFICATIONS = 25;
 const BREAK_ALARM_STORAGE_KEY = "studytracker_break_alarm_v1";
 const MAX_STALE_ALARM_MS = 2 * 60 * 60 * 1000;
+
+function collectEffectsFromBadges(
+  badges: Achievement[]
+): PendingEffectUnlockItem[] {
+  const nowIso = new Date().toISOString();
+  const collected: PendingEffectUnlockItem[] = [];
+  for (const badge of badges) {
+    const profileEffects = getProfileEffectsForAchievement(badge.id);
+    for (const fx of profileEffects) {
+      collected.push({
+        kind: "profile",
+        effectId: fx.id,
+        achievementId: badge.id,
+        unlockedByLabel: badge.title,
+        unlockedAtIso: nowIso,
+      });
+    }
+    const nameplateFx = getNameplateEffectForAchievement(badge.id);
+    if (nameplateFx) {
+      collected.push({
+        kind: "nameplate",
+        effectId: nameplateFx.id,
+        achievementId: badge.id,
+        unlockedByLabel: badge.title,
+        unlockedAtIso: nowIso,
+      });
+    }
+  }
+  return collected;
+}
 
 async function fetchRequesterProfileMap(
   requesterIds: string[]
@@ -605,6 +665,15 @@ export default function NotificationProvider({
   const [whatsNewOpen, setWhatsNewOpen] = useState(false);
   const [guideTourStep, setGuideTourStep] = useState<number | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [pendingEffectUnlocks, setPendingEffectUnlocks] = useState<
+    PendingEffectUnlockItem[]
+  >([]);
+  const [isFocusTimerRunning, setIsFocusTimerRunning] = useState(false);
+  const [deferEffectUnlockModal, setDeferEffectUnlockModal] = useState(false);
+  const [myProfilePreview, setMyProfilePreview] = useState<{
+    username: string;
+    avatarUrl: string | null;
+  }>({ username: "student", avatarUrl: null });
 
   const handleCloseWhatsNew = useCallback(() => {
     markWhatsNewSeen(CURRENT_APP_VERSION);
@@ -612,6 +681,7 @@ export default function NotificationProvider({
   }, []);
 
   const userIdRef = useRef<string | null>(null);
+  const knownChallengeEffectsRef = useRef<Set<string>>(new Set());
   const pendingFriendRequestsRef = useRef<PendingFriendRequest[]>([]);
   const processingFriendIdsRef = useRef<Set<number>>(new Set());
   const subscribeRealtimeRef = useRef<(() => Promise<void>) | null>(null);
@@ -692,6 +762,36 @@ export default function NotificationProvider({
   useEffect(() => {
     pendingFriendRequestsRef.current = pendingFriendRequests;
   }, [pendingFriendRequests]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const syncTimerRunning = () => {
+      try {
+        setIsFocusTimerRunning(
+          isFocusTimerRunningFromRaw(window.localStorage.getItem("studyTimer"))
+        );
+      } catch {
+        setIsFocusTimerRunning(false);
+      }
+    };
+    const initTimer = window.setTimeout(syncTimerRunning, 0);
+    const handleStorage = (event: StorageEvent) => {
+      if (!event.key || event.key === "studyTimer") {
+        syncTimerRunning();
+      }
+    };
+    window.addEventListener(STUDY_TIMER_UPDATED_EVENT, syncTimerRunning);
+    window.addEventListener("storage", handleStorage);
+    window.addEventListener("focus", syncTimerRunning);
+    document.addEventListener("visibilitychange", syncTimerRunning);
+    return () => {
+      window.clearTimeout(initTimer);
+      window.removeEventListener(STUDY_TIMER_UPDATED_EVENT, syncTimerRunning);
+      window.removeEventListener("storage", handleStorage);
+      window.removeEventListener("focus", syncTimerRunning);
+      document.removeEventListener("visibilitychange", syncTimerRunning);
+    };
+  }, []);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -1512,6 +1612,65 @@ export default function NotificationProvider({
     }
   }, [userId]);
 
+  const persistAndQueueEffectUnlocks = useCallback(
+    (uid: string, incoming: PendingEffectUnlockItem[]) => {
+      if (!uid || incoming.length === 0) return;
+
+      setPendingEffectUnlocks((prev) => {
+        const next = mergePendingEffectUnlocks(prev, incoming);
+        if (typeof window !== "undefined") {
+          try {
+            window.localStorage.setItem(
+              getPendingEffectUnlocksStorageKey(uid),
+              JSON.stringify(next)
+            );
+          } catch {
+            // Ignore storage quota errors
+          }
+        }
+        return next;
+      });
+
+      if (!prefsRef.current.allNotificationsMuted) {
+        for (const item of incoming) {
+          const def =
+            item.kind === "profile"
+              ? getProfileEffectById(item.effectId)
+              : getNameplateEffectById(item.effectId);
+          if (!def) continue;
+          upsertNotification(uid, {
+            id: `fx_${item.kind}_${item.effectId}`,
+            icon: def.icon,
+            title: `Effect Unlocked: ${def.name}`,
+            body: "Tap to preview and equip in your Effects tab.",
+            href: getEffectsTabHref(item.kind),
+          });
+        }
+      }
+    },
+    [upsertNotification]
+  );
+
+  const handleDismissEffectUnlockModal = useCallback(() => {
+    const uid = userIdRef.current;
+    setPendingEffectUnlocks([]);
+    if (uid && typeof window !== "undefined") {
+      try {
+        window.localStorage.removeItem(getPendingEffectUnlocksStorageKey(uid));
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  }, []);
+
+  const handleOpenEffectsFromModal = useCallback(
+    (href: string) => {
+      handleDismissEffectUnlockModal();
+      router.push(href);
+    },
+    [handleDismissEffectUnlockModal, router]
+  );
+
   const removeLegacyFriendRequestNotification = useCallback(
     (uid: string | null, friendshipId: number) => {
       const legacyId = `freq_${friendshipId}`;
@@ -1742,6 +1901,11 @@ export default function NotificationProvider({
 
         localStorage.setItem(storageKey, JSON.stringify(unlockedIds));
 
+        if (newlyUnlocked.length > 0) {
+          const unlockedEffects = collectEffectsFromBadges(newlyUnlocked);
+          persistAndQueueEffectUnlocks(user.id, unlockedEffects);
+        }
+
         if (!prefsRef.current.allNotificationsMuted) {
           newlyUnlocked.forEach((badge) => {
             const title = `Achievement Unlocked: ${badge.title}`;
@@ -1831,6 +1995,7 @@ export default function NotificationProvider({
   }, [
     announceCompletedReferralRewards,
     fetchUserSessionsCached,
+    persistAndQueueEffectUnlocks,
     pushToast,
     upsertNotification,
   ]);
@@ -2275,6 +2440,19 @@ export default function NotificationProvider({
         setNotifications([]);
       }
 
+      // Restore queued effect unlock previews
+      try {
+        const storedUnlocks = parsePendingEffectUnlocks(
+          localStorage.getItem(getPendingEffectUnlocksStorageKey(uid))
+        );
+        setPendingEffectUnlocks(storedUnlocks);
+      } catch {
+        setPendingEffectUnlocks([]);
+      }
+      knownChallengeEffectsRef.current = new Set(
+        loadUnlockedChallengeEffects(uid)
+      );
+
       // 0. Auto-claim pending referral code captured from /invite/[code] or ?ref=
       const pendingReferralCode = readPendingReferralCode();
       if (pendingReferralCode) {
@@ -2322,12 +2500,23 @@ export default function NotificationProvider({
           .eq("status", "completed"),
         supabase
           .from("profiles")
-          .select("free_trial_claimed, plan, is_comped")
+          .select("free_trial_claimed, plan, is_comped, username, avatar_url")
           .eq("user_id", uid)
           .maybeSingle(),
       ]);
 
       if (isUnmounted || gen !== setupGeneration) return;
+
+      if (!trialStatusRes.error && trialStatusRes.data) {
+        const selfProfile = trialStatusRes.data as {
+          username?: string | null;
+          avatar_url?: string | null;
+        };
+        setMyProfilePreview({
+          username: selfProfile.username || "student",
+          avatarUrl: selfProfile.avatar_url ?? null,
+        });
+      }
 
       if (!referralsRes.error && referralsRes.data) {
         await announceCompletedReferralRewards(
@@ -2865,8 +3054,23 @@ export default function NotificationProvider({
         const badges = evaluateAchievements(mySessions);
         const unlockedIds = badges.filter((b) => b.unlocked).map((b) => b.id);
         const badgeKey = `studyUnlockedBadges_${uid}`;
-        if (!localStorage.getItem(badgeKey)) {
+        const rawPrevBadges = localStorage.getItem(badgeKey);
+        if (!rawPrevBadges) {
           localStorage.setItem(badgeKey, JSON.stringify(unlockedIds));
+        } else {
+          try {
+            const prevSet = new Set(JSON.parse(rawPrevBadges) as string[]);
+            const newlyUnlocked = badges.filter(
+              (b) => b.unlocked && !prevSet.has(b.id)
+            );
+            localStorage.setItem(badgeKey, JSON.stringify(unlockedIds));
+            if (newlyUnlocked.length > 0) {
+              const unlockedEffects = collectEffectsFromBadges(newlyUnlocked);
+              persistAndQueueEffectUnlocks(uid, unlockedEffects);
+            }
+          } catch {
+            localStorage.setItem(badgeKey, JSON.stringify(unlockedIds));
+          }
         }
 
         const { currentStreak, studiedToday } = computeStreakAndStudiedToday(
@@ -3440,6 +3644,9 @@ export default function NotificationProvider({
         setUserId(null);
         setNotifications([]);
         setPendingFriendRequests([]);
+        setPendingEffectUnlocks([]);
+        knownChallengeEffectsRef.current = new Set();
+        setMyProfilePreview({ username: "student", avatarUrl: null });
         subscribeRealtimeRef.current = null;
         if (realtimeChannel) {
           supabase.removeChannel(realtimeChannel);
@@ -3447,6 +3654,36 @@ export default function NotificationProvider({
         }
       }
     });
+
+    const handleChallengeEffectsUpdated = (ev: Event) => {
+      const custom = ev as CustomEvent<{
+        userId?: string | null;
+        effects?: ProfileEffectId[];
+      }>;
+      const targetUid = userIdRef.current || activeUid;
+      if (!targetUid) return;
+      if (custom.detail?.userId && custom.detail.userId !== targetUid) return;
+      const incoming = Array.isArray(custom.detail?.effects)
+        ? custom.detail.effects
+        : [];
+      const brandNew = incoming.filter(
+        (id) => !knownChallengeEffectsRef.current.has(id)
+      );
+      if (brandNew.length === 0) return;
+      const nowIso = new Date().toISOString();
+      const queuedItems: PendingEffectUnlockItem[] = [];
+      for (const id of brandNew) {
+        knownChallengeEffectsRef.current.add(id);
+        queuedItems.push({
+          kind: "profile",
+          effectId: id,
+          achievementId: null,
+          unlockedByLabel: "Study Challenge Victory",
+          unlockedAtIso: nowIso,
+        });
+      }
+      persistAndQueueEffectUnlocks(targetUid, queuedItems);
+    };
 
     const handleLocalPrefChanged = (ev: Event) => {
       const custom = ev as CustomEvent<{ userId?: string | null }>;
@@ -3481,6 +3718,10 @@ export default function NotificationProvider({
     };
     window.addEventListener(LOCAL_PREF_CHANGED_EVENT, handleLocalPrefChanged);
     window.addEventListener(FRIENDSHIPS_UPDATED_EVENT, handleFriendshipsUpdated);
+    window.addEventListener(
+      "challenge-effects-updated",
+      handleChallengeEffectsUpdated
+    );
 
     return () => {
       isUnmounted = true;
@@ -3491,6 +3732,10 @@ export default function NotificationProvider({
       window.removeEventListener(
         FRIENDSHIPS_UPDATED_EVENT,
         handleFriendshipsUpdated
+      );
+      window.removeEventListener(
+        "challenge-effects-updated",
+        handleChallengeEffectsUpdated
       );
       if (friendLivePollInterval !== null) {
         window.clearInterval(friendLivePollInterval);
@@ -3506,6 +3751,7 @@ export default function NotificationProvider({
     dismissFriendRequestToasts,
     maybeTriggerWebDailyExamCountdown,
     maybeTriggerWebDailyQuote,
+    persistAndQueueEffectUnlocks,
     persistNotifications,
     pushToast,
     removeLegacyFriendRequestNotification,
@@ -3702,6 +3948,13 @@ export default function NotificationProvider({
     [pushToast]
   );
 
+  const shouldShowEffectUnlockModal = canShowEffectUnlockModal({
+    pendingCount: pendingEffectUnlocks.length,
+    isFocusTimerRunning,
+    isDeferredByOtherModal: deferEffectUnlockModal,
+    isBreakAlarmRinging: breakAlarm?.status === "ringing",
+  });
+
   const contextValue = useMemo<NotificationContextValue>(
     () => ({
       notifications,
@@ -3719,6 +3972,7 @@ export default function NotificationProvider({
       clearNotifications,
       toast: toastApi,
       checkNewAchievements,
+      setDeferEffectUnlockModal,
       refreshSchedules,
       availableUpdate,
       checkForAppUpdate,
@@ -3743,6 +3997,7 @@ export default function NotificationProvider({
       clearNotifications,
       toastApi,
       checkNewAchievements,
+      setDeferEffectUnlockModal,
       refreshSchedules,
       availableUpdate,
       checkForAppUpdate,
@@ -3792,6 +4047,16 @@ export default function NotificationProvider({
         <KeyboardShortcutsModal
           open={shortcutsOpen}
           onClose={() => setShortcutsOpen(false)}
+        />
+      )}
+
+      {shouldShowEffectUnlockModal && (
+        <EffectUnlockModal
+          items={pendingEffectUnlocks}
+          username={myProfilePreview.username}
+          avatarUrl={myProfilePreview.avatarUrl}
+          onClose={handleDismissEffectUnlockModal}
+          onOpenEffects={handleOpenEffectsFromModal}
         />
       )}
 

@@ -85,6 +85,13 @@ import {
   suggestRenamedSubjectMatch,
 } from "../src/lib/subject-matching.ts";
 import {
+  canShowEffectUnlockModal,
+  getEffectsTabHref,
+  isFocusTimerRunningFromRaw,
+  mergePendingEffectUnlocks,
+  parsePendingEffectUnlocks,
+} from "../src/lib/effect-unlock-queue.ts";
+import {
   encodeDailyChampionQuote,
   evaluateChampionQuoteEligibility,
 } from "../src/lib/champion-quote.ts";
@@ -2090,4 +2097,123 @@ test("evaluateChampionQuoteEligibility detects #1 without quote and handles expi
   });
   assert.equal(r5.eligible, false);
   assert.equal(r5.reason, "no_study_time");
+});
+
+test("effect-unlock-queue gates running timers, allows breaks, dedupes unlocks, and builds Effects tab URLs", () => {
+  // Idle, paused, invalid, and Pomodoro break allow modal
+  assert.equal(isFocusTimerRunningFromRaw(null), false);
+  assert.equal(isFocusTimerRunningFromRaw("invalid-json"), false);
+  assert.equal(
+    isFocusTimerRunningFromRaw(
+      JSON.stringify({ timerMode: "stopwatch", startedAt: null, isRunning: false })
+    ),
+    false
+  );
+  assert.equal(
+    isFocusTimerRunningFromRaw(
+      JSON.stringify({
+        timerMode: "pomodoro",
+        pomodoroPhase: "break",
+        startedAt: Date.now(),
+        isRunning: true,
+      })
+    ),
+    false
+  );
+
+  // Active focus sessions suppress modal
+  assert.equal(
+    isFocusTimerRunningFromRaw(
+      JSON.stringify({
+        timerMode: "stopwatch",
+        startedAt: Date.now(),
+        isRunning: true,
+      })
+    ),
+    true
+  );
+  assert.equal(
+    isFocusTimerRunningFromRaw(
+      JSON.stringify({
+        timerMode: "pomodoro",
+        pomodoroPhase: "focus",
+        startedAt: Date.now(),
+        isRunning: true,
+      })
+    ),
+    true
+  );
+
+  // Parse & merge deduplicates by kind:effectId with newest first
+  assert.deepEqual(parsePendingEffectUnlocks("bad-json"), []);
+  const a = {
+    kind: "profile" as const,
+    effectId: "spark_emerald",
+    achievementId: "first_session",
+    unlockedByLabel: "First Session",
+    unlockedAtIso: "2026-12-23T10:00:00.000Z",
+  };
+  const b = {
+    kind: "nameplate" as const,
+    effectId: "slate_mist",
+    achievementId: "iron_day_6h",
+    unlockedByLabel: "6-Hour Iron Day",
+    unlockedAtIso: "2026-12-23T11:00:00.000Z",
+  };
+  const merged = mergePendingEffectUnlocks([a], [b, { ...a, unlockedByLabel: "Updated" }]);
+  assert.equal(merged.length, 2);
+  assert.equal(merged[0].effectId, "slate_mist");
+  assert.equal(merged[1].unlockedByLabel, "Updated");
+  assert.equal(parsePendingEffectUnlocks(JSON.stringify(merged)).length, 2);
+
+  // Visibility gating
+  assert.equal(
+    canShowEffectUnlockModal({
+      pendingCount: 1,
+      isFocusTimerRunning: false,
+      isDeferredByOtherModal: false,
+      isBreakAlarmRinging: false,
+    }),
+    true
+  );
+  assert.equal(
+    canShowEffectUnlockModal({
+      pendingCount: 0,
+      isFocusTimerRunning: false,
+      isDeferredByOtherModal: false,
+      isBreakAlarmRinging: false,
+    }),
+    false
+  );
+  assert.equal(
+    canShowEffectUnlockModal({
+      pendingCount: 1,
+      isFocusTimerRunning: true,
+      isDeferredByOtherModal: false,
+      isBreakAlarmRinging: false,
+    }),
+    false
+  );
+  assert.equal(
+    canShowEffectUnlockModal({
+      pendingCount: 1,
+      isFocusTimerRunning: false,
+      isDeferredByOtherModal: true,
+      isBreakAlarmRinging: false,
+    }),
+    false
+  );
+  assert.equal(
+    canShowEffectUnlockModal({
+      pendingCount: 1,
+      isFocusTimerRunning: false,
+      isDeferredByOtherModal: false,
+      isBreakAlarmRinging: true,
+    }),
+    false
+  );
+
+  // Deep-link hrefs
+  assert.equal(getEffectsTabHref("profile"), "/profile?effects=profile");
+  assert.equal(getEffectsTabHref("nameplate"), "/profile?effects=nameplates");
 });

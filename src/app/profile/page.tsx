@@ -252,6 +252,7 @@ function ProfilePageContent() {
 
   const queryUsername = (searchParams.get("u") || "").trim().replace(/^@+/, "");
   const queryUserId = (searchParams.get("id") || "").trim();
+  const queryEffectsTab = (searchParams.get("effects") || "").trim().toLowerCase();
 
   const [viewerId, setViewerId] = useState<string | null>(null);
   const [profile, setProfile] = useState<TargetProfileRow | null>(null);
@@ -290,6 +291,39 @@ function ProfilePageContent() {
   const [isMutatingRelation, setIsMutatingRelation] = useState(false);
 
   const [isLoading, setIsLoading] = useState(true);
+
+  const isSelfForEffects = Boolean(
+    viewerId && profile && profile.user_id === viewerId
+  );
+
+  useEffect(() => {
+    if (
+      !isSelfForEffects ||
+      isLoading ||
+      (queryEffectsTab !== "profile" && queryEffectsTab !== "nameplates") ||
+      typeof window === "undefined"
+    ) {
+      return;
+    }
+
+    const targetTab =
+      queryEffectsTab === "nameplates" ? "nameplates" : "profile";
+    const t = window.setTimeout(() => {
+      setEffectPickerInitialTab(targetTab);
+      setIsEffectPickerOpen(true);
+      const url = new URL(window.location.href);
+      if (url.searchParams.has("effects")) {
+        url.searchParams.delete("effects");
+        window.history.replaceState(
+          null,
+          "",
+          `${url.pathname}${url.search}${url.hash}`
+        );
+      }
+    }, 0);
+
+    return () => window.clearTimeout(t);
+  }, [isSelfForEffects, isLoading, queryEffectsTab]);
   const [notFound, setNotFound] = useState(false);
   const [viewerIsPro, setViewerIsPro] = useState(false);
   const [viewerIsAdmin, setViewerIsAdmin] = useState(false);

@@ -564,6 +564,7 @@ export default function TimerPage() {
     allNotificationsMuted,
     toggleAllNotificationsMuted,
     checkNewAchievements,
+    setDeferEffectUnlockModal,
     breakAlarm,
     startBreakAlarm,
     cancelBreakAlarm,
@@ -646,6 +647,16 @@ export default function TimerPage() {
   );
   const [championQuotePrompt, setChampionQuotePrompt] =
     useState<ChampionQuotePromptData | null>(null);
+
+  useEffect(() => {
+    setDeferEffectUnlockModal(Boolean(sessionReport || championQuotePrompt));
+  }, [championQuotePrompt, sessionReport, setDeferEffectUnlockModal]);
+
+  useEffect(() => {
+    return () => {
+      setDeferEffectUnlockModal(false);
+    };
+  }, [setDeferEffectUnlockModal]);
   const [isPro, setIsPro] = useState(false);
   const [studyPresets, setStudyPresets] = useState<StudyPreset[]>(
     DEFAULT_STUDY_PRESETS
