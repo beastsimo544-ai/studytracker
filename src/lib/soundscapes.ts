@@ -81,6 +81,12 @@ export const SOUNDSCAPE_PRESETS: SoundscapePreset[] = [
     icon: "📚",
     mix: { rain: 0.15, brown: 0.15, fireplace: 0.25, cafe: 0.6, lofi: 0.35 },
   },
+  {
+    id: "midnight-desk",
+    name: "Midnight Desk",
+    icon: "🌙",
+    mix: { rain: 0.35, brown: 0.2, fireplace: 0.25, cafe: 0.1, lofi: 0.65 },
+  },
 ];
 
 function createNoiseBuffer(

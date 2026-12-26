@@ -49,6 +49,16 @@
             android:textSize="22sp"
             android:textStyle="bold" />
 
+        <Chronometer
+            android:id="@+id/widget_chronometer"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:textColor="#6EE7B7"
+            android:textSize="22sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
         <TextView
             android:id="@+id/widget_goal_text"
             android:layout_width="wrap_content"

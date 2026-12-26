@@ -10,6 +10,12 @@ import {
 } from "@/lib/profile-effects";
 import { playSubtleCue, triggerHaptic } from "@/lib/haptics-audio";
 import {
+  loadSavedSoundscapeMode,
+  saveSoundscapeMode,
+  soundscapeEngine,
+  type SoundscapeMode,
+} from "@/lib/focus-soundscapes";
+import {
   controlStudyRoomTimer,
   createStudyRoom,
   fetchStudyRoomState,
@@ -75,6 +81,48 @@ export default function StudyRoomsPanel({
   const activeRoomIdRef = useRef<string | null>(null);
   const autoJoinedCodeRef = useRef<string | null>(null);
   const completedPhaseKeyRef = useRef<string | null>(null);
+  const roomChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
+  const [floatingReactions, setFloatingReactions] = useState<
+    Array<{ id: string; emoji: string; username: string }>
+  >([]);
+  const [roomVibe, setRoomVibe] = useState<SoundscapeMode>(() =>
+    loadSavedSoundscapeMode()
+  );
+
+  const pushFloatingReaction = useCallback((emoji: string, username: string) => {
+    const id = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    setFloatingReactions((prev) => [...prev.slice(-7), { id, emoji, username }]);
+    window.setTimeout(() => {
+      setFloatingReactions((prev) => prev.filter((item) => item.id !== id));
+    }, 4000);
+  }, []);
+
+  const sendRoomReaction = useCallback(
+    (emoji: string) => {
+      if (!activeRoom || !currentUserId) return;
+      triggerHaptic("light");
+      playSubtleCue("cheer");
+      const me = activeRoom.members.find((m) => m.user_id === currentUserId);
+      const myName = me?.username || "you";
+      pushFloatingReaction(emoji, myName);
+      const channel = roomChannelRef.current;
+      if (channel) {
+        void channel.send({
+          type: "broadcast",
+          event: "reaction",
+          payload: { emoji, username: myName },
+        });
+      }
+    },
+    [activeRoom, currentUserId, pushFloatingReaction]
+  );
+
+  const handleSelectRoomVibe = useCallback((mode: SoundscapeMode) => {
+    setRoomVibe(mode);
+    saveSoundscapeMode(mode);
+    soundscapeEngine.setMode(mode);
+    triggerHaptic("light");
+  }, []);
 
   useEffect(() => {
     activeRoomIdRef.current = activeRoom?.id ?? null;
@@ -245,7 +293,17 @@ export default function StudyRoomsPanel({
           scheduleReadOnlyRefresh();
         }
       )
+      .on("broadcast", { event: "reaction" }, ({ payload }) => {
+        const emoji = typeof payload?.emoji === "string" ? payload.emoji.slice(0, 8) : "";
+        const username =
+          typeof payload?.username === "string" ? payload.username.slice(0, 28) : "student";
+        if (emoji) {
+          pushFloatingReaction(emoji, username);
+        }
+      })
       .subscribe();
+
+    roomChannelRef.current = channel;
 
     return () => {
       cancelled = true;
@@ -253,9 +311,12 @@ export default function StudyRoomsPanel({
         window.clearTimeout(refreshTimer);
       }
       window.clearInterval(hbInterval);
+      if (roomChannelRef.current === channel) {
+        roomChannelRef.current = null;
+      }
       supabase.removeChannel(channel);
     };
-  }, [activeRoom?.id, currentUserId, applyRoomUpdate]);
+  }, [activeRoom?.id, currentUserId, applyRoomUpdate, pushFloatingReaction]);
 
   const remainingSeconds = useMemo(() => {
     if (!activeRoom) return 0;
@@ -510,20 +571,19 @@ export default function StudyRoomsPanel({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  triggerHaptic("light");
-                  playSubtleCue("cheer");
-                  toast.info(
-                    "👋 You waved to the room!",
-                    `${activeRoom.members.length} ${activeRoom.members.length === 1 ? "person" : "people"} studying in sync.`
-                  );
-                }}
-                className="h-8 rounded-xl border border-white/15 bg-[#09090b] px-2.5 text-xs font-medium text-white/85 transition hover:border-emerald-400/40 hover:text-emerald-200"
-              >
-                👋 Wave
-              </button>
+              <div className="inline-flex items-center gap-1 rounded-xl border border-white/12 bg-[#09090b] p-0.5">
+                {(["🔥", "💪", "☕", "🎉"] as const).map((emoji) => (
+                  <button
+                    key={emoji}
+                    type="button"
+                    aria-label={`Send ${emoji} reaction`}
+                    onClick={() => sendRoomReaction(emoji)}
+                    className="flex h-7 w-7 items-center justify-center rounded-lg text-sm transition hover:bg-white/10 active:scale-90"
+                  >
+                    {emoji}
+                  </button>
+                ))}
+              </div>
               <button
                 type="button"
                 onClick={async () => {
@@ -547,6 +607,28 @@ export default function StudyRoomsPanel({
               </button>
             </div>
           </div>
+
+          {floatingReactions.length > 0 && (
+            <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5">
+              {floatingReactions.map((rx) => (
+                <span
+                  key={rx.id}
+                  className="inline-flex items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-medium text-emerald-100 animate-pulse"
+                >
+                  <span>{rx.emoji}</span>
+                  <span>@{rx.username}</span>
+                </span>
+              ))}
+            </div>
+          )}
+
+          {activeRoom.phase === "focus" && (
+            <div className="mt-3 rounded-xl border border-emerald-400/20 bg-emerald-500/[0.06] px-3 py-2 text-center text-[11px] font-medium text-emerald-200/90">
+              🟢 {activeRoom.members.length}{" "}
+              {activeRoom.members.length === 1 ? "student" : "students"} locked in together ·{" "}
+              {activeRoom.members.length * activeRoom.focus_minutes} collective focus min this block
+            </div>
+          )}
 
           <div className="py-7 text-center">
             <p
@@ -643,6 +725,37 @@ export default function StudyRoomsPanel({
               Synced to the room host&apos;s timer — stay locked in together!
             </p>
           )}
+
+          {/* Room Vibe Soundscape Quick-Strip (local audio, zero DB writes) */}
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-1.5 border-t border-white/[0.06] pt-3">
+            <span className="mr-1 text-[10px] font-semibold uppercase tracking-wider text-white/40">
+              Vibe
+            </span>
+            {(
+              [
+                { id: "off", label: "Off", emoji: "🔇" },
+                { id: "rain", label: "Rain", emoji: "🌧️" },
+                { id: "lofi", label: "Lo-Fi", emoji: "🎹" },
+                { id: "brown", label: "Brown", emoji: "🌊" },
+                { id: "library", label: "Library", emoji: "📚" },
+                { id: "fireplace", label: "Cozy", emoji: "🔥" },
+              ] as Array<{ id: SoundscapeMode; label: string; emoji: string }>
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => handleSelectRoomVibe(opt.id)}
+                className={`inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition ${
+                  roomVibe === opt.id
+                    ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-200"
+                    : "border-white/10 bg-[#09090b] text-white/55 hover:border-white/25 hover:text-white/85"
+                }`}
+              >
+                <span>{opt.emoji}</span>
+                <span>{opt.label}</span>
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* MY CURRENT SUBJECT */}

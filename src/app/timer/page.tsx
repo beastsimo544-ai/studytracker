@@ -39,6 +39,8 @@ import {
   computeSessionFocusScore,
   evaluateBreakSwitch,
 } from "@/lib/focus-score";
+import { evaluateAchievements } from "@/lib/achievements";
+import { findNextNameplateUnlock } from "@/lib/nameplate-effects";
 import {
   evaluateChampionQuoteEligibility,
   parseDailyChampionQuote,
@@ -670,6 +672,7 @@ export default function TimerPage() {
   const plannedBreaksCountRef = useRef(0);
   const [deepFocusEnabled, setDeepFocusEnabled] = useState(false);
   const [flipToFocusEnabled, setFlipToFocusEnabled] = useState(false);
+  const [canUseFlipToFocus, setCanUseFlipToFocus] = useState(false);
   const widgetActionHandledRef = useRef(false);
   const flipActionsRef = useRef<{
     isRunning: boolean;
@@ -2773,9 +2776,34 @@ export default function TimerPage() {
   useEffect(() => {
     if (!hasHydrated) return;
     const enabled = loadFlipToFocusEnabled();
-    const timer = window.setTimeout(() => setFlipToFocusEnabled(enabled), 0);
+    const supported =
+      isAndroidNative() ||
+      (typeof window !== "undefined" &&
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(pointer: coarse)").matches);
+    const timer = window.setTimeout(() => {
+      setCanUseFlipToFocus(supported);
+      setFlipToFocusEnabled(supported && enabled);
+    }, 0);
     return () => window.clearTimeout(timer);
   }, [hasHydrated]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleExtPauseWebTimer = (event: MessageEvent) => {
+      if (event.source !== window || event.origin !== window.location.origin) {
+        return;
+      }
+      const data = event.data as { type?: string } | undefined;
+      if (data?.type === "STUDYTRACKER_EXT_PAUSE_WEB_TIMER") {
+        if (flipActionsRef.current.isRunning) {
+          flipActionsRef.current.pauseTimer();
+        }
+      }
+    };
+    window.addEventListener("message", handleExtPauseWebTimer);
+    return () => window.removeEventListener("message", handleExtPauseWebTimer);
+  }, []);
 
   useEffect(() => {
     if (!hasHydrated || !flipToFocusEnabled) return;
@@ -2817,11 +2845,13 @@ export default function TimerPage() {
   useEffect(() => {
     if (!hasHydrated || !isAndroidNative()) return;
     const onBreak = activeBreakStartedAtMs !== null || pomodoroPhase === "break";
+    const runningNow = isRunning && !onBreak;
     void syncAndroidWidgetData({
       todaySeconds: todayPriorSeconds + (onBreak ? 0 : seconds),
       goalSeconds: Math.max(60, dailyGoalMinutes * 60),
-      timerRunning: isRunning && !onBreak,
+      timerRunning: runningNow,
       timerSubject: selectedSubject || "Study",
+      timerBaseMs: runningNow ? Date.now() - Math.max(0, seconds) * 1000 : 0,
     });
   }, [hasHydrated, isRunning, activeBreakStartedAtMs, pomodoroPhase, selectedSubject]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -4174,6 +4204,13 @@ export default function TimerPage() {
         goalPercentAfter: report?.goalPercentAfter ?? goalPctAfter,
       });
 
+      const nextNameplateHint = findNextNameplateUnlock(
+        evaluateAchievements([
+          ...cachedForPauses,
+          { duration: finalSeconds, created_at: reportCreatedAtIso },
+        ])
+      );
+
       if (report) {
         const resolvedGoalMinutes = Math.max(
           1,
@@ -4187,6 +4224,8 @@ export default function TimerPage() {
         );
         setSessionReport({
           ...report,
+          blockDurationsSeconds: effectiveSessionBlocks,
+          nextNameplateHint,
           sessionId: insertedSessionId,
           personalRecords: records,
         });
@@ -4233,6 +4272,8 @@ export default function TimerPage() {
             completedAtIso: reportCreatedAtIso,
             dayFirstStartIso: offlineDayRange?.startIso ?? sessionStartedAtIso,
             dayLastFinishIso: offlineDayRange?.endIso ?? reportCreatedAtIso,
+            blockDurationsSeconds: effectiveSessionBlocks,
+            nextNameplateHint,
             sessionsTodayCount: 1,
             todayStudySeconds: todayPriorSeconds + todaySliceSeconds,
             beforeSessionStudySeconds: todayPriorSeconds,
@@ -5165,6 +5206,8 @@ export default function TimerPage() {
     earlySwitches: earlySwitchesCount,
     plannedBreaks: plannedBreaksCount,
   });
+  const isDeepFlowActive =
+    isRunning && !isBreakPhase && liveFocusSummary.currentZone === "deep_flow";
 
   const resetConfirmModal = isResetConfirmOpen ? (
     <div
@@ -5713,31 +5756,33 @@ export default function TimerPage() {
               onTakeBreak={() => startTrackedBreak()}
               onToggleDeepFocus={toggleDeepFocus}
             />
-            <div className="mt-2 flex justify-center">
-              <button
-                type="button"
-                aria-pressed={flipToFocusEnabled}
-                onClick={() => {
-                  const next = !flipToFocusEnabled;
-                  saveFlipToFocusEnabled(next);
-                  setFlipToFocusEnabled(next);
-                  toast.info(
-                    next ? "📱 Flip-to-Focus enabled" : "Flip-to-Focus disabled",
-                    next
-                      ? "Place your phone face-down to auto-start studying."
-                      : "Sensor listener stopped."
-                  );
-                }}
-                className={`inline-flex h-7 items-center gap-1.5 rounded-full border px-3 text-[11px] font-medium transition ${
-                  flipToFocusEnabled
-                    ? "border-emerald-400/45 bg-emerald-500/15 text-emerald-200"
-                    : "border-white/10 bg-white/[0.03] text-white/55 hover:border-white/25 hover:text-white/85"
-                }`}
-              >
-                <span aria-hidden="true">📱</span>
-                <span>Flip-to-Focus: {flipToFocusEnabled ? "On" : "Off"}</span>
-              </button>
-            </div>
+            {canUseFlipToFocus && (
+              <div className="mt-2 flex justify-center">
+                <button
+                  type="button"
+                  aria-pressed={flipToFocusEnabled}
+                  onClick={() => {
+                    const next = !flipToFocusEnabled;
+                    saveFlipToFocusEnabled(next);
+                    setFlipToFocusEnabled(next);
+                    toast.info(
+                      next ? "📱 Flip-to-Focus enabled" : "Flip-to-Focus disabled",
+                      next
+                        ? "Place your phone face-down to auto-start studying."
+                        : "Sensor listener stopped."
+                    );
+                  }}
+                  className={`inline-flex h-7 items-center gap-1.5 rounded-full border px-3 text-[11px] font-medium transition ${
+                    flipToFocusEnabled
+                      ? "border-emerald-400/45 bg-emerald-500/15 text-emerald-200"
+                      : "border-white/10 bg-white/[0.03] text-white/55 hover:border-white/25 hover:text-white/85"
+                  }`}
+                >
+                  <span aria-hidden="true">📱</span>
+                  <span>Flip-to-Focus: {flipToFocusEnabled ? "On" : "Off"}</span>
+                </button>
+              </div>
+            )}
           </>
           )}
         </div>
@@ -6026,7 +6071,21 @@ export default function TimerPage() {
       )}
 
       {/* Main Timer Card (Fits cleanly on 1 mobile screen without scrolling) */}
-      <div className="mt-2.5 rounded-2xl border border-white/[0.06] bg-gradient-to-b from-[#131317] to-[#0e0e11] p-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] sm:mt-6 sm:rounded-3xl sm:border-white/[0.08] sm:bg-[#111113] sm:bg-none sm:p-8 sm:shadow-none">
+      <div
+        className={`mt-2.5 rounded-2xl border bg-gradient-to-b from-[#131317] to-[#0e0e11] p-3.5 transition-all duration-500 sm:mt-6 sm:rounded-3xl sm:bg-[#111113] sm:bg-none sm:p-8 ${
+          isDeepFlowActive
+            ? "border-emerald-400/55 ring-1 ring-emerald-400/30 shadow-[0_0_40px_-10px_rgba(16,185,129,0.45)]"
+            : "border-white/[0.06] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] sm:border-white/[0.08] sm:shadow-none"
+        }`}
+      >
+        {isDeepFlowActive && (
+          <div className="mb-3 flex justify-center">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/45 bg-emerald-500/15 px-3 py-0.5 text-[10px] font-bold tracking-wider text-emerald-200 uppercase shadow-[0_0_16px_rgba(16,185,129,0.3)]">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-300 animate-pulse" />
+              ⚡ 1.25× Deep Flow Active
+            </span>
+          </div>
+        )}
         {timerMode === "target" && !isOnTrackedBreak && (
           <div className="mx-auto mb-5 max-w-lg border-b border-white/[0.08] pb-4">
             <div className="flex flex-wrap items-center justify-between gap-2">

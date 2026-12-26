@@ -21,6 +21,8 @@
   let subjectEl = null;
   let zoneEl = null;
   let toggleBtn = null;
+  let drawerEl = null;
+  let drawerOpen = false;
   let tickInterval = 0;
 
   function formatMmSs(totalSeconds) {
@@ -49,6 +51,7 @@
       return {
         visible: true,
         running: true,
+        source: "ext",
         subject: extTimer.subject || "Focus",
         elapsedSeconds: Math.floor(elapsedMs / 1000),
         sessionKey: `ext_${extTimer.sessionStartedAt || extTimer.startedAt || 0}`,
@@ -58,6 +61,7 @@
       return {
         visible: true,
         running: false,
+        source: "ext",
         subject: extTimer.subject || "Paused",
         elapsedSeconds: Math.floor(Number(extTimer.accumulatedMs) / 1000),
         sessionKey: `ext_${extTimer.sessionStartedAt || 0}`,
@@ -68,12 +72,13 @@
       return {
         visible: true,
         running: true,
+        source: "local",
         subject: localTimer.subject || "Focus",
         elapsedSeconds: Math.floor(elapsedMs / 1000),
         sessionKey: `local_${localTimer.startedAt || 0}`,
       };
     }
-    return { visible: false, running: false, subject: "", elapsedSeconds: 0, sessionKey: "" };
+    return { visible: false, running: false, source: "ext", subject: "", elapsedSeconds: 0, sessionKey: "" };
   }
 
   function ensureOverlay() {
@@ -158,6 +163,42 @@
         padding: 0 2px;
       }
       .close:hover { color: #fff; }
+      .wrap {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 6px;
+      }
+      .drawer {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 8px;
+        border-radius: 999px;
+        background: rgba(9, 9, 11, 0.94);
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+        backdrop-filter: blur(10px);
+        font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      .action-btn {
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        background: rgba(255, 255, 255, 0.08);
+        color: #f4f4f5;
+        border-radius: 999px;
+        padding: 4px 10px;
+        font-size: 11px;
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .action-btn:hover { background: rgba(255, 255, 255, 0.18); }
+      .action-btn.finish {
+        border-color: rgba(52, 211, 153, 0.4);
+        background: rgba(16, 185, 129, 0.16);
+        color: #a7f3d0;
+      }
+      .action-btn.finish:hover { background: rgba(16, 185, 129, 0.28); }
     `;
 
     const pill = document.createElement("div");
@@ -186,14 +227,78 @@
       e.stopPropagation();
       const snap = getTimerSnapshot();
       try {
-        chrome.runtime.sendMessage({
-          type: snap.running ? "TIMER_PAUSE" : "TIMER_START",
-          subject: snap.subject || "Study",
-        });
+        if (snap.source === "local" && snap.running) {
+          chrome.runtime.sendMessage({ type: "PAUSE_WEB_TIMER" });
+        } else {
+          chrome.runtime.sendMessage({
+            type: snap.running ? "TIMER_PAUSE" : "TIMER_START",
+            subject: snap.subject || "Study",
+          });
+        }
       } catch {
         // Ignore invalidated context
       }
     });
+
+    const moreBtn = document.createElement("button");
+    moreBtn.type = "button";
+    moreBtn.className = "btn";
+    moreBtn.textContent = "⋯";
+    moreBtn.title = "Quick actions";
+    moreBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      drawerOpen = !drawerOpen;
+      if (drawerEl) {
+        drawerEl.style.display = drawerOpen ? "flex" : "none";
+      }
+    });
+
+    drawerEl = document.createElement("div");
+    drawerEl.className = "drawer";
+    drawerEl.style.display = "none";
+
+    const breakBtn = document.createElement("button");
+    breakBtn.type = "button";
+    breakBtn.className = "action-btn";
+    breakBtn.textContent = "☕ 5m Break";
+    breakBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const snap = getTimerSnapshot();
+      try {
+        if (snap.source === "local") {
+          chrome.runtime.sendMessage({ type: "PAUSE_WEB_TIMER" });
+        } else {
+          chrome.runtime.sendMessage({ type: "TIMER_PAUSE" });
+        }
+      } catch {
+        // Ignore invalidated context
+      }
+      drawerOpen = false;
+      drawerEl.style.display = "none";
+    });
+
+    const finishBtn = document.createElement("button");
+    finishBtn.type = "button";
+    finishBtn.className = "action-btn finish";
+    finishBtn.textContent = "✓ Finish";
+    finishBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const snap = getTimerSnapshot();
+      try {
+        if (snap.source === "local") {
+          chrome.runtime.sendMessage({ type: "OPEN_TIMER_TAB" });
+        } else {
+          chrome.runtime.sendMessage({ type: "TIMER_FINISH" });
+        }
+      } catch {
+        // Ignore invalidated context
+      }
+      drawerOpen = false;
+      drawerEl.style.display = "none";
+    });
+
+    drawerEl.appendChild(breakBtn);
+    drawerEl.appendChild(finishBtn);
 
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
@@ -202,6 +307,8 @@
     closeBtn.title = "Hide until next session";
     closeBtn.addEventListener("click", (e) => {
       e.stopPropagation();
+      drawerOpen = false;
+      if (drawerEl) drawerEl.style.display = "none";
       dismissedUntilSessionKey = getTimerSnapshot().sessionKey;
       render();
     });
@@ -210,6 +317,7 @@
     pill.appendChild(clockEl);
     pill.appendChild(meta);
     pill.appendChild(toggleBtn);
+    pill.appendChild(moreBtn);
     pill.appendChild(closeBtn);
 
     // Lightweight dragging
@@ -219,7 +327,7 @@
     let origRight = 18;
     let origBottom = 18;
     pill.addEventListener("pointerdown", (e) => {
-      if (e.target === toggleBtn || e.target === closeBtn) return;
+      if (e.target === toggleBtn || e.target === moreBtn || e.target === closeBtn) return;
       dragging = true;
       startX = e.clientX;
       startY = e.clientY;
@@ -239,8 +347,13 @@
       dragging = false;
     });
 
+    const wrap = document.createElement("div");
+    wrap.className = "wrap";
+    wrap.appendChild(drawerEl);
+    wrap.appendChild(pill);
+
     shadow.appendChild(style);
-    shadow.appendChild(pill);
+    shadow.appendChild(wrap);
     document.documentElement.appendChild(hostEl);
   }
 

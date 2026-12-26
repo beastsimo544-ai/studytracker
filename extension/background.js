@@ -2664,8 +2664,104 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       return;
     }
 
+    if (message?.type === "PAUSE_WEB_TIMER") {
+      let forwardedCount = 0;
+      try {
+        const tabs = await chrome.tabs.query({});
+        for (const tab of tabs) {
+          const url = String(tab.url || "").toLowerCase();
+          if (
+            tab.id &&
+            (url.includes("studyingtracker.com") ||
+              url.includes("studytracker-e2vs.vercel.app") ||
+              url.includes("localhost:3000"))
+          ) {
+            try {
+              await chrome.tabs.sendMessage(tab.id, { type: "ST_PAUSE_WEB_TIMER" });
+              forwardedCount += 1;
+            } catch {
+              // Tab may not have content bridge loaded
+            }
+          }
+        }
+      } catch {
+        // Ignore tab query errors
+      }
+      if (forwardedCount === 0) {
+        const store = await getStore();
+        await chrome.storage.local.set({
+          localTimer: store.localTimer ? { ...store.localTimer, active: false } : null,
+          timerStoppedLocallyAt: Date.now(),
+        });
+        const refreshed = await getStore();
+        await updateBadgeAndAlert(refreshed, null);
+      }
+      sendResponse({ ok: true, forwardedCount });
+      return;
+    }
+
     if (message?.type === "TIMER_FINISH") {
       const result = await finishExtTimer();
+      sendResponse(result);
+      return;
+    }
+
+    if (message?.type === "OPEN_TIMER_TAB") {
+      try {
+        const tabs = await chrome.tabs.query({});
+        const match = tabs.find((tab) => {
+          const url = String(tab.url || "").toLowerCase();
+          return (
+            url.includes("studyingtracker.com/timer") ||
+            url.includes("studytracker-e2vs.vercel.app/timer") ||
+            url.includes("localhost:3000/timer")
+          );
+        });
+        if (match && match.id) {
+          await chrome.tabs.update(match.id, { active: true });
+          if (match.windowId) {
+            await chrome.windows.update(match.windowId, { focused: true });
+          }
+        } else {
+          const timerUrl = (CONFIG.DASHBOARD_URL || "https://studyingtracker.com/dashboard").replace(
+            /\/dashboard\/?$/,
+            "/timer"
+          );
+          await chrome.tabs.create({ url: timerUrl });
+        }
+        sendResponse({ ok: true });
+      } catch {
+        sendResponse({ ok: false });
+      }
+      return;
+    }
+
+    if (message?.type === "PIN_YOUTUBE_TIMESTAMP") {
+      const store = await getStore();
+      if (!store.auth) {
+        sendResponse({ ok: false, error: "Sign in first to pin lecture timestamps." });
+        return;
+      }
+      const subject =
+        store.extTimer?.subject || store.localTimer?.subject || "Lectures";
+      const result = await saveLinkToCourseHub(store.auth, {
+        title: message.title || "YouTube Lecture",
+        url: message.url || "",
+        subject,
+        description: `Pinned lecture timestamp at ${message.timestampLabel || "00:00"}`,
+      });
+      if (result.ok) {
+        try {
+          chrome.notifications.create(`st_yt_pin_${Date.now()}`, {
+            type: "basic",
+            iconUrl: "icon.png",
+            title: "Pinned to Course Hub",
+            message: `${message.title || "Lecture"} saved with timestamp.`,
+          });
+        } catch {
+          // Ignore notification errors
+        }
+      }
       sendResponse(result);
       return;
     }

@@ -286,6 +286,8 @@ function renderState(res) {
     allowMusicInDeepFocus,
     floatingTimerEnabled,
     autoStartStudySites,
+    customWhitelist,
+    activeDomain,
     parkedTabs,
   } = res;
 
@@ -327,6 +329,53 @@ function renderState(res) {
   if (floatingToggle) floatingToggle.checked = floatingTimerEnabled !== false;
   const autoStartToggle = document.getElementById("pref-auto-start");
   if (autoStartToggle) autoStartToggle.checked = Boolean(autoStartStudySites);
+
+  // Deep Focus custom whitelist UI
+  const wlLabel = document.getElementById("whitelist-domain-label");
+  const wlBtn = document.getElementById("whitelist-current-btn");
+  const wlChips = document.getElementById("whitelist-chips");
+  const safeList = Array.isArray(customWhitelist) ? customWhitelist : [];
+  const cleanActive = activeDomain ? String(activeDomain).toLowerCase().replace(/^www\./, "") : "";
+  if (wlLabel) wlLabel.textContent = cleanActive || "No site";
+  if (wlBtn) {
+    const already = cleanActive && safeList.includes(cleanActive);
+    wlBtn.dataset.domain = cleanActive;
+    wlBtn.dataset.list = JSON.stringify(safeList);
+    wlBtn.disabled = !cleanActive || already;
+    wlBtn.textContent = !cleanActive
+      ? "Open a website to whitelist"
+      : already
+        ? `✓ ${cleanActive} whitelisted`
+        : `+ Whitelist ${cleanActive}`;
+  }
+  if (wlChips) {
+    while (wlChips.firstChild) wlChips.removeChild(wlChips.firstChild);
+    if (safeList.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "empty-note";
+      empty.textContent = "Sites you add stay open during Deep Focus Mode.";
+      wlChips.appendChild(empty);
+    } else {
+      for (const dom of safeList) {
+        const chip = document.createElement("span");
+        chip.className = "whitelist-chip";
+        const text = document.createElement("span");
+        text.textContent = dom;
+        const rm = document.createElement("button");
+        rm.type = "button";
+        rm.textContent = "×";
+        rm.title = `Remove ${dom}`;
+        rm.addEventListener("click", async () => {
+          const next = safeList.filter((d) => d !== dom);
+          await sendMsg({ type: "SET_EXTENSION_PREFS", prefs: { customWhitelist: next } });
+          await refresh();
+        });
+        chip.appendChild(text);
+        chip.appendChild(rm);
+        wlChips.appendChild(chip);
+      }
+    }
+  }
 
   // Quick chips on Timer tab
   const ytChip = document.getElementById("chip-yt-mode");
@@ -950,6 +999,22 @@ document.getElementById("pref-auto-start").addEventListener("change", async (e) 
     type: "SET_EXTENSION_PREFS",
     prefs: { autoStartStudySites: Boolean(e.target.checked) },
   });
+});
+document.getElementById("whitelist-current-btn").addEventListener("click", async (e) => {
+  const btn = e.currentTarget;
+  const domain = btn.dataset.domain;
+  if (!domain) return;
+  let current = [];
+  try {
+    current = JSON.parse(btn.dataset.list || "[]");
+  } catch {
+    current = [];
+  }
+  if (!current.includes(domain)) {
+    const next = [...current, domain].slice(0, 40);
+    await sendMsg({ type: "SET_EXTENSION_PREFS", prefs: { customWhitelist: next } });
+    await refresh();
+  }
 });
 
 // Auth & existing Guard buttons

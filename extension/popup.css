@@ -1146,3 +1146,37 @@ body {
   font-size: 10px;
   color: #fb7185;
 }
+
+.whitelist-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+}
+
+.whitelist-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 10px;
+  font-weight: 600;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  color: #6ee7b7;
+}
+
+.whitelist-chip button {
+  border: none;
+  background: transparent;
+  color: rgba(110, 231, 183, 0.75);
+  cursor: pointer;
+  padding: 0;
+  font-size: 11px;
+  line-height: 1;
+}
+
+.whitelist-chip button:hover {
+  color: #ffffff;
+}

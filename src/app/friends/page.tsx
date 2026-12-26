@@ -733,6 +733,8 @@ export default function FriendsPage() {
   const unlockedEffectsByUserRef = useRef<Record<string, ProfileEffectId[]>>({});
   const myGroupIdsRef = useRef<Set<number>>(new Set());
   const myChallengeIdsRef = useRef<Set<number>>(new Set());
+  const [myGroupIdsKey, setMyGroupIdsKey] = useState("");
+  const [myChallengeIdsKey, setMyChallengeIdsKey] = useState("");
   const reloadDebounceRef = useRef<number | null>(null);
   const isFetchingFriendsRef = useRef(false);
   const isRefreshingLiveRef = useRef(false);
@@ -1233,9 +1235,10 @@ export default function FriendsPage() {
       visibleUserIdsRef.current = new Set(allVisibleIds);
       setVisibleUserIdsKey([...allVisibleIds].sort().join(","));
       myGroupIdsRef.current = new Set(loadedGroupIds);
-      myChallengeIdsRef.current = new Set(
-        challengeData.challenges.map((c) => c.id)
-      );
+      setMyGroupIdsKey([...loadedGroupIds].sort((a, b) => a - b).join(","));
+      const nextChallengeIds = challengeData.challenges.map((c) => c.id);
+      myChallengeIdsRef.current = new Set(nextChallengeIds);
+      setMyChallengeIdsKey([...nextChallengeIds].sort((a, b) => a - b).join(","));
 
       setChallenges(challengeData.challenges);
       setChallengeParticipants(challengeData.participants);
@@ -1320,19 +1323,6 @@ export default function FriendsPage() {
 
   useEffect(() => {
     let activeUserId: string | null = null;
-
-    const scheduleDebouncedReload = () => {
-      if (!activeUserId) return;
-      if (reloadDebounceRef.current !== null) {
-        window.clearTimeout(reloadDebounceRef.current);
-      }
-      reloadDebounceRef.current = window.setTimeout(() => {
-        reloadDebounceRef.current = null;
-        if (activeUserId && document.visibilityState !== "hidden") {
-          void loadFriendsData(activeUserId);
-        }
-      }, 1200);
-    };
 
     const init = async () => {
       const user = await getFastSessionUser();
@@ -1518,69 +1508,6 @@ export default function FriendsPage() {
     window.addEventListener("message", handleExtensionWindowMessage);
     window.addEventListener(NOW_PLAYING_UPDATED_EVENT, handleLocalNowPlayingEvent);
 
-    const channel = supabase
-      .channel(
-        `friends-live-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "study_groups" },
-        (payload) => {
-          const row = (payload.new || payload.old) as {
-            id?: number;
-            created_by?: string;
-          };
-          if (
-            (row.id !== undefined && myGroupIdsRef.current.has(row.id)) ||
-            (row.created_by && row.created_by === activeUserId)
-          ) {
-            scheduleDebouncedReload();
-          }
-        }
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "study_challenges" },
-        (payload) => {
-          const row = (payload.new || payload.old) as {
-            id?: number;
-            creator_id?: string;
-            group_id?: number | null;
-          };
-          if (
-            (row.id !== undefined && myChallengeIdsRef.current.has(row.id)) ||
-            (row.creator_id && row.creator_id === activeUserId) ||
-            (row.group_id !== undefined &&
-              row.group_id !== null &&
-              myGroupIdsRef.current.has(row.group_id))
-          ) {
-            scheduleDebouncedReload();
-          }
-        }
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "study_challenge_participants",
-        },
-        (payload) => {
-          const row = (payload.new || payload.old) as {
-            challenge_id?: number;
-            user_id?: string;
-          };
-          if (
-            (row.user_id && row.user_id === activeUserId) ||
-            (row.challenge_id !== undefined &&
-              myChallengeIdsRef.current.has(row.challenge_id))
-          ) {
-            scheduleDebouncedReload();
-          }
-        }
-      )
-      .subscribe();
-
     const handleEffectUpdated = (event: Event) => {
       const custom = event as CustomEvent<{
         preference?: ProfileEffectPreference;
@@ -1672,7 +1599,6 @@ export default function FriendsPage() {
         window.clearTimeout(reloadDebounceRef.current);
         reloadDebounceRef.current = null;
       }
-      supabase.removeChannel(channel);
       document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
       window.removeEventListener("focus", handleVisibilityOrFocus);
       window.removeEventListener("message", handleExtensionWindowMessage);
@@ -1688,6 +1614,72 @@ export default function FriendsPage() {
       );
     };
   }, [router, loadFriendsData, refreshLiveProfiles]);
+
+  // Scoped, server-filtered Realtime subscriptions for groups & challenges (zero unfiltered *)
+  useEffect(() => {
+    if (!currentUserId) return;
+    const groupIds = myGroupIdsKey.split(",").filter(Boolean);
+    const challengeIds = myChallengeIdsKey.split(",").filter(Boolean);
+
+    const scheduleReload = () => {
+      if (reloadDebounceRef.current !== null) {
+        window.clearTimeout(reloadDebounceRef.current);
+      }
+      reloadDebounceRef.current = window.setTimeout(() => {
+        reloadDebounceRef.current = null;
+        if (document.visibilityState !== "hidden") {
+          void loadFriendsData(currentUserId);
+        }
+      }, 1500);
+    };
+
+    const channel = supabase.channel(
+      `friends-social-${currentUserId.slice(0, 8)}-${Math.random().toString(36).slice(2, 6)}`
+    );
+
+    if (groupIds.length > 0 && groupIds.length <= 50) {
+      channel.on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "study_groups",
+          filter: `id=in.(${groupIds.join(",")})`,
+        },
+        scheduleReload
+      );
+    }
+
+    if (challengeIds.length > 0 && challengeIds.length <= 50) {
+      channel.on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "study_challenges",
+          filter: `id=in.(${challengeIds.join(",")})`,
+        },
+        scheduleReload
+      );
+    }
+
+    channel.on(
+      "postgres_changes",
+      {
+        event: "*",
+        schema: "public",
+        table: "study_challenge_participants",
+        filter: `user_id=eq.${currentUserId}`,
+      },
+      scheduleReload
+    );
+
+    channel.subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [currentUserId, myGroupIdsKey, myChallengeIdsKey, loadFriendsData]);
 
   // Filtered Realtime subscription ONLY for visible friend/group IDs (never unfiltered profiles)
   useEffect(() => {

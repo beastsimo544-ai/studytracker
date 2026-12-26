@@ -6,7 +6,8 @@ export type SoundscapeMode =
   | "snow"
   | "brown"
   | "library"
-  | "fireplace";
+  | "fireplace"
+  | "lofi";
 
 export const SOUNDSCAPE_OPTIONS: Array<{
   id: SoundscapeMode;
@@ -51,6 +52,12 @@ export const SOUNDSCAPE_OPTIONS: Array<{
     label: "Cozy Warmth",
     emoji: "🔥",
     hint: "Warm amber crackle",
+  },
+  {
+    id: "lofi",
+    label: "Lo-Fi Pad",
+    emoji: "🎹",
+    hint: "Warm synthesized Fmaj7 chord drone & soft tape hiss",
   },
 ];
 
@@ -101,7 +108,8 @@ export function loadSavedSoundscapeMode(): SoundscapeMode {
       raw === "snow" ||
       raw === "brown" ||
       raw === "library" ||
-      raw === "fireplace"
+      raw === "fireplace" ||
+      raw === "lofi"
     ) {
       return raw;
     }
@@ -638,6 +646,52 @@ class ProceduralSoundscapeEngine {
         freq: 0.08,
         depth: 90,
       });
+    } else if (mode === "lofi") {
+      // Warm synthesized Fmaj7 focus pad through gentle lowpass + slow LFO sweep
+      const filter = ctx.createBiquadFilter();
+      filter.type = "lowpass";
+      filter.frequency.value = 520;
+      filter.Q.value = 0.85;
+
+      const lfo = ctx.createOscillator();
+      const lfoGain = ctx.createGain();
+      lfo.frequency.value = 0.09;
+      lfoGain.gain.value = 140;
+      lfo.connect(lfoGain);
+      lfoGain.connect(filter.frequency);
+      lfo.start();
+      this.activeOscs.push(lfo);
+      this.activeNodes.push(lfoGain, filter);
+
+      const padGain = ctx.createGain();
+      padGain.gain.value = 0.14;
+      filter.connect(padGain);
+      padGain.connect(this.mixBus!);
+      this.activeNodes.push(padGain);
+
+      // Fmaj7 chord (F3, A3, C4, E4) with gentle detuning for warm analog feel
+      const voices: Array<{ freq: number; type: OscillatorType; detune: number; gain: number }> = [
+        { freq: 174.61, type: "triangle", detune: -4, gain: 0.34 },
+        { freq: 220.0, type: "sine", detune: 3, gain: 0.28 },
+        { freq: 261.63, type: "triangle", detune: -2, gain: 0.22 },
+        { freq: 329.63, type: "sine", detune: 5, gain: 0.18 },
+      ];
+      for (const v of voices) {
+        const osc = ctx.createOscillator();
+        const vg = ctx.createGain();
+        osc.type = v.type;
+        osc.frequency.value = v.freq;
+        osc.detune.value = v.detune;
+        vg.gain.value = v.gain;
+        osc.connect(vg);
+        vg.connect(filter);
+        osc.start();
+        this.activeOscs.push(osc);
+        this.activeNodes.push(vg);
+      }
+
+      // Subtle warm tape air layer underneath
+      connectLayer("pink", "lowpass", 1800, 0.5, 0.06);
     } else {
       connectLayer("crackle", "lowpass", 650, 0.7, 1.0);
     }

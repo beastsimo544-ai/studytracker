@@ -47,6 +47,7 @@ export type StudyCardData = {
   monthWrapped?: MonthlyWrappedData;
   locationSplit?: { home: number; coffee: number; library: number };
   avgFocusScore?: number | null;
+  referralCode?: string | null;
 };
 
 type CardPeriod = "week" | "today" | "month";
@@ -382,9 +383,47 @@ async function renderReceiptCanvas(
   y += isStory ? 20 : 12;
   drawDashed();
 
+  // Tilted ink stamp based on performance
+  const stampLabel =
+    typeof focusVal === "number" && focusVal >= 90
+      ? "DEEP FLOW 90%+"
+      : data.currentStreak >= 7
+        ? "STREAK ON FIRE"
+        : "LOCKED IN";
+  const stampColor =
+    typeof focusVal === "number" && focusVal >= 90
+      ? "rgba(5, 150, 105, 0.72)"
+      : data.currentStreak >= 7
+        ? "rgba(217, 119, 6, 0.72)"
+        : "rgba(37, 99, 235, 0.65)";
+
+  ctx.save();
+  ctx.translate(
+    padX + contentW - (isStory ? 175 : 130),
+    y + (isStory ? 18 : 10)
+  );
+  ctx.rotate(-0.14);
+  ctx.strokeStyle = stampColor;
+  ctx.fillStyle = stampColor;
+  ctx.lineWidth = isStory ? 4 : 3;
+  const sw = isStory ? 270 : 210;
+  const sh = isStory ? 66 : 48;
+  ctx.strokeRect(-sw / 2, -sh / 2, sw, sh);
+  ctx.lineWidth = isStory ? 1.5 : 1.2;
+  ctx.strokeRect(-sw / 2 + 6, -sh / 2 + 6, sw - 12, sh - 12);
+  ctx.font = `800 ${isStory ? 22 : 16}px ${fontMono}`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(stampLabel, 0, 1);
+  ctx.restore();
+  ctx.textBaseline = "alphabetic";
+
   // Bottom barcode
-  const barTop = Math.min(sheetY + sheetH - (isStory ? 200 : 140), y + 10);
-  const barH = isStory ? 92 : 64;
+  const barTop = Math.min(
+    sheetY + sheetH - (isStory ? 220 : 155),
+    y + (isStory ? 56 : 36)
+  );
+  const barH = isStory ? 84 : 58;
   ctx.fillStyle = "#18181b";
   let bx = padX + 40;
   const barEnd = padX + contentW - 40;
@@ -402,11 +441,10 @@ async function renderReceiptCanvas(
   ctx.fillStyle = "#52525b";
   ctx.font = `700 ${isStory ? 20 : 16}px ${fontMono}`;
   ctx.textAlign = "center";
-  ctx.fillText(
-    `THANK YOU FOR STAYING LOCKED IN · ${SITE_HOST.toUpperCase()}`,
-    width / 2,
-    barTop + barH + (isStory ? 44 : 30)
-  );
+  const footerLine = data.referralCode
+    ? `INVITE CODE: ${data.referralCode} · ${SITE_HOST.toUpperCase()}`
+    : `THANK YOU FOR STAYING LOCKED IN · ${SITE_HOST.toUpperCase()}`;
+  ctx.fillText(footerLine, width / 2, barTop + barH + (isStory ? 44 : 30));
 
   return canvas.toDataURL("image/png");
 }
@@ -1173,9 +1211,9 @@ export default function StudyCardModal({
             ))}
           </div>
 
-          {/* Accent Theme Swatches */}
+          {/* Accent Theme Swatches + Labeled Study Receipt Pill */}
           <div className="flex items-center gap-1.5">
-            {(Object.keys(THEMES) as CardTheme[]).map((key) => (
+            {(["emerald", "violet", "amber"] as const).map((key) => (
               <button
                 key={key}
                 type="button"
@@ -1190,6 +1228,18 @@ export default function StudyCardModal({
                 style={{ backgroundColor: THEMES[key].accent }}
               />
             ))}
+            <button
+              type="button"
+              onClick={() => setTheme("receipt")}
+              className={`ml-1 inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[11px] font-semibold transition ${
+                theme === "receipt"
+                  ? "border-white bg-[#fafaf9] text-[#18181b] shadow-sm"
+                  : "border-white/15 bg-white/[0.05] text-white/75 hover:border-white/35 hover:text-white"
+              }`}
+            >
+              <span aria-hidden="true">🧾</span>
+              <span>Receipt</span>
+            </button>
           </div>
 
           {period === "month" && data.monthWrapped && (

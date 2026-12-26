@@ -148,6 +148,7 @@ import {
   type BillingProfile,
 } from "@/lib/billing";
 import { buildGoogleCalendarExamUrl } from "@/lib/calendar-export";
+import { loadReferralSummary } from "@/lib/referrals";
 import { fetchUnlockedChallengeEffectsForUsers } from "@/lib/challenges";
 import {
   analyzeExamFocusCheck,
@@ -312,6 +313,9 @@ export default function Dashboard() {
   const [username, setUsername] = useState<string | null>(null);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [showShareCard, setShowShareCard] = useState(false);
+  const [shareReferralCode, setShareReferralCode] = useState<string | null>(
+    null
+  );
   const [shareCardPeriod, setShareCardPeriod] = useState<
     "week" | "today" | "month"
   >("week");
@@ -382,6 +386,8 @@ export default function Dashboard() {
   const [expandedSyllabusExamId, setExpandedSyllabusExamId] = useState<
     number | null
   >(null);
+  const [whatIfExamId, setWhatIfExamId] = useState<number | null>(null);
+  const [whatIfHoursPerDay, setWhatIfHoursPerDay] = useState<number>(2);
   const [newChapterTitle, setNewChapterTitle] = useState("");
   const [dueReviews, setDueReviews] = useState<ScheduledReviewItem[]>([]);
   const [insightExam, setInsightExam] = useState<ExamItem | null>(null);
@@ -1258,6 +1264,23 @@ const saveDailyGoal = useCallback(
     toast.success("Exam updated!", nextSubject ? `${nextSubject} · ${nextDate}` : nextDate);
     refreshSchedules();
   };
+
+  useEffect(() => {
+    if (!showShareCard || shareReferralCode || !currentUserId) return;
+    let active = true;
+    void loadReferralSummary()
+      .then((res) => {
+        if (active && res.data?.referral_code) {
+          setShareReferralCode(res.data.referral_code);
+        }
+      })
+      .catch(() => {
+        // Non-blocking
+      });
+    return () => {
+      active = false;
+    };
+  }, [showShareCard, shareReferralCode, currentUserId]);
 
   const handleDeleteExam = async (examId: number) => {
     if (!currentUserId) return;
@@ -2231,14 +2254,46 @@ const saveDailyGoal = useCallback(
       currentUserId,
       exams.map((ex) => ({ id: ex.id, subject: ex.subject || "" }))
     );
+    const todayPlanByExamId = new Map(
+      examDailyPlan.todayItems.map((item) => [item.exam.id, item])
+    );
     const plan = computeSmartReminderPlan({
-      exams: exams.map((ex) => ({
-        title: ex.title,
-        subject: ex.subject || ex.title,
-        daysLeft: getExamDaysRemaining(ex.exam_date),
-        behindPace:
-          getExamDaysRemaining(ex.exam_date) >= 0 && (ex.target_hours ?? 0) > 0,
-      })),
+      exams: exams.map((ex) => {
+        const daysLeft = getExamDaysRemaining(ex.exam_date);
+        const targetHours = ex.target_hours ?? 0;
+        const planItem = todayPlanByExamId.get(ex.id);
+        const subjectKey = ex.subject || ex.title;
+        const studiedHours = subjectTotals[subjectKey]
+          ? subjectTotals[subjectKey] / 3600
+          : 0;
+        const remainingHours = Math.max(0, targetHours - studiedHours);
+        const requiredPerDay =
+          daysLeft > 0 ? remainingHours / daysLeft : remainingHours;
+        const currentPace = recent7DaySubjectPaceHours[subjectKey] ?? 0;
+        const remainingMinutesToday = planItem
+          ? Math.max(
+              0,
+              Math.round(
+                planItem.todayTargetMinutes - planItem.loggedTodaySeconds / 60
+              )
+            )
+          : undefined;
+        const behindPace =
+          daysLeft >= 0 &&
+          targetHours > 0 &&
+          remainingHours > 0.25 &&
+          (planItem
+            ? (remainingMinutesToday ?? 0) >= 15
+            : requiredPerDay > currentPace + 0.15);
+
+        return {
+          title: ex.title,
+          subject: subjectKey,
+          daysLeft,
+          behindPace,
+          remainingMinutesToday,
+        };
+      }),
       todayStudySeconds: todaySeconds,
       currentStreak,
     });
@@ -2250,6 +2305,9 @@ const saveDailyGoal = useCallback(
     dailyGoalMinutes,
     currentStreak,
     exams,
+    examDailyPlan,
+    subjectTotals,
+    recent7DaySubjectPaceHours,
   ]);
 
   const priorityAdvice = useMemo(() => {
@@ -4472,17 +4530,99 @@ const saveDailyGoal = useCallback(
                               recent7DayPaceHoursPerDay:
                                 subjectPace > 0 ? subjectPace : fallbackPaceHours,
                             });
+                            const remainingHours = Math.max(
+                              0,
+                              targetHours - loggedHours
+                            );
+                            const isWhatIfOpen = whatIfExamId === exam.id;
+                            const projDays =
+                              whatIfHoursPerDay > 0
+                                ? Math.ceil(remainingHours / whatIfHoursPerDay)
+                                : 0;
+                            const projDiff = daysLeft - projDays;
                             return (
-                              <div className="mt-2 flex items-center justify-between gap-2 text-[10px]">
-                                <span
-                                  className={`shrink-0 whitespace-nowrap rounded-full border px-2.5 py-0.5 font-semibold ${forecast.toneClass}`}
-                                >
-                                  {forecast.badgeLabel}
-                                </span>
-                                <span className="min-w-0 flex-1 truncate text-right text-[11px] text-white/55">
-                                  {forecast.detailLabel}
-                                </span>
-                              </div>
+                              <>
+                                <div className="mt-2 flex items-center justify-between gap-2 text-[10px]">
+                                  <span
+                                    className={`shrink-0 whitespace-nowrap rounded-full border px-2.5 py-0.5 font-semibold ${forecast.toneClass}`}
+                                  >
+                                    {forecast.badgeLabel}
+                                  </span>
+                                  <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5">
+                                    <span className="truncate text-right text-[11px] text-white/55">
+                                      {forecast.detailLabel}
+                                    </span>
+                                    {remainingHours > 0 && daysLeft > 0 && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          triggerHaptic("light");
+                                          if (isWhatIfOpen) {
+                                            setWhatIfExamId(null);
+                                          } else {
+                                            const basePace = Math.max(
+                                              0.5,
+                                              Math.min(
+                                                6,
+                                                Math.round(
+                                                  (remainingHours /
+                                                    Math.max(1, daysLeft)) *
+                                                    2
+                                                ) / 2
+                                              )
+                                            );
+                                            setWhatIfHoursPerDay(basePace);
+                                            setWhatIfExamId(exam.id);
+                                          }
+                                        }}
+                                        className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-medium transition ${
+                                          isWhatIfOpen
+                                            ? "border-sky-400/50 bg-sky-500/20 text-sky-200"
+                                            : "border-white/12 bg-white/[0.04] text-white/60 hover:border-white/25 hover:text-white"
+                                        }`}
+                                      >
+                                        🎛️ What-If
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                                {isWhatIfOpen && remainingHours > 0 && (
+                                  <div className="mt-2 rounded-xl border border-sky-400/25 bg-sky-500/[0.06] px-2.5 py-2">
+                                    <div className="flex items-center justify-between gap-2 text-[10px]">
+                                      <span className="font-semibold text-sky-200">
+                                        Study {whatIfHoursPerDay.toFixed(1)}h / day
+                                      </span>
+                                      <span
+                                        className={`font-medium tabular-nums ${
+                                          projDiff >= 0
+                                            ? "text-emerald-300"
+                                            : "text-amber-300"
+                                        }`}
+                                      >
+                                        {projDays <= 0
+                                          ? "Already done!"
+                                          : projDiff >= 0
+                                            ? `Finishes in ${projDays}d (${projDiff}d early)`
+                                            : `Finishes in ${projDays}d (${Math.abs(projDiff)}d past exam)`}
+                                      </span>
+                                    </div>
+                                    <input
+                                      type="range"
+                                      min={0.5}
+                                      max={6}
+                                      step={0.5}
+                                      value={whatIfHoursPerDay}
+                                      onChange={(e) =>
+                                        setWhatIfHoursPerDay(
+                                          Number(e.target.value)
+                                        )
+                                      }
+                                      aria-label={`What-if daily hours for ${exam.title}`}
+                                      className="mt-1.5 h-1.5 w-full cursor-pointer accent-sky-400"
+                                    />
+                                  </div>
+                                )}
+                              </>
                             );
                           })()}
                         </div>
@@ -4626,14 +4766,75 @@ const saveDailyGoal = useCallback(
                             )}
                           </div>
 
-                          {syllabusStats.total > 0 && (
-                            <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-white/[0.07]">
-                              <div
-                                className="h-full rounded-full bg-sky-400 transition-all"
-                                style={{ width: `${syllabusStats.percent}%` }}
-                              />
-                            </div>
-                          )}
+                          {syllabusStats.total > 0 && (() => {
+                            const hardCount = chapters.filter(
+                              (c) => c.confidence === "hard"
+                            ).length;
+                            const goodCount = chapters.filter(
+                              (c) => c.confidence === "good"
+                            ).length;
+                            const easyCount = chapters.filter(
+                              (c) => c.confidence === "easy"
+                            ).length;
+                            const ratedTotal = hardCount + goodCount + easyCount;
+                            return (
+                              <div className="mt-1.5 space-y-1">
+                                <div className="h-1 overflow-hidden rounded-full bg-white/[0.07]">
+                                  <div
+                                    className="h-full rounded-full bg-sky-400 transition-all"
+                                    style={{ width: `${syllabusStats.percent}%` }}
+                                  />
+                                </div>
+                                {ratedTotal > 0 && (
+                                  <div className="space-y-1">
+                                    <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
+                                      {hardCount > 0 && (
+                                        <div
+                                          className="h-full bg-rose-400 transition-all"
+                                          style={{
+                                            width: `${(hardCount / ratedTotal) * 100}%`,
+                                          }}
+                                        />
+                                      )}
+                                      {goodCount > 0 && (
+                                        <div
+                                          className="h-full bg-amber-400 transition-all"
+                                          style={{
+                                            width: `${(goodCount / ratedTotal) * 100}%`,
+                                          }}
+                                        />
+                                      )}
+                                      {easyCount > 0 && (
+                                        <div
+                                          className="h-full bg-emerald-400 transition-all"
+                                          style={{
+                                            width: `${(easyCount / ratedTotal) * 100}%`,
+                                          }}
+                                        />
+                                      )}
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-2 text-[9px] text-white/50 tabular-nums">
+                                      {hardCount > 0 && (
+                                        <span className="text-rose-300">
+                                          😰 {hardCount} hard
+                                        </span>
+                                      )}
+                                      {goodCount > 0 && (
+                                        <span className="text-amber-300">
+                                          🙂 {goodCount} ok
+                                        </span>
+                                      )}
+                                      {easyCount > 0 && (
+                                        <span className="text-emerald-300">
+                                          😎 {easyCount} ready
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
 
                           {isExpanded && (
                             <div className="mt-2 space-y-1.5 rounded-lg border border-white/[0.07] bg-[#111113] p-2.5">
@@ -5586,6 +5787,7 @@ const saveDailyGoal = useCallback(
               return split;
             })(),
             avgFocusScore: monthWrapped?.avgFocusScore ?? null,
+            referralCode: shareReferralCode,
           }}
         />
       )}

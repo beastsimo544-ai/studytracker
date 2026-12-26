@@ -212,3 +212,111 @@ export function removeWeeklyDuel(userId: string, duelId: string): WeeklyDuel[] {
   saveWeeklyDuels(userId, next);
   return next;
 }
+
+export type DuelRivalryRecord = {
+  wins: number;
+  losses: number;
+  ties: number;
+  lastWeekKey: string;
+};
+
+export type DuelRivalryMap = Record<string, DuelRivalryRecord>;
+
+const RIVALRY_STORAGE_PREFIX = "studytracker_duel_rivalry_v1_";
+
+export function loadDuelRivalryRecords(userId: string): DuelRivalryMap {
+  if (typeof window === "undefined" || !userId) return {};
+  try {
+    const raw = window.localStorage.getItem(`${RIVALRY_STORAGE_PREFIX}${userId}`);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    return parsed as DuelRivalryMap;
+  } catch {
+    return {};
+  }
+}
+
+export function saveDuelRivalryRecords(
+  userId: string,
+  records: DuelRivalryMap
+): void {
+  if (typeof window === "undefined" || !userId) return;
+  try {
+    window.localStorage.setItem(
+      `${RIVALRY_STORAGE_PREFIX}${userId}`,
+      JSON.stringify(records)
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function archiveExpiredDuelsPure(
+  duels: WeeklyDuel[],
+  records: DuelRivalryMap,
+  sessionsByUser: Record<string, Array<{ duration: number; created_at: string }>>,
+  currentUserId: string,
+  now = new Date()
+): { duels: WeeklyDuel[]; records: DuelRivalryMap; archivedCount: number } {
+  const currentBounds = getCurrentWeekBounds(now);
+  const prevWeekRef = new Date(currentBounds.startMs - 86_400_000);
+  let archivedCount = 0;
+  const nextRecords: DuelRivalryMap = { ...records };
+
+  const nextDuels = duels.map((duel) => {
+    if (!duel.weekStartKey || duel.weekStartKey >= currentBounds.weekStartKey) {
+      return duel;
+    }
+    const ev = evaluateWeeklyDuel(
+      duel,
+      sessionsByUser[currentUserId] ?? [],
+      sessionsByUser[duel.opponentId] ?? [],
+      prevWeekRef
+    );
+    const existing = nextRecords[duel.opponentId] ?? {
+      wins: 0,
+      losses: 0,
+      ties: 0,
+      lastWeekKey: "",
+    };
+    if (existing.lastWeekKey !== duel.weekStartKey) {
+      if (ev.myValue > 0 || ev.opponentValue > 0) {
+        nextRecords[duel.opponentId] = {
+          wins: existing.wins + (ev.leader === "self" ? 1 : 0),
+          losses: existing.losses + (ev.leader === "opponent" ? 1 : 0),
+          ties: existing.ties + (ev.leader === "tie" ? 1 : 0),
+          lastWeekKey: duel.weekStartKey,
+        };
+        archivedCount += 1;
+      }
+    }
+    return { ...duel, weekStartKey: currentBounds.weekStartKey };
+  });
+
+  return { duels: nextDuels, records: nextRecords, archivedCount };
+}
+
+export function archiveExpiredDuels(
+  userId: string,
+  sessionsByUser: Record<string, Array<{ duration: number; created_at: string }>>,
+  now = new Date()
+): { duels: WeeklyDuel[]; records: DuelRivalryMap; archivedCount: number } {
+  const existingDuels = loadWeeklyDuels(userId);
+  const existingRecords = loadDuelRivalryRecords(userId);
+  const result = archiveExpiredDuelsPure(
+    existingDuels,
+    existingRecords,
+    sessionsByUser,
+    userId,
+    now
+  );
+  if (
+    result.archivedCount > 0 ||
+    result.duels.some((d, i) => d.weekStartKey !== existingDuels[i]?.weekStartKey)
+  ) {
+    saveWeeklyDuels(userId, result.duels);
+    saveDuelRivalryRecords(userId, result.records);
+  }
+  return result;
+}

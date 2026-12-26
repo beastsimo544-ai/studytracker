@@ -265,5 +265,20 @@
   }
 
   // Sync timer status & initial browser usage when StudyTracker opens
+  if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
+    chrome.runtime.onMessage.addListener((msg) => {
+      if (msg?.type === "ST_PAUSE_WEB_TIMER") {
+        try {
+          window.postMessage(
+            { type: "STUDYTRACKER_EXT_PAUSE_WEB_TIMER" },
+            window.location.origin
+          );
+        } catch {
+          // Ignore cross-origin post errors
+        }
+      }
+    });
+  }
+
   pushTimerStatus(readLocalTimerStatus(), () => forwardState(true));
 })();

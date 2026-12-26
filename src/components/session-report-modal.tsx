@@ -398,6 +398,95 @@ function SessionReportModalContent({
             </div>
           </div>
 
+          {/* Visual Focus Block Timeline */}
+          {(() => {
+            const blocks = (report.blockDurationsSeconds ?? []).filter(
+              (sec) => Number.isFinite(sec) && sec > 0
+            );
+            if (blocks.length === 0) return null;
+            const totalBlockSecs = blocks.reduce((sum, s) => sum + s, 0);
+            return (
+              <div className="mt-3 rounded-2xl border border-white/[0.08] bg-[#141418] p-3.5">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="font-semibold uppercase tracking-wider text-white/50">
+                    Focus Block Timeline
+                  </span>
+                  <span className="text-[10px] text-white/45 tabular-nums">
+                    {blocks.length} {blocks.length === 1 ? "block" : "blocks"} · Ultradian curve
+                  </span>
+                </div>
+                <div className="mt-2.5 flex h-3 w-full gap-1 overflow-hidden rounded-full bg-white/[0.06] p-0.5">
+                  {blocks.map((sec, idx) => {
+                    const mins = sec / 60;
+                    const widthPct =
+                      totalBlockSecs > 0
+                        ? Math.max(4, Math.round((sec / totalBlockSecs) * 100))
+                        : 100;
+                    const barClass =
+                      mins >= 60
+                        ? "bg-emerald-400"
+                        : mins >= 20
+                          ? "bg-sky-400"
+                          : "bg-amber-400";
+                    return (
+                      <div
+                        key={idx}
+                        title={`Block ${idx + 1}: ${formatReportDuration(sec)}`}
+                        className={`h-full rounded-full transition-all ${barClass}`}
+                        style={{ width: `${widthPct}%` }}
+                      />
+                    );
+                  })}
+                </div>
+                <div className="mt-2 flex flex-wrap items-center gap-3 text-[10px] text-white/45">
+                  <span className="inline-flex items-center gap-1">
+                    <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+                    &lt;20m Warm-Up
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="h-1.5 w-1.5 rounded-full bg-sky-400" />
+                    20–59m Active
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                    60m+ Deep Flow
+                  </span>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* Next Nameplate Unlock Hint */}
+          {report.nextNameplateHint && (
+            <Link
+              href="/profile?effects=nameplates"
+              className="mt-3 flex items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-[#141418] px-3.5 py-2.5 transition hover:border-white/20 hover:bg-[#19191f]"
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border text-base"
+                  style={{
+                    borderColor: `${report.nextNameplateHint.accentHex}55`,
+                    backgroundColor: `${report.nextNameplateHint.accentHex}1A`,
+                  }}
+                >
+                  {report.nextNameplateHint.icon}
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-semibold text-white">
+                    Next Nameplate: {report.nextNameplateHint.name}
+                  </p>
+                  <p className="truncate text-[10px] text-white/50">
+                    {report.nextNameplateHint.achievementTitle} · {report.nextNameplateHint.progressText}
+                  </p>
+                </div>
+              </div>
+              <span className="shrink-0 text-[11px] font-semibold text-emerald-300">
+                View →
+              </span>
+            </Link>
+          )}
+
           {/* 2-Column Bento Stats: Studied vs Distracted */}
           <div className="mt-5 grid grid-cols-2 gap-3">
             {/* Studied Card */}

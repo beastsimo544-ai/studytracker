@@ -1,8 +1,8 @@
 {
-  "version": "2.2.39",
-  "buildCode": 75,
+  "version": "2.2.40",
+  "buildCode": 76,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Focus Score breakdown popover & 35% switch penalty cap, 1v1 Weekly Study Duels, thermal Study Receipt share card, Syllabus Chapter Confidence check-ins, Monthly Duo Streak Rescue, interactive offline sync badge, Start/Pause Android widget, Flip-to-Focus mode, smart on-device exam/streak reminders, and Chrome Extension v2.2.0 (floating mini timer, Allow Music in Deep Focus, 1-click Course Hub pin, auto-start on study sites, 5-min unblock passes).",
-  "releasedAt": "2026-12-26T20:00:00Z"
+  "notes": "Study Rooms silent lounge (ephemeral reactions & Room Vibe audio), synthesized Lo-Fi Pad & Midnight Desk preset, emerald Deep Flow Aura, post-session Focus Block Timeline & Next Nameplate hint, Study Receipt ink stamp & invite code footer, Exam Confidence Meter & What-If daily pace slider, Weekly Duels auto-notify & W–L rivalry history, live ticking Android Chronometer widget, Realtime egress optimizations, and Chrome Extension v2.3.0 (floating pill quick actions, YouTube lecture timestamp pin, Deep Focus whitelist).",
+  "releasedAt": "2026-12-26T20:30:00Z"
 }

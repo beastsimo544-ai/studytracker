@@ -3,6 +3,7 @@ import {
   syncAndroidUsageToSupabase,
 } from "@/lib/android-screen-time";
 import { computeSessionFocusScore } from "@/lib/focus-score";
+import type { NextNameplateHint } from "@/lib/nameplate-effects";
 import {
   getTodayLocalDateKey,
   loadCategoryOverrides,
@@ -76,6 +77,8 @@ export type SessionReportData = {
   earlySwitches?: number;
   plannedBreaks?: number;
   weightedMinutes?: number;
+  blockDurationsSeconds?: number[];
+  nextNameplateHint?: NextNameplateHint | null;
   pauseCount?: number | null;
   avgPausesPerSession?: number | null;
   isPomodoroBreakNext: boolean;
@@ -637,6 +640,10 @@ export async function buildSessionReport({
     earlySwitches: focusScoreResult.earlySwitches,
     plannedBreaks: focusScoreResult.plannedBreaks,
     weightedMinutes: focusScoreResult.weightedMinutes,
+    blockDurationsSeconds:
+      Array.isArray(blockDurationsSeconds) && blockDurationsSeconds.length > 0
+        ? blockDurationsSeconds.filter((sec) => Number.isFinite(sec) && sec > 0)
+        : [safeDuration],
     pauseCount,
     avgPausesPerSession,
     isPomodoroBreakNext,

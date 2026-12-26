@@ -17,6 +17,10 @@ import {
   evaluateAchievements,
   type SessionForAchievements,
 } from "@/lib/achievements";
+import {
+  LIVE_PROFILE_UPDATE_EVENT,
+  type LiveProfilePatch,
+} from "@/lib/live-profile-bus";
 import { isProfileRowPro } from "@/lib/billing";
 import { isLiveBreakStatus, parseLiveBreakStatus } from "@/lib/break-tracker";
 import { CLOUD_PREFS_HYDRATED_EVENT } from "@/lib/cloud-prefs-sync";
@@ -824,68 +828,48 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
         }
       );
 
-    if (scope === "friends" && friendIdsKey.length > 0) {
-      const ids = friendIdsKey.split(",").filter(Boolean);
-      const profileSubConfig: {
-        event: "UPDATE";
-        schema: "public";
-        table: "profiles";
-        filter?: string;
-      } = {
-        event: "UPDATE",
-        schema: "public",
-        table: "profiles",
-      };
-      if (ids.length <= 50) {
-        profileSubConfig.filter = `user_id=in.(${ids.join(",")})`;
+    // Reuse NotificationProvider's single filtered `profiles` Realtime channel via client event bus
+    const handleLiveProfileBus = (event: Event) => {
+      if (scope !== "friends") return;
+      const row = (event as CustomEvent<LiveProfilePatch>).detail;
+      if (!row?.user_id || !friendIdsRef.current.has(row.user_id)) return;
+
+      let nameplateChanged = false;
+      if ("profile_effect" in row) {
+        const nextNp = resolveDisplayNameplateFromProfileEffect(
+          row.profile_effect
+        );
+        const cached = profileMetaCacheRef.current.get(row.user_id);
+        if (cached && cached.nameplateEffectId !== nextNp) {
+          profileMetaCacheRef.current.set(row.user_id, {
+            ...cached,
+            nameplateEffectId: nextNp,
+          });
+          nameplateChanged = true;
+        }
       }
 
-      channel.on("postgres_changes", profileSubConfig, (payload) => {
-        const row = payload.new as {
-          user_id?: string;
-          studying_subject?: string | null;
-          studying_started_at?: string | null;
-          profile_effect?: string | null;
-          now_playing?: unknown;
-          share_listening?: boolean | null;
-        } | null;
-        if (!row?.user_id || !friendIdsRef.current.has(row.user_id)) return;
+      const npSig =
+        row.now_playing == null ? "" : JSON.stringify(row.now_playing);
+      const shareSig = row.share_listening === false ? "0" : "1";
+      const nextSig = `${(row.studying_subject || "").trim()}::${row.studying_started_at || ""}::${shareSig}::${npSig}`;
+      const prevSig =
+        lastLiveSignatureByUserRef.current.get(row.user_id) ?? "::1::";
+      if (nextSig === prevSig && !nameplateChanged) return;
 
-        let nameplateChanged = false;
-        if ("profile_effect" in row) {
-          const nextNp = resolveDisplayNameplateFromProfileEffect(
-            row.profile_effect
-          );
-          const cached = profileMetaCacheRef.current.get(row.user_id);
-          if (cached && cached.nameplateEffectId !== nextNp) {
-            profileMetaCacheRef.current.set(row.user_id, {
-              ...cached,
-              nameplateEffectId: nextNp,
-            });
-            nameplateChanged = true;
-          }
-        }
+      if (!(row.studying_subject || "").trim() && !row.studying_started_at) {
+        lastLiveSignatureByUserRef.current.delete(row.user_id);
+      } else {
+        lastLiveSignatureByUserRef.current.set(row.user_id, nextSig);
+      }
+      scheduleRealtimeRefresh();
+    };
 
-        const npSig =
-          row.now_playing == null ? "" : JSON.stringify(row.now_playing);
-        const shareSig = row.share_listening === false ? "0" : "1";
-        const nextSig = `${(row.studying_subject || "").trim()}::${row.studying_started_at || ""}::${shareSig}::${npSig}`;
-        const prevSig =
-          lastLiveSignatureByUserRef.current.get(row.user_id) ?? "::1::";
-        if (nextSig === prevSig && !nameplateChanged) return;
-
-        if (!(row.studying_subject || "").trim() && !row.studying_started_at) {
-          lastLiveSignatureByUserRef.current.delete(row.user_id);
-        } else {
-          lastLiveSignatureByUserRef.current.set(row.user_id, nextSig);
-        }
-        scheduleRealtimeRefresh();
-      });
-    }
-
+    window.addEventListener(LIVE_PROFILE_UPDATE_EVENT, handleLiveProfileBus);
     channel.subscribe();
 
     return () => {
+      window.removeEventListener(LIVE_PROFILE_UPDATE_EVENT, handleLiveProfileBus);
       if (realtimeDebounceRef.current !== null) {
         window.clearTimeout(realtimeDebounceRef.current);
         realtimeDebounceRef.current = null;

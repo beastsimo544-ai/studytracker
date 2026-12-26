@@ -1,5 +1,6 @@
 "use client";
 
+import { emitLiveProfilePatch } from "@/lib/live-profile-bus";
 import { Capacitor } from "@capacitor/core";
 import { LocalNotifications } from "@capacitor/local-notifications";
 import dynamic from "next/dynamic";
@@ -3441,7 +3442,11 @@ export default function NotificationProvider({
               studying_subject?: string | null;
               studying_started_at?: string | null;
               champion_quote?: string | null;
+              profile_effect?: string | null;
+              now_playing?: unknown;
+              share_listening?: boolean | null;
             };
+            emitLiveProfilePatch(row);
             void notifyFriendStartedStudying(row);
             void notifyFriendChampionQuote(row);
           });

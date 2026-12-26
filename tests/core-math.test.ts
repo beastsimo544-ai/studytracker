@@ -14,9 +14,12 @@ import {
   MAX_EARLY_SWITCH_PENALTY_POINTS,
 } from "../src/lib/focus-score.ts";
 import {
+  archiveExpiredDuelsPure,
   evaluateWeeklyDuel,
   getCurrentWeekBounds,
 } from "../src/lib/weekly-duels.ts";
+import { SOUNDSCAPE_PRESETS } from "../src/lib/soundscapes.ts";
+import { findNextNameplateUnlock } from "../src/lib/nameplate-effects.ts";
 import {
   computeWeeklyChartScale,
   getGoalProgressColor,
@@ -2329,4 +2332,73 @@ test("evaluateWeeklyDuel computes hours and focus score head-to-head leaders", (
   );
   assert.equal(focusDuel.leader, "opponent");
   assert.ok(focusDuel.opponentAvgFocusScore > focusDuel.myAvgFocusScore);
+});
+
+test("soundscapes include synthesized lofi pad mode and midnight-desk preset", () => {
+  const lofiOpt = SOUNDSCAPE_OPTIONS.find((opt) => opt.id === "lofi");
+  assert.ok(lofiOpt);
+  assert.equal(lofiOpt.label, "Lo-Fi Pad");
+
+  const midnightPreset = SOUNDSCAPE_PRESETS.find((p) => p.id === "midnight-desk");
+  assert.ok(midnightPreset);
+  assert.ok(midnightPreset.mix.lofi >= 0.5);
+});
+
+test("findNextNameplateUnlock returns the lowest-tier locked nameplate", () => {
+  const first = findNextNameplateUnlock([
+    { id: "iron_day_6h", title: "Iron Day", unlocked: false, progressText: "2/6h" },
+    { id: "marathon_3h", title: "Marathon", unlocked: false, progressText: "1/3h" },
+  ]);
+  assert.ok(first);
+  assert.equal(first.id, "slate_mist");
+  assert.equal(first.tier, 1);
+
+  const second = findNextNameplateUnlock([
+    { id: "iron_day_6h", title: "Iron Day", unlocked: true, progressText: "6/6h" },
+    { id: "marathon_3h", title: "Marathon", unlocked: false, progressText: "1/3h" },
+  ]);
+  assert.ok(second);
+  assert.equal(second.id, "abyssal_tide");
+  assert.equal(second.tier, 2);
+
+  const none = findNextNameplateUnlock([
+    { id: "iron_day_6h", title: "Iron Day", unlocked: true, progressText: "6/6h" },
+  ]);
+  assert.equal(none, null);
+});
+
+test("archiveExpiredDuelsPure settles last week duel into rivalry record and rolls weekStartKey forward", () => {
+  const now = new Date(2026, 11, 23, 12, 0, 0); // Wed Dec 23 -> weekStart 2026-12-21
+  const currentWeek = getCurrentWeekBounds(now).weekStartKey;
+  const lastWeekRef = new Date(2026, 11, 16, 12, 0, 0);
+  const lastWeekKey = getCurrentWeekBounds(lastWeekRef).weekStartKey;
+  const lastWeekSessionIso = lastWeekRef.toISOString();
+
+  const res = archiveExpiredDuelsPure(
+    [
+      {
+        id: "d-old",
+        opponentId: "u2",
+        metric: "hours",
+        weekStartKey: lastWeekKey,
+        createdAt: lastWeekSessionIso,
+      },
+    ],
+    {},
+    {
+      me: [{ duration: 7200, created_at: lastWeekSessionIso }],
+      u2: [{ duration: 3600, created_at: lastWeekSessionIso }],
+    },
+    "me",
+    now
+  );
+
+  assert.equal(res.archivedCount, 1);
+  assert.equal(res.duels[0].weekStartKey, currentWeek);
+  assert.deepEqual(res.records.u2, {
+    wins: 1,
+    losses: 0,
+    ties: 0,
+    lastWeekKey,
+  });
 });

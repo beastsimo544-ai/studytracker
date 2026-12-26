@@ -8,6 +8,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Build;
+import android.os.SystemClock;
+import android.view.View;
 import android.widget.RemoteViews;
 
 import java.text.SimpleDateFormat;
@@ -24,6 +26,7 @@ public class StudyTrackerWidgetProvider extends AppWidgetProvider {
     public static final String KEY_UPDATED_DATE = "updated_date_key";
     public static final String KEY_TIMER_RUNNING = "timer_running";
     public static final String KEY_TIMER_SUBJECT = "timer_subject";
+    public static final String KEY_TIMER_BASE_MS = "timer_base_ms";
     public static final String KEY_PENDING_ROUTE = "pending_route";
     public static final String EXTRA_WIDGET_ROUTE = "widget_route";
 
@@ -70,11 +73,23 @@ public class StudyTrackerWidgetProvider extends AppWidgetProvider {
         String nextExam = prefs.getString(KEY_NEXT_EXAM, "Open StudyTracker");
         boolean timerRunning = prefs.getBoolean(KEY_TIMER_RUNNING, false);
         String timerSubject = prefs.getString(KEY_TIMER_SUBJECT, "");
+        long timerBaseMs = prefs.getLong(KEY_TIMER_BASE_MS, 0L);
 
         int progressPct = (int) Math.min(100L, Math.max(0L, Math.round((todaySeconds * 100.0) / goalSeconds)));
 
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_studytracker);
         views.setTextViewText(R.id.widget_today_time, formatDuration(todaySeconds));
+        if (timerRunning && timerBaseMs > 0L) {
+            long elapsedSinceStart = Math.max(0L, System.currentTimeMillis() - timerBaseMs);
+            long chronoBase = SystemClock.elapsedRealtime() - elapsedSinceStart;
+            views.setViewVisibility(R.id.widget_today_time, View.GONE);
+            views.setViewVisibility(R.id.widget_chronometer, View.VISIBLE);
+            views.setChronometer(R.id.widget_chronometer, chronoBase, null, true);
+        } else {
+            views.setChronometer(R.id.widget_chronometer, SystemClock.elapsedRealtime(), null, false);
+            views.setViewVisibility(R.id.widget_chronometer, View.GONE);
+            views.setViewVisibility(R.id.widget_today_time, View.VISIBLE);
+        }
         views.setTextViewText(R.id.widget_goal_text, "Goal: " + formatDuration(goalSeconds));
         views.setTextViewText(R.id.widget_streak, "🔥 " + streakDays + "d streak");
         String subtitle = timerRunning

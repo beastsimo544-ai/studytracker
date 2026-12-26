@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import {
   EARLY_SWITCH_PENALTY_POINTS,
   MAX_EARLY_SWITCH_PENALTY_POINTS,
@@ -32,7 +32,7 @@ function getScoreBadgeClasses(score: number): string {
   return "border-amber-400/35 bg-amber-500/12 text-amber-200 hover:bg-amber-500/22";
 }
 
-export default function TimerFocusStrip({
+function TimerFocusStrip({
   studiedSecondsToday,
   breakSecondsToday,
   focusSummary,
@@ -126,6 +126,14 @@ export default function TimerFocusStrip({
             {hasAnyStudy ? `${focusSummary.score}%` : "—"}
           </span>
           <span className="hidden sm:inline">focus</span>
+          <span
+            aria-hidden="true"
+            className={`text-[9px] leading-none opacity-70 transition-transform ${
+              breakdownOpen ? "rotate-180" : ""
+            }`}
+          >
+            ▾
+          </span>
         </button>
       </div>
 
@@ -172,7 +180,7 @@ export default function TimerFocusStrip({
         <div
           role="dialog"
           aria-label="Focus Score breakdown"
-          className="absolute bottom-full left-0 z-40 mb-2 w-[min(320px,calc(100vw-2rem))] rounded-2xl border border-white/15 bg-[#111114]/98 p-4 text-left text-xs text-white shadow-2xl backdrop-blur-md"
+          className="absolute bottom-full left-1/2 z-40 mb-2 w-[min(320px,calc(100vw-2rem))] -translate-x-1/2 rounded-2xl border border-white/15 bg-[#111114]/98 p-4 text-left text-xs text-white shadow-2xl backdrop-blur-md sm:left-0 sm:translate-x-0"
         >
           <div className="flex items-center justify-between gap-2">
             <div>
@@ -279,3 +287,5 @@ export default function TimerFocusStrip({
     </div>
   );
 }
+
+export default memo(TimerFocusStrip);

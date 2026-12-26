@@ -125,6 +125,16 @@ public class ScreenTimePlugin extends Plugin implements SensorEventListener {
         return mode == AppOpsManager.MODE_ALLOWED;
     }
 
+    @SuppressWarnings("deprecation")
+    private static boolean isLegacyResumeEvent(int type) {
+        return type == UsageEvents.Event.MOVE_TO_FOREGROUND;
+    }
+
+    @SuppressWarnings("deprecation")
+    private static boolean isLegacyPauseEvent(int type) {
+        return type == UsageEvents.Event.MOVE_TO_BACKGROUND;
+    }
+
     private boolean isIgnoredSystemPackage(String pkgName) {
         if (pkgName == null || pkgName.isEmpty()) return true;
         if (IGNORED_PACKAGES.contains(pkgName)) return true;
@@ -441,9 +451,9 @@ public class ScreenTimePlugin extends Plugin implements SensorEventListener {
                 int type = event.getEventType();
 
                 boolean isResume = type == UsageEvents.Event.ACTIVITY_RESUMED
-                    || type == UsageEvents.Event.MOVE_TO_FOREGROUND;
+                    || (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && isLegacyResumeEvent(type));
                 boolean isPause = type == UsageEvents.Event.ACTIVITY_PAUSED
-                    || type == UsageEvents.Event.MOVE_TO_BACKGROUND
+                    || (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && isLegacyPauseEvent(type))
                     || type == UsageEvents.Event.ACTIVITY_STOPPED;
                 boolean isScreenOff = type == EVENT_SCREEN_NON_INTERACTIVE
                     || type == EVENT_KEYGUARD_SHOWN
@@ -637,6 +647,14 @@ public class ScreenTimePlugin extends Plugin implements SensorEventListener {
         String timerSubject = call.getString("timerSubject");
         if (timerSubject != null) {
             editor.putString(StudyTrackerWidgetProvider.KEY_TIMER_SUBJECT, timerSubject);
+        }
+
+        if (call.hasOption("timerBaseMs")) {
+            Double baseVal = call.getDouble("timerBaseMs");
+            editor.putLong(
+                StudyTrackerWidgetProvider.KEY_TIMER_BASE_MS,
+                baseVal != null && baseVal > 0 ? baseVal.longValue() : 0L
+            );
         }
 
         editor.apply();

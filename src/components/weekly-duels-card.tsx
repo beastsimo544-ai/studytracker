@@ -1,14 +1,17 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNotifications } from "@/components/notification-provider";
 import UserAvatar from "@/components/user-avatar";
 import { triggerHaptic } from "@/lib/haptics-audio";
 import {
+  archiveExpiredDuels,
   createWeeklyDuel,
   evaluateWeeklyDuel,
+  loadDuelRivalryRecords,
   loadWeeklyDuels,
   removeWeeklyDuel,
+  type DuelRivalryMap,
   type WeeklyDuel,
   type WeeklyDuelMetric,
 } from "@/lib/weekly-duels";
@@ -49,6 +52,10 @@ export default function WeeklyDuelsCard({
   const [duels, setDuels] = useState<WeeklyDuel[]>(() =>
     loadWeeklyDuels(currentUserId)
   );
+  const [rivalryRecords, setRivalryRecords] = useState<DuelRivalryMap>(() =>
+    loadDuelRivalryRecords(currentUserId)
+  );
+  const archivedOnceRef = useRef(false);
   const [selectedOpponentId, setSelectedOpponentId] = useState("");
   const [selectedMetric, setSelectedMetric] =
     useState<WeeklyDuelMetric>("hours");
@@ -70,6 +77,27 @@ export default function WeeklyDuelsCard({
     }
     return map;
   }, [sessions]);
+
+  useEffect(() => {
+    if (archivedOnceRef.current || !currentUserId || sessions.length === 0) return;
+    archivedOnceRef.current = true;
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (!active) return;
+      const result = archiveExpiredDuels(currentUserId, sessionsByUser);
+      if (result.archivedCount > 0) {
+        setDuels(result.duels);
+        setRivalryRecords(result.records);
+        toast.info(
+          `🏁 ${result.archivedCount} weekly ${result.archivedCount === 1 ? "duel" : "duels"} settled!`,
+          "All-time rivalry records updated for the new week."
+        );
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [currentUserId, sessions.length, sessionsByUser, toast]);
 
   const availableFriends = useMemo(() => {
     const activeSet = new Set(duels.map((d) => d.opponentId));
@@ -94,6 +122,10 @@ export default function WeeklyDuelsCard({
         ? "Most study hours this week wins!"
         : "Highest average Focus Score this week wins!"
     );
+    // Notify the opponent in the background without blocking UI
+    void onCheerNudge(targetId, oppName).catch(() => {
+      // Non-blocking notification
+    });
   };
 
   return (
@@ -150,6 +182,18 @@ export default function WeeklyDuelsCard({
                         <span className="rounded-full border border-white/10 bg-white/[0.05] px-2 py-0.5 text-[10px] font-medium text-white/70">
                           {duel.metric === "hours" ? "Hours" : "Focus Score"}
                         </span>
+                        {(() => {
+                          const rec = rivalryRecords[duel.opponentId];
+                          if (!rec || rec.wins + rec.losses + rec.ties === 0) {
+                            return null;
+                          }
+                          return (
+                            <span className="rounded-full border border-amber-400/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-200 tabular-nums">
+                              🏆 {rec.wins}–{rec.losses}
+                              {rec.ties > 0 ? `–${rec.ties}` : ""} all-time
+                            </span>
+                          );
+                        })()}
                       </p>
                       <p className="mt-0.5 text-[11px] text-white/50">
                         <span

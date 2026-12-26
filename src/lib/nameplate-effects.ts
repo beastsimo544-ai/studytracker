@@ -331,3 +331,42 @@ export function notifyNameplateEffectUpdated(
     );
   }
 }
+
+export type NextNameplateHint = {
+  id: NameplateEffectId;
+  name: string;
+  icon: string;
+  tier: number;
+  accentHex: string;
+  achievementTitle: string;
+  progressText: string;
+  themeTag: string;
+};
+
+export function findNextNameplateUnlock(
+  achievements: ReadonlyArray<{
+    id: string;
+    title: string;
+    unlocked: boolean;
+    progressText: string;
+  }>
+): NextNameplateHint | null {
+  const byId = new Map(achievements.map((a) => [a.id, a]));
+  const sorted = [...NAMEPLATE_EFFECTS].sort((a, b) => a.tier - b.tier);
+  for (const effect of sorted) {
+    const ach = byId.get(effect.achievementId);
+    if (ach && !ach.unlocked) {
+      return {
+        id: effect.id,
+        name: effect.name,
+        icon: effect.icon,
+        tier: effect.tier,
+        accentHex: effect.accentHex,
+        achievementTitle: ach.title,
+        progressText: ach.progressText,
+        themeTag: effect.themeTag,
+      };
+    }
+  }
+  return null;
+}

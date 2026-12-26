@@ -2,6 +2,7 @@
   const STYLE_ID = "st-yt-focus-style";
   const BANNER_ID = "st-yt-focus-home-banner";
   const PILL_ID = "st-yt-focus-pill";
+  const PIN_ID = "st-yt-pin-btn";
   let pausedForTab = false;
   let lastState = null;
 
@@ -171,6 +172,39 @@
         background: #71717a;
         box-shadow: none;
       }
+
+      #${PIN_ID} {
+        position: fixed;
+        right: 16px;
+        bottom: 52px;
+        z-index: 2147483001;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 11px;
+        border-radius: 999px;
+        background: rgba(17, 17, 19, 0.94);
+        border: 1px solid rgba(56, 189, 248, 0.45);
+        color: #e0f2fe;
+        font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        font-size: 11px;
+        font-weight: 600;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+        backdrop-filter: blur(10px);
+        cursor: pointer;
+        user-select: none;
+        transition: border-color 0.15s ease, transform 0.15s ease;
+      }
+
+      #${PIN_ID}:hover {
+        border-color: rgba(125, 211, 252, 0.9);
+        transform: translateY(-1px);
+      }
+
+      #${PIN_ID}[data-saved="1"] {
+        border-color: rgba(52, 211, 153, 0.7);
+        color: #a7f3d0;
+      }
     `;
     root.appendChild(style);
   }
@@ -238,6 +272,91 @@
       : "Click to re-enable StudyTracker YouTube Focus Mode on this tab";
   }
 
+  function isWatchPath() {
+    return window.location.pathname === "/watch";
+  }
+
+  function formatTimestamp(sec) {
+    const safe = Math.max(0, Math.floor(sec));
+    const h = Math.floor(safe / 3600);
+    const m = Math.floor((safe % 3600) / 60);
+    const s = safe % 60;
+    if (h > 0) {
+      return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+    }
+    return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  }
+
+  function buildTimestampedYoutubeUrl(rawHref, seconds) {
+    try {
+      const parsed = new URL(rawHref);
+      const safeSec = Math.max(0, Math.floor(seconds));
+      parsed.searchParams.set("t", `${safeSec}s`);
+      return parsed.toString();
+    } catch {
+      return rawHref;
+    }
+  }
+
+  function syncPinButton(shouldShow) {
+    const existing = document.getElementById(PIN_ID);
+    if (!shouldShow || !isWatchPath() || !document.body) {
+      if (existing) existing.remove();
+      return;
+    }
+    if (existing) return;
+
+    const btn = document.createElement("button");
+    btn.id = PIN_ID;
+    btn.type = "button";
+    btn.textContent = "📌 Pin Timestamp";
+    btn.title = "Save current video timestamp to StudyTracker Course Hub";
+
+    btn.addEventListener("click", () => {
+      if (!isExtensionAlive()) return;
+      const video = document.querySelector("video");
+      const currentSec = video && Number.isFinite(video.currentTime) ? Math.floor(video.currentTime) : 0;
+      const pinnedUrl = buildTimestampedYoutubeUrl(window.location.href, currentSec);
+      const rawTitle = document.title.replace(/\s*-\s*YouTube\s*$/i, "").trim();
+      const timeLabel = formatTimestamp(currentSec);
+      const title = `${rawTitle || "YouTube Lecture"} (@ ${timeLabel})`.slice(0, 120);
+
+      btn.disabled = true;
+      btn.textContent = "Saving…";
+      try {
+        chrome.runtime.sendMessage(
+          {
+            type: "PIN_YOUTUBE_TIMESTAMP",
+            title,
+            url: pinnedUrl,
+            timestampLabel: timeLabel,
+          },
+          (res) => {
+            btn.disabled = false;
+            if (chrome.runtime.lastError || !res?.ok) {
+              btn.textContent = res?.error ? "Sign in first" : "Failed · Retry";
+              window.setTimeout(() => {
+                btn.textContent = "📌 Pin Timestamp";
+              }, 2200);
+              return;
+            }
+            btn.dataset.saved = "1";
+            btn.textContent = `✓ Pinned ${timeLabel}`;
+            window.setTimeout(() => {
+              delete btn.dataset.saved;
+              btn.textContent = "📌 Pin Timestamp";
+            }, 2200);
+          }
+        );
+      } catch {
+        btn.disabled = false;
+        btn.textContent = "📌 Pin Timestamp";
+      }
+    });
+
+    document.body.appendChild(btn);
+  }
+
   function applyState(data) {
     lastState = data;
     ensureStyles();
@@ -258,6 +377,7 @@
 
     syncHomeBanner(active);
     syncPill(shouldEngage, active);
+    syncPinButton(shouldEngage);
   }
 
   function refreshFromStorage() {

@@ -55,6 +55,9 @@ type ScreenTimePluginInterface = {
     streakDays?: number;
     nextExamLabel?: string;
     updatedDateKey: string;
+    timerRunning?: boolean;
+    timerSubject?: string;
+    timerBaseMs?: number;
   }): Promise<void>;
   consumePendingWidgetRoute(): Promise<{ route?: string | null }>;
   showLiveTimerNotification(options: {
@@ -332,6 +335,7 @@ export async function syncAndroidWidgetData(payload: {
   nextExamLabel?: string;
   timerRunning?: boolean;
   timerSubject?: string | null;
+  timerBaseMs?: number;
 }): Promise<void> {
   if (!isAndroidNative()) return;
   try {
@@ -343,6 +347,7 @@ export async function syncAndroidWidgetData(payload: {
       updatedDateKey: string;
       timerRunning?: boolean;
       timerSubject?: string;
+      timerBaseMs?: number;
     } = {
       todaySeconds: Math.max(0, Math.floor(payload.todaySeconds)),
       goalSeconds: Math.max(60, Math.floor(payload.goalSeconds)),
@@ -359,6 +364,9 @@ export async function syncAndroidWidgetData(payload: {
     }
     if (typeof payload.timerSubject === "string") {
       args.timerSubject = payload.timerSubject.slice(0, 60);
+    }
+    if (typeof payload.timerBaseMs === "number") {
+      args.timerBaseMs = Math.max(0, Math.floor(payload.timerBaseMs));
     }
     await ScreenTime.updateWidgetData(args);
   } catch {
