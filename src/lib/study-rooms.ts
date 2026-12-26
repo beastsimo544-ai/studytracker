@@ -173,6 +173,150 @@ export async function joinStudyRoom(
   }
 }
 
+export async function fetchStudyRoomState(
+  roomId: string,
+  viewerId: string
+): Promise<{
+  ok: boolean;
+  room?: StudyRoomState;
+  error?: string;
+}> {
+  try {
+    const fiveMinAgoIso = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+    const [roomRes, membersRes] = await Promise.all([
+      supabase
+        .from("study_rooms")
+        .select(
+          "id, code, name, host_id, is_public, phase, focus_minutes, break_minutes, phase_started_at, phase_ends_at"
+        )
+        .eq("id", roomId)
+        .maybeSingle(),
+      supabase
+        .from("study_room_members")
+        .select("user_id, subject, joined_at, last_seen_at")
+        .eq("room_id", roomId)
+        .gte("last_seen_at", fiveMinAgoIso)
+        .order("joined_at", { ascending: true }),
+    ]);
+
+    if (roomRes.error) {
+      return { ok: false, error: roomRes.error.message };
+    }
+    if (!roomRes.data) {
+      return { ok: false, error: "Room closed." };
+    }
+
+    const memberRows = Array.isArray(membersRes.data) ? membersRes.data : [];
+    const memberIds = Array.from(
+      new Set(
+        memberRows
+          .map((m) => (m as { user_id?: string }).user_id)
+          .filter((id): id is string => Boolean(id))
+      )
+    );
+
+    const profileById = new Map<
+      string,
+      {
+        username?: string | null;
+        avatar_url?: string | null;
+        profile_effect?: string | null;
+        plan?: string | null;
+        is_comped?: boolean | null;
+        premium_expires_at?: string | null;
+      }
+    >();
+
+    if (memberIds.length > 0) {
+      const profilesRes = await supabase
+        .from("profiles")
+        .select(
+          "user_id, username, avatar_url, profile_effect, plan, is_comped, premium_expires_at"
+        )
+        .in("user_id", memberIds);
+
+      if (!profilesRes.error && Array.isArray(profilesRes.data)) {
+        for (const p of profilesRes.data as Array<{
+          user_id: string;
+          username?: string | null;
+          avatar_url?: string | null;
+          profile_effect?: string | null;
+          plan?: string | null;
+          is_comped?: boolean | null;
+          premium_expires_at?: string | null;
+        }>) {
+          profileById.set(p.user_id, p);
+        }
+      }
+    }
+
+    const room = roomRes.data as {
+      id: string;
+      code: string;
+      name: string;
+      host_id: string;
+      is_public: boolean;
+      phase: StudyRoomPhase;
+      focus_minutes: number;
+      break_minutes: number;
+      phase_started_at: string | null;
+      phase_ends_at: string | null;
+    };
+
+    const nowMs = Date.now();
+    const members: StudyRoomMember[] = memberRows.map((raw) => {
+      const m = raw as {
+        user_id: string;
+        subject: string | null;
+        joined_at: string;
+        last_seen_at: string;
+      };
+      const p = profileById.get(m.user_id);
+      const expMs = p?.premium_expires_at ? Date.parse(p.premium_expires_at) : NaN;
+      const isPro = Boolean(
+        p &&
+          (p.plan === "pro" ||
+            p.is_comped ||
+            (Number.isFinite(expMs) && expMs > nowMs))
+      );
+      const cleanName = typeof p?.username === "string" ? p.username.trim() : "";
+      return {
+        user_id: m.user_id,
+        username: cleanName || `student_${m.user_id.slice(0, 4)}`,
+        avatar_url: p?.avatar_url ?? null,
+        profile_effect: p?.profile_effect ?? null,
+        is_pro: isPro,
+        subject: m.subject ?? null,
+        joined_at: m.joined_at,
+        last_seen_at: m.last_seen_at,
+        is_host: m.user_id === room.host_id,
+        is_self: m.user_id === viewerId,
+      };
+    });
+
+    return {
+      ok: true,
+      room: {
+        id: room.id,
+        code: room.code,
+        name: room.name,
+        host_id: room.host_id,
+        is_host: room.host_id === viewerId,
+        is_public: Boolean(room.is_public),
+        phase: room.phase,
+        focus_minutes: room.focus_minutes,
+        break_minutes: room.break_minutes,
+        phase_started_at: room.phase_started_at ?? null,
+        phase_ends_at: room.phase_ends_at ?? null,
+        server_now: new Date(nowMs).toISOString(),
+        members,
+      },
+    };
+  } catch {
+    return { ok: false, error: "Network error loading room." };
+  }
+}
+
 export async function heartbeatStudyRoom(
   roomId: string,
   subject?: string | null

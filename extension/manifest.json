@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "StudyTracker — Focus Timer, Blocker & Live Music",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "Mini study timer, live toolbar badge, YouTube Study Mode, Clean Desk tab park, live friends & music status, Course Hub saver, and Pro site guard.",
   "web_accessible_resources": [
     {

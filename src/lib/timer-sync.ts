@@ -184,6 +184,11 @@ export function applyRemoteTimerStateToLocalStorage(
   return true;
 }
 
+const inFlightPullByUser = new Map<
+  string,
+  Promise<{ applied: boolean; schemaMissing?: boolean }>
+>();
+
 export async function pullCloudTimerState(userId: string): Promise<{
   applied: boolean;
   schemaMissing?: boolean;
@@ -195,77 +200,92 @@ export async function pullCloudTimerState(userId: string): Promise<{
     return { applied: false };
   }
 
-  try {
-    if (!timerSyncSchemaMissing) {
-      const fullRes = await supabase
+  const existing = inFlightPullByUser.get(userId);
+  if (existing) {
+    return existing;
+  }
+
+  const promise = (async (): Promise<{
+    applied: boolean;
+    schemaMissing?: boolean;
+  }> => {
+    try {
+      if (!timerSyncSchemaMissing) {
+        const fullRes = await supabase
+          .from("profiles")
+          .select("active_timer_state, studying_subject, studying_started_at")
+          .eq("user_id", userId)
+          .maybeSingle();
+
+        if (!fullRes.error) {
+          const parsed = parseSyncedTimerState(fullRes.data?.active_timer_state);
+          if (parsed) {
+            const applied = applyRemoteTimerStateToLocalStorage(userId, parsed);
+            return { applied };
+          }
+          // Fallback if column exists but hasn't been written yet
+          const hasLocalTimer = Boolean(
+            window.localStorage.getItem("studyTimer")
+          );
+          if (!hasLocalTimer && fullRes.data) {
+            const legacy = synthesizeSyncedTimerFromLegacyLiveStatus({
+              studyingSubject: fullRes.data.studying_subject as string | null,
+              studyingStartedAtIso: fullRes.data
+                .studying_started_at as string | null,
+              nowMs: Date.now(),
+            });
+            if (legacy) {
+              return {
+                applied: applyRemoteTimerStateToLocalStorage(userId, legacy),
+              };
+            }
+          }
+          return { applied: false };
+        }
+
+        if (isMissingTimerColumnError(fullRes.error)) {
+          timerSyncSchemaMissing = true;
+        } else {
+          return { applied: false };
+        }
+      }
+
+      // Pre-migration fallback: mirror live studying status if local timer is empty
+      const hasLocalTimer = Boolean(window.localStorage.getItem("studyTimer"));
+      if (hasLocalTimer) {
+        return { applied: false, schemaMissing: true };
+      }
+
+      const legacyRes = await supabase
         .from("profiles")
-        .select("active_timer_state, studying_subject, studying_started_at")
+        .select("studying_subject, studying_started_at")
         .eq("user_id", userId)
         .maybeSingle();
 
-      if (!fullRes.error) {
-        const parsed = parseSyncedTimerState(fullRes.data?.active_timer_state);
-        if (parsed) {
-          const applied = applyRemoteTimerStateToLocalStorage(userId, parsed);
-          return { applied };
-        }
-        // Fallback if column exists but hasn't been written yet
-        const hasLocalTimer = Boolean(
-          window.localStorage.getItem("studyTimer")
-        );
-        if (!hasLocalTimer && fullRes.data) {
-          const legacy = synthesizeSyncedTimerFromLegacyLiveStatus({
-            studyingSubject: fullRes.data.studying_subject as string | null,
-            studyingStartedAtIso: fullRes.data
-              .studying_started_at as string | null,
-            nowMs: Date.now(),
-          });
-          if (legacy) {
-            return {
-              applied: applyRemoteTimerStateToLocalStorage(userId, legacy),
-            };
-          }
-        }
-        return { applied: false };
+      if (legacyRes.error || !legacyRes.data) {
+        return { applied: false, schemaMissing: true };
       }
 
-      if (isMissingTimerColumnError(fullRes.error)) {
-        timerSyncSchemaMissing = true;
-      } else {
-        return { applied: false };
+      const legacy = synthesizeSyncedTimerFromLegacyLiveStatus({
+        studyingSubject: legacyRes.data.studying_subject as string | null,
+        studyingStartedAtIso: legacyRes.data.studying_started_at as string | null,
+        nowMs: Date.now(),
+      });
+      if (!legacy) {
+        return { applied: false, schemaMissing: true };
       }
+
+      return {
+        applied: applyRemoteTimerStateToLocalStorage(userId, legacy),
+        schemaMissing: true,
+      };
+    } catch {
+      return { applied: false };
+    } finally {
+      inFlightPullByUser.delete(userId);
     }
+  })();
 
-    // Pre-migration fallback: mirror live studying status if local timer is empty
-    const hasLocalTimer = Boolean(window.localStorage.getItem("studyTimer"));
-    if (hasLocalTimer) {
-      return { applied: false, schemaMissing: true };
-    }
-
-    const legacyRes = await supabase
-      .from("profiles")
-      .select("studying_subject, studying_started_at")
-      .eq("user_id", userId)
-      .maybeSingle();
-
-    if (legacyRes.error || !legacyRes.data) {
-      return { applied: false, schemaMissing: true };
-    }
-
-    const legacy = synthesizeSyncedTimerFromLegacyLiveStatus({
-      studyingSubject: legacyRes.data.studying_subject as string | null,
-      studyingStartedAtIso: legacyRes.data.studying_started_at as string | null,
-      nowMs: Date.now(),
-    });
-    if (!legacy) {
-      return { applied: false, schemaMissing: true };
-    }
-
-    return {
-      applied: applyRemoteTimerStateToLocalStorage(userId, legacy),
-      schemaMissing: true,
-    };
-  } catch {
-    return { applied: false };
-  }
+  inFlightPullByUser.set(userId, promise);
+  return promise;
 }

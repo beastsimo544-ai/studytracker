@@ -277,7 +277,7 @@
 
   const pollId = window.setInterval(() => {
     emitSnapshot(false);
-  }, 3000);
+  }, 5000);
 
   const handleUnload = () => {
     window.clearInterval(pollId);

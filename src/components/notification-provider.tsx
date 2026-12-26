@@ -3912,7 +3912,7 @@ export default function NotificationProvider({
         latestTrack = fresh;
         void pushTrack(fresh, true);
       });
-    }, 120_000);
+    }, 210_000);
 
     return () => {
       active = false;

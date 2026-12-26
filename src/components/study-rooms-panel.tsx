@@ -12,6 +12,7 @@ import { playSubtleCue, triggerHaptic } from "@/lib/haptics-audio";
 import {
   controlStudyRoomTimer,
   createStudyRoom,
+  fetchStudyRoomState,
   heartbeatStudyRoom,
   joinStudyRoom,
   leaveStudyRoom,
@@ -118,7 +119,7 @@ export default function StudyRoomsPanel({
       if (!activeRoomIdRef.current && document.visibilityState === "visible") {
         void refreshPublicRooms();
       }
-    }, 15000);
+    }, 60000);
 
     return () => {
       active = false;
@@ -158,55 +159,103 @@ export default function StudyRoomsPanel({
 
   // Heartbeat & Realtime sync while inside a room
   useEffect(() => {
-    if (!activeRoom?.id) return;
+    if (!activeRoom?.id || !currentUserId) return;
     const roomId = activeRoom.id;
+    let isPulling = false;
+    let refreshTimer: number | null = null;
+    let cancelled = false;
 
-    const pullState = async () => {
-      const res = await heartbeatStudyRoom(roomId);
-      if (res.ok && res.room) {
-        applyRoomUpdate(res.room);
+    const sendHeartbeat = async () => {
+      if (isPulling || cancelled) return;
+      isPulling = true;
+      try {
+        const res = await heartbeatStudyRoom(roomId);
+        if (!cancelled && res.ok && res.room) {
+          applyRoomUpdate(res.room);
+        }
+      } finally {
+        isPulling = false;
       }
+    };
+
+    const refreshReadOnly = async () => {
+      if (isPulling || cancelled) return;
+      isPulling = true;
+      try {
+        const res = await fetchStudyRoomState(roomId, currentUserId);
+        if (!cancelled && res.ok && res.room) {
+          applyRoomUpdate(res.room);
+        }
+      } finally {
+        isPulling = false;
+      }
+    };
+
+    const scheduleReadOnlyRefresh = () => {
+      if (refreshTimer !== null) {
+        window.clearTimeout(refreshTimer);
+      }
+      refreshTimer = window.setTimeout(() => {
+        refreshTimer = null;
+        void refreshReadOnly();
+      }, 1500);
     };
 
     const hbInterval = window.setInterval(() => {
       if (document.visibilityState === "visible") {
-        void pullState();
+        void sendHeartbeat();
       }
-    }, 20000);
+    }, 90000);
 
     const channel = supabase
       .channel(`study-room-${roomId}`)
       .on(
         "postgres_changes",
         {
-          event: "*",
+          event: "UPDATE",
           schema: "public",
           table: "study_rooms",
           filter: `id=eq.${roomId}`,
         },
         () => {
-          void pullState();
+          scheduleReadOnlyRefresh();
         }
       )
       .on(
         "postgres_changes",
         {
-          event: "*",
+          event: "INSERT",
           schema: "public",
           table: "study_room_members",
           filter: `room_id=eq.${roomId}`,
         },
         () => {
-          void pullState();
+          scheduleReadOnlyRefresh();
+        }
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "DELETE",
+          schema: "public",
+          table: "study_room_members",
+          filter: `room_id=eq.${roomId}`,
+        },
+        () => {
+          scheduleReadOnlyRefresh();
         }
       )
       .subscribe();
 
     return () => {
+      cancelled = true;
+      if (refreshTimer !== null) {
+        window.clearTimeout(refreshTimer);
+      }
       window.clearInterval(hbInterval);
       supabase.removeChannel(channel);
     };
-  }, [activeRoom?.id, applyRoomUpdate]);
+  }, [activeRoom?.id, currentUserId, applyRoomUpdate]);
 
   const remainingSeconds = useMemo(() => {
     if (!activeRoom) return 0;

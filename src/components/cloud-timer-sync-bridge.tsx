@@ -48,6 +48,14 @@ export default function CloudTimerSyncBridge() {
   useEffect(() => {
     if (!userId) return;
 
+    let lastPullAtMs = Date.now();
+    const throttledPull = (minGapMs: number) => {
+      const now = Date.now();
+      if (minGapMs > 0 && now - lastPullAtMs < minGapMs) return;
+      lastPullAtMs = now;
+      void pullCloudTimerState(userId);
+    };
+
     void pullCloudTimerState(userId);
 
     const handleRemoteSynced = (event: Event) => {
@@ -90,18 +98,19 @@ export default function CloudTimerSyncBridge() {
 
     const handleWakeOrFocus = () => {
       if (document.visibilityState === "visible") {
-        void pullCloudTimerState(userId);
+        throttledPull(60_000);
       }
     };
     const handleOnline = () => {
-      void pullCloudTimerState(userId);
+      throttledPull(0);
     };
 
+    // Realtime handles live sync; keep a lightweight 5-min fallback poll
     const pollInterval = window.setInterval(() => {
       if (document.visibilityState === "visible") {
-        void pullCloudTimerState(userId);
+        throttledPull(60_000);
       }
-    }, 30_000);
+    }, 300_000);
 
     document.addEventListener("visibilitychange", handleWakeOrFocus);
     window.addEventListener("focus", handleWakeOrFocus);

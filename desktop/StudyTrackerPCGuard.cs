@@ -1261,16 +1261,16 @@ namespace StudyTrackerPCGuard
                 SaveState();
             }
 
-            // Poll cloud status every 15s and sync usage every 30s
+            // Poll cloud status every 3m and sync usage every 5m
             if (!string.IsNullOrEmpty(_state.AccessToken) && !_isSyncing)
             {
                 TimeSpan sincePoll = DateTime.UtcNow - _lastCloudPollTime;
                 TimeSpan sinceSync = DateTime.UtcNow - _lastSyncTime;
-                if (sinceSync.TotalSeconds >= 30)
+                if (sinceSync.TotalSeconds >= 300)
                 {
                     TriggerBackgroundCloudSync(false);
                 }
-                else if (sincePoll.TotalSeconds >= 15)
+                else if (sincePoll.TotalSeconds >= 180)
                 {
                     TriggerBackgroundCloudSync(false);
                 }

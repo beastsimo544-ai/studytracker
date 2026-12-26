@@ -42,6 +42,8 @@ const OwnerUserInsightsCard = dynamic(
   () => import("@/components/owner-user-insights-card"),
   { ssr: false }
 );
+
+let profileLiveGhostModeMissing = false;
 import { useEffectsDisabled } from "@/components/use-effects-disabled";
 import MusicNameplateEffect, {
   getMusicNameplateBorderClass,
@@ -1027,20 +1029,12 @@ function ProfilePageContent() {
     const refreshLiveProfile = async (force = false) => {
       if (refreshing) return;
       const nowMs = Date.now();
-      if (!force && nowMs - lastRefreshAt < 2000) return;
+      if (!force && nowMs - lastRefreshAt < 20000) return;
 
       refreshing = true;
       lastRefreshAt = nowMs;
       try {
-        const fullRes = await supabase
-          .from("profiles")
-          .select(
-            "studying_subject, studying_started_at, now_playing, share_listening, ghost_mode"
-          )
-          .eq("user_id", targetUserId)
-          .maybeSingle();
-
-        const res = fullRes.error
+        const res = profileLiveGhostModeMissing
           ? await supabase
               .from("profiles")
               .select(
@@ -1048,7 +1042,24 @@ function ProfilePageContent() {
               )
               .eq("user_id", targetUserId)
               .maybeSingle()
-          : fullRes;
+          : await supabase
+              .from("profiles")
+              .select(
+                "studying_subject, studying_started_at, now_playing, share_listening, ghost_mode"
+              )
+              .eq("user_id", targetUserId)
+              .maybeSingle()
+              .then(async (fullRes) => {
+                if (!fullRes.error) return fullRes;
+                profileLiveGhostModeMissing = true;
+                return supabase
+                  .from("profiles")
+                  .select(
+                    "studying_subject, studying_started_at, now_playing, share_listening"
+                  )
+                  .eq("user_id", targetUserId)
+                  .maybeSingle();
+              });
 
         if (!res.error && res.data) {
           patchLiveFields(res.data as Partial<TargetProfileRow>);
@@ -1082,7 +1093,7 @@ function ProfilePageContent() {
       if (document.visibilityState !== "hidden") {
         void refreshLiveProfile(true);
       }
-    }, 12000);
+    }, 60000);
 
     const handleVisibilityOrFocus = () => {
       if (document.visibilityState !== "hidden") {

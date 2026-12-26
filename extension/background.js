@@ -11,14 +11,78 @@ const CONFIG = self.STUDYTRACKER_CONFIG || {
 };
 
 const ALARM_NAME = "st-heartbeat";
+const ALARM_PERIOD_MINUTES = 2;
 const MAX_TICK_SECONDS = 300;
-const SYNC_INTERVAL_MS = 30 * 1000;
-const CLOUD_TIMER_CHECK_INTERVAL_MS = 15 * 1000;
+const SYNC_INTERVAL_MS = 5 * 60 * 1000;
+const CLOUD_TIMER_CHECK_INTERVAL_MS = 3 * 60 * 1000;
+const META_REFRESH_INTERVAL_MS = 10 * 60 * 1000;
 const WARNING_COOLDOWN_MS = 15 * 60 * 1000;
 const STUDY_PROMPT_COOLDOWN_MS = 30 * 60 * 1000;
 const STUDY_PROMPT_NOTIF_ID = "st-study-prompt";
 const NOW_PLAYING_STALE_MS = 5 * 60 * 1000;
 const DEFAULT_IDLE_AUTO_PAUSE_MINUTES = 10;
+
+let refreshTokenPromise = null;
+let cloudCheckInFlight = false;
+let syncTodayInFlight = false;
+let nowPlayingInFlight = false;
+let networkBackoffUntilMs = 0;
+let networkErrorStreak = 0;
+let cachedProfileSelectCols = null;
+let cachedSubjectsSelectCols = null;
+let cachedFriendsProfileSelectCols = null;
+let selectColsHydrated = false;
+let scheduledMusicSyncTimer = 0;
+
+function isInNetworkBackoff() {
+  return Date.now() < networkBackoffUntilMs;
+}
+
+function recordNetworkSuccess() {
+  networkErrorStreak = 0;
+  networkBackoffUntilMs = 0;
+}
+
+function recordNetworkFailure(status) {
+  if (status === 401 || status === 403 || status === 429 || status >= 500) {
+    networkErrorStreak = Math.min(networkErrorStreak + 1, 5);
+    const delayMs = Math.min(30_000 * Math.pow(2, networkErrorStreak - 1), 300_000);
+    networkBackoffUntilMs = Date.now() + delayMs;
+  }
+}
+
+async function hydrateCachedSelectCols() {
+  if (selectColsHydrated) return;
+  selectColsHydrated = true;
+  try {
+    const saved = await chrome.storage.local.get([
+      "cachedProfileSelectCols",
+      "cachedSubjectsSelectCols",
+      "cachedFriendsProfileSelectCols",
+    ]);
+    if (typeof saved.cachedProfileSelectCols === "string") {
+      cachedProfileSelectCols = saved.cachedProfileSelectCols;
+    }
+    if (typeof saved.cachedSubjectsSelectCols === "string") {
+      cachedSubjectsSelectCols = saved.cachedSubjectsSelectCols;
+    }
+    if (typeof saved.cachedFriendsProfileSelectCols === "string") {
+      cachedFriendsProfileSelectCols = saved.cachedFriendsProfileSelectCols;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function scheduleMusicSync(delayMs = 1500) {
+  if (scheduledMusicSyncTimer) {
+    clearTimeout(scheduledMusicSyncTimer);
+  }
+  scheduledMusicSyncTimer = setTimeout(() => {
+    scheduledMusicSyncTimer = 0;
+    void syncNowPlayingFromExtension(false);
+  }, delayMs);
+}
 
 const STUDY_PROMPT_KEYWORDS = [
   "notion.so",
@@ -705,43 +769,66 @@ async function ensureValidAccessToken(auth) {
   }
 
   if (!auth.refreshToken) return null;
+  if (isInNetworkBackoff()) return null;
 
-  const res = await fetch(
-    `${CONFIG.SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        apikey: CONFIG.SUPABASE_ANON_KEY,
-      },
-      body: JSON.stringify({ refresh_token: auth.refreshToken }),
-    }
-  );
-
-  if (!res.ok) {
-    await chrome.storage.local.remove("auth");
-    return null;
+  if (refreshTokenPromise) {
+    return refreshTokenPromise;
   }
 
-  const json = await res.json();
-  const refreshed = {
-    accessToken: json.access_token,
-    refreshToken: json.refresh_token || auth.refreshToken,
-    expiresAt: Date.now() + (Number(json.expires_in) || 3600) * 1000,
-    userId: json.user?.id || auth.userId,
-    email: json.user?.email || auth.email,
-  };
-  await chrome.storage.local.set({ auth: refreshed });
-  return refreshed;
+  refreshTokenPromise = (async () => {
+    try {
+      const res = await fetch(
+        `${CONFIG.SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            apikey: CONFIG.SUPABASE_ANON_KEY,
+          },
+          body: JSON.stringify({ refresh_token: auth.refreshToken }),
+        }
+      );
+
+      if (!res.ok) {
+        if (res.status === 400 || res.status === 401) {
+          await chrome.storage.local.remove("auth");
+          recordNetworkFailure(401);
+        } else {
+          recordNetworkFailure(res.status);
+        }
+        return null;
+      }
+
+      const json = await res.json();
+      const refreshed = {
+        accessToken: json.access_token,
+        refreshToken: json.refresh_token || auth.refreshToken,
+        expiresAt: Date.now() + (Number(json.expires_in) || 3600) * 1000,
+        userId: json.user?.id || auth.userId,
+        email: json.user?.email || auth.email,
+      };
+      await chrome.storage.local.set({ auth: refreshed });
+      recordNetworkSuccess();
+      return refreshed;
+    } catch {
+      recordNetworkFailure(503);
+      return null;
+    } finally {
+      refreshTokenPromise = null;
+    }
+  })();
+
+  return refreshTokenPromise;
 }
 
 async function fetchProfileRow(auth) {
+  await hydrateCachedSelectCols();
   const headers = {
     apikey: CONFIG.SUPABASE_ANON_KEY,
     Authorization: `Bearer ${auth.accessToken}`,
   };
   const encodedId = encodeURIComponent(auth.userId);
-  const selectAttempts = [
+  const baseAttempts = [
     "daily_goal_minutes,studying_subject,studying_started_at,plan,is_comped,premium_expires_at,share_listening,active_timer_state,study_field,deep_focus_enabled",
     "daily_goal_minutes,studying_subject,studying_started_at,plan,is_comped,premium_expires_at,share_listening,active_timer_state,study_field",
     "daily_goal_minutes,studying_subject,studying_started_at,plan,is_comped,premium_expires_at,share_listening,study_field",
@@ -750,6 +837,12 @@ async function fetchProfileRow(auth) {
     "daily_goal_minutes,studying_subject,studying_started_at",
     "daily_goal_minutes",
   ];
+  const selectAttempts = cachedProfileSelectCols
+    ? [
+        cachedProfileSelectCols,
+        ...baseAttempts.filter((c) => c !== cachedProfileSelectCols),
+      ]
+    : baseAttempts;
 
   for (const cols of selectAttempts) {
     const res = await fetch(
@@ -757,11 +850,21 @@ async function fetchProfileRow(auth) {
       { headers }
     );
     if (res.ok) {
+      if (cachedProfileSelectCols !== cols) {
+        cachedProfileSelectCols = cols;
+        void chrome.storage.local.set({ cachedProfileSelectCols: cols });
+      }
+      recordNetworkSuccess();
       const rows = await res.json().catch(() => []);
       return Array.isArray(rows) && rows[0] ? rows[0] : null;
     }
     if (res.status !== 400) {
+      recordNetworkFailure(res.status);
       return null;
+    }
+    if (cols === cachedProfileSelectCols) {
+      cachedProfileSelectCols = null;
+      void chrome.storage.local.remove("cachedProfileSelectCols");
     }
   }
   return null;
@@ -769,22 +872,44 @@ async function fetchProfileRow(auth) {
 
 async function fetchUserSubjects(auth) {
   if (!auth) return [];
+  await hydrateCachedSelectCols();
   const headers = {
     apikey: CONFIG.SUPABASE_ANON_KEY,
     Authorization: `Bearer ${auth.accessToken}`,
   };
   const encodedId = encodeURIComponent(auth.userId);
-  let res = await fetch(
-    `${CONFIG.SUPABASE_URL}/rest/v1/subjects?select=name,color&user_id=eq.${encodedId}&order=created_at.asc`,
-    { headers }
-  );
-  if (!res.ok && res.status === 400) {
+  const baseAttempts = ["name,color", "name"];
+  const attempts = cachedSubjectsSelectCols
+    ? [
+        cachedSubjectsSelectCols,
+        ...baseAttempts.filter((c) => c !== cachedSubjectsSelectCols),
+      ]
+    : baseAttempts;
+
+  let res = null;
+  for (const cols of attempts) {
     res = await fetch(
-      `${CONFIG.SUPABASE_URL}/rest/v1/subjects?select=name&user_id=eq.${encodedId}&order=created_at.asc`,
+      `${CONFIG.SUPABASE_URL}/rest/v1/subjects?select=${cols}&user_id=eq.${encodedId}&order=created_at.asc`,
       { headers }
     );
+    if (res.ok) {
+      if (cachedSubjectsSelectCols !== cols) {
+        cachedSubjectsSelectCols = cols;
+        void chrome.storage.local.set({ cachedSubjectsSelectCols: cols });
+      }
+      recordNetworkSuccess();
+      break;
+    }
+    if (res.status !== 400) {
+      recordNetworkFailure(res.status);
+      return null;
+    }
+    if (cols === cachedSubjectsSelectCols) {
+      cachedSubjectsSelectCols = null;
+      void chrome.storage.local.remove("cachedSubjectsSelectCols");
+    }
   }
-  if (!res.ok) return null;
+  if (!res || !res.ok) return null;
   const rows = await res.json().catch(() => []);
   return Array.isArray(rows)
     ? rows.filter((r) => r && typeof r.name === "string" && r.name.trim())
@@ -1250,13 +1375,20 @@ async function fetchLiveFriends(authInput) {
     );
     if (friendIds.length === 0) return { ok: true, friends: [] };
 
+    await hydrateCachedSelectCols();
     const inList = friendIds.map((id) => encodeURIComponent(id)).join(",");
-    const profileColsAttempts = [
+    const baseProfileColsAttempts = [
       "user_id,username,avatar_url,studying_subject,studying_started_at,now_playing,share_listening,privacy_prefs,plan,is_comped,premium_expires_at",
       "user_id,username,avatar_url,studying_subject,studying_started_at,now_playing,share_listening,plan,is_comped,premium_expires_at",
       "user_id,username,studying_subject,studying_started_at,now_playing,share_listening,plan,is_comped,premium_expires_at",
       "user_id,username,studying_subject,studying_started_at",
     ];
+    const profileColsAttempts = cachedFriendsProfileSelectCols
+      ? [
+          cachedFriendsProfileSelectCols,
+          ...baseProfileColsAttempts.filter((c) => c !== cachedFriendsProfileSelectCols),
+        ]
+      : baseProfileColsAttempts;
     let profileRows = [];
     for (const cols of profileColsAttempts) {
       const pRes = await fetch(
@@ -1264,10 +1396,18 @@ async function fetchLiveFriends(authInput) {
         { headers }
       );
       if (pRes.ok) {
+        if (cachedFriendsProfileSelectCols !== cols) {
+          cachedFriendsProfileSelectCols = cols;
+          void chrome.storage.local.set({ cachedFriendsProfileSelectCols: cols });
+        }
         profileRows = await pRes.json().catch(() => []);
         break;
       }
       if (pRes.status !== 400) break;
+      if (cols === cachedFriendsProfileSelectCols) {
+        cachedFriendsProfileSelectCols = null;
+        void chrome.storage.local.remove("cachedFriendsProfileSelectCols");
+      }
     }
 
     const now = Date.now();
@@ -1400,7 +1540,7 @@ async function maybePromptStudySite(url) {
 }
 
 const VALID_MUSIC_SOURCES = new Set(["spotify", "youtube_music", "soundcloud"]);
-const MUSIC_HEARTBEAT_MS = 2 * 60 * 1000;
+const MUSIC_HEARTBEAT_MS = 210 * 1000;
 const MUSIC_TAB_STALE_MS = 3 * 60 * 1000;
 
 function detectMusicSourceFromUrl(url) {
@@ -1609,12 +1749,14 @@ async function syncNowPlayingFromExtension(force = false) {
 
   if (!shouldPush) return;
   if (!force && nextSig === "" && prevSync.sig === "") return;
+  if (nowPlayingInFlight || (!force && isInNetworkBackoff())) return;
 
-  const auth = await ensureValidAccessToken(store.auth);
-  if (!auth) return;
-
-  const encodedId = encodeURIComponent(auth.userId);
+  nowPlayingInFlight = true;
   try {
+    const auth = await ensureValidAccessToken(store.auth);
+    if (!auth) return;
+
+    const encodedId = encodeURIComponent(auth.userId);
     const res = await fetch(
       `${CONFIG.SUPABASE_URL}/rest/v1/profiles?user_id=eq.${encodedId}`,
       {
@@ -1629,11 +1771,13 @@ async function syncNowPlayingFromExtension(force = false) {
     );
 
     if (res.ok) {
+      recordNetworkSuccess();
       await chrome.storage.local.set({
         lastNowPlayingSync: { sig: nextSig, syncedAt: now },
         lastNowPlayingError: "",
       });
     } else {
+      recordNetworkFailure(res.status);
       const errText = await res.text().catch(() => "");
       await chrome.storage.local.set({
         lastNowPlayingError: errText
@@ -1642,9 +1786,12 @@ async function syncNowPlayingFromExtension(force = false) {
       });
     }
   } catch {
+    recordNetworkFailure(503);
     await chrome.storage.local.set({
       lastNowPlayingError: "Network error syncing music status.",
     });
+  } finally {
+    nowPlayingInFlight = false;
   }
 }
 
@@ -1841,6 +1988,8 @@ function applyProfileToCloudTimer(store, profileRow, now = Date.now()) {
 }
 
 async function checkCloudTimerStatus(force = false) {
+  if (cloudCheckInFlight) return false;
+  if (!force && isInNetworkBackoff()) return false;
   const store = await getStore();
   if (!store.auth) return false;
 
@@ -1852,10 +2001,11 @@ async function checkCloudTimerStatus(force = false) {
     return false;
   }
 
-  const auth = await ensureValidAccessToken(store.auth);
-  if (!auth) return false;
-
+  cloudCheckInFlight = true;
   try {
+    const auth = await ensureValidAccessToken(store.auth);
+    if (!auth) return false;
+
     const profileRow = await fetchProfileRow(auth);
     if (!profileRow) {
       await chrome.storage.local.set({ lastCloudCheckAt: now });
@@ -1904,86 +2054,119 @@ async function checkCloudTimerStatus(force = false) {
     }
     return true;
   } catch {
+    recordNetworkFailure(503);
     return false;
+  } finally {
+    cloudCheckInFlight = false;
   }
 }
 
 async function syncTodayToSupabase(force = false) {
+  if (syncTodayInFlight) return { ok: true, skipped: true };
+  if (!force && isInNetworkBackoff()) return { ok: false, error: "Backing off after error." };
   const store = await getStore();
   if (!store.auth) return { ok: false, error: "Not signed in" };
-  if (!force && Date.now() - store.lastSyncAt < SYNC_INTERVAL_MS) {
+  const nowStart = Date.now();
+  if (!force && nowStart - store.lastSyncAt < SYNC_INTERVAL_MS) {
     return { ok: true, skipped: true };
   }
 
-  const auth = await ensureValidAccessToken(store.auth);
-  if (!auth) {
-    const errMsg = "Session expired — please sign in again.";
-    await chrome.storage.local.set({ lastSyncError: errMsg });
-    return { ok: false, error: errMsg };
+  const summary = buildTodaySummary(store);
+  const usageSig = `${summary.dateKey}|${summary.totalSeconds}|${summary.distractingSeconds}|${summary.studySeconds}|${summary.apps.length}`;
+  const timerActive = getEffectiveTimerStatus(store, nowStart).active;
+  const shouldRefreshMeta =
+    force ||
+    timerActive ||
+    nowStart - (store.lastMetaSyncAt || 0) >= META_REFRESH_INTERVAL_MS;
+  const shouldUpsertUsage =
+    Boolean(store.isPro) &&
+    (force || (summary.totalSeconds > 0 && usageSig !== store.lastSyncedUsageSig));
+
+  if (!shouldRefreshMeta && !shouldUpsertUsage) {
+    return { ok: true, skipped: true };
   }
 
-  const summary = buildTodaySummary(store);
-
+  syncTodayInFlight = true;
   try {
-    // 1. Pull today's study sessions + profile (goal & cross-device timer status)
-    const startOfDay = new Date();
-    startOfDay.setHours(0, 0, 0, 0);
-
-    const [sessionsRes, profileRow, fetchedSubjects] = await Promise.all([
-      fetch(
-        `${CONFIG.SUPABASE_URL}/rest/v1/study_sessions?select=duration&user_id=eq.${encodeURIComponent(
-          auth.userId
-        )}&created_at=gte.${encodeURIComponent(startOfDay.toISOString())}`,
-        {
-          headers: {
-            apikey: CONFIG.SUPABASE_ANON_KEY,
-            Authorization: `Bearer ${auth.accessToken}`,
-          },
-        }
-      ),
-      fetchProfileRow(auth),
-      fetchUserSubjects(auth),
-    ]);
-
-    let studySecondsToday = store.studyMeta.studySecondsToday || 0;
-    if (sessionsRes.ok) {
-      const sRows = await sessionsRes.json();
-      if (Array.isArray(sRows)) {
-        studySecondsToday = sRows.reduce(
-          (sum, r) => sum + (Number(r.duration) || 0),
-          0
-        );
-      }
+    const auth = await ensureValidAccessToken(store.auth);
+    if (!auth) {
+      const errMsg = "Session expired — please sign in again.";
+      await chrome.storage.local.set({ lastSyncError: errMsg });
+      return { ok: false, error: errMsg };
     }
 
+    let resolvedIsPro = Boolean(store.isPro);
     const now = Date.now();
-    const { dailyGoalSeconds, cloudTimerUpdate } = applyProfileToCloudTimer(
-      store,
-      profileRow,
-      now
-    );
 
-    const resolvedIsPro = isProfilePro(profileRow);
-    const metaPatch = {
-      studyMeta: {
-        dateKey: summary.dateKey,
-        studySecondsToday,
-        dailyGoalSeconds,
-      },
-      lastCloudCheckAt: now,
-      isPro: resolvedIsPro,
-      ...(Array.isArray(fetchedSubjects) ? { userSubjects: fetchedSubjects } : {}),
-      ...(profileRow && typeof profileRow.study_field === "string"
-        ? { userStudyField: profileRow.study_field }
-        : {}),
-    };
-    if (cloudTimerUpdate) {
-      metaPatch.cloudTimer = cloudTimerUpdate;
+    if (shouldRefreshMeta) {
+      const startOfDay = new Date();
+      startOfDay.setHours(0, 0, 0, 0);
+
+      const [sessionsRes, profileRow, fetchedSubjects] = await Promise.all([
+        fetch(
+          `${CONFIG.SUPABASE_URL}/rest/v1/study_sessions?select=duration&user_id=eq.${encodeURIComponent(
+            auth.userId
+          )}&created_at=gte.${encodeURIComponent(startOfDay.toISOString())}`,
+          {
+            headers: {
+              apikey: CONFIG.SUPABASE_ANON_KEY,
+              Authorization: `Bearer ${auth.accessToken}`,
+            },
+          }
+        ),
+        fetchProfileRow(auth),
+        fetchUserSubjects(auth),
+      ]);
+
+      let studySecondsToday = store.studyMeta.studySecondsToday || 0;
+      if (sessionsRes.ok) {
+        recordNetworkSuccess();
+        const sRows = await sessionsRes.json();
+        if (Array.isArray(sRows)) {
+          studySecondsToday = sRows.reduce(
+            (sum, r) => sum + (Number(r.duration) || 0),
+            0
+          );
+        }
+      } else {
+        recordNetworkFailure(sessionsRes.status);
+      }
+
+      const { dailyGoalSeconds, cloudTimerUpdate } = applyProfileToCloudTimer(
+        store,
+        profileRow,
+        now
+      );
+
+      if (profileRow) {
+        resolvedIsPro = isProfilePro(profileRow);
+      }
+      const metaPatch = {
+        studyMeta: {
+          dateKey: summary.dateKey,
+          studySecondsToday,
+          dailyGoalSeconds,
+        },
+        lastCloudCheckAt: now,
+        lastMetaSyncAt: now,
+        isPro: resolvedIsPro,
+        ...(Array.isArray(fetchedSubjects) ? { userSubjects: fetchedSubjects } : {}),
+        ...(profileRow && typeof profileRow.study_field === "string"
+          ? { userStudyField: profileRow.study_field }
+          : {}),
+      };
+      if (cloudTimerUpdate) {
+        metaPatch.cloudTimer = cloudTimerUpdate;
+      }
+      await chrome.storage.local.set(metaPatch);
     }
-    await chrome.storage.local.set(metaPatch);
 
-    // 2. Push today's browser usage row to screen_time_logs (Pro only, skip empty writes unless forced)
-    if (resolvedIsPro && (summary.totalSeconds > 0 || force)) {
+    // 2. Push today's browser usage row to screen_time_logs ONLY when usage actually changed
+    if (
+      resolvedIsPro &&
+      (summary.totalSeconds > 0 || force) &&
+      (force || usageSig !== store.lastSyncedUsageSig)
+    ) {
       const payload = {
         user_id: auth.userId,
         log_date: summary.dateKey,
@@ -2010,6 +2193,7 @@ async function syncTodayToSupabase(force = false) {
       );
 
       if (!upsertRes.ok) {
+        recordNetworkFailure(upsertRes.status);
         const text = await upsertRes.text();
         let detail = `Sync failed (${upsertRes.status})`;
         try {
@@ -2034,6 +2218,9 @@ async function syncTodayToSupabase(force = false) {
         await chrome.storage.local.set({ lastSyncError: errMsg });
         return { ok: false, error: errMsg };
       }
+
+      recordNetworkSuccess();
+      await chrome.storage.local.set({ lastSyncedUsageSig: usageSig });
     }
 
     await chrome.storage.local.set({
@@ -2047,25 +2234,37 @@ async function syncTodayToSupabase(force = false) {
     );
     return { ok: true };
   } catch {
+    recordNetworkFailure(503);
     const errMsg = "Network error while syncing.";
     await chrome.storage.local.set({ lastSyncError: errMsg });
     return { ok: false, error: errMsg };
+  } finally {
+    syncTodayInFlight = false;
   }
 }
 
 async function ensureHeartbeat() {
   chrome.idle.setDetectionInterval(60);
   const existing = await chrome.alarms.get(ALARM_NAME);
-  if (!existing) {
-    try {
-      chrome.alarms.create(ALARM_NAME, { periodInMinutes: 0.5 });
-    } catch {
-      chrome.alarms.create(ALARM_NAME, { periodInMinutes: 1 });
-    }
+  if (
+    !existing ||
+    typeof existing.periodInMinutes !== "number" ||
+    existing.periodInMinutes < ALARM_PERIOD_MINUTES
+  ) {
+    await chrome.alarms.clear(ALARM_NAME).catch(() => {});
+    chrome.alarms.create(ALARM_NAME, { periodInMinutes: ALARM_PERIOD_MINUTES });
   }
 }
 
 chrome.runtime.onInstalled.addListener(async () => {
+  cachedProfileSelectCols = null;
+  cachedSubjectsSelectCols = null;
+  cachedFriendsProfileSelectCols = null;
+  await chrome.storage.local.remove([
+    "cachedProfileSelectCols",
+    "cachedSubjectsSelectCols",
+    "cachedFriendsProfileSelectCols",
+  ]);
   await ensureHeartbeat();
   const domain = await detectCurrentFocusedDomain();
   await flushElapsedTime(domain);
@@ -2100,7 +2299,6 @@ chrome.tabs.onActivated.addListener(async (activeInfo) => {
     await recordDistractionSwitchIfNeeded(domain, nextStore);
     await maybeBlockDistractingTab(activeInfo.tabId, tab?.url, nextStore);
     if (nextStore.auth && !getEffectiveTimerStatus(nextStore).active) {
-      void checkCloudTimerStatus(false);
       void maybePromptStudySite(tab?.url);
     }
   } catch {
@@ -2116,7 +2314,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
       changeInfo.url ||
       changeInfo.status === "complete")
   ) {
-    void syncNowPlayingFromExtension(false);
+    scheduleMusicSync(1500);
   }
   if (!changeInfo.url && changeInfo.status !== "loading" && changeInfo.status !== "complete") {
     return;
@@ -2136,7 +2334,6 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   await recordDistractionSwitchIfNeeded(domain, nextStore);
   await maybeBlockDistractingTab(tabId, targetUrl, nextStore);
   if (nextStore.auth && !getEffectiveTimerStatus(nextStore).active) {
-    void checkCloudTimerStatus(false);
     void maybePromptStudySite(targetUrl);
   }
 });
@@ -2147,10 +2344,7 @@ chrome.windows.onFocusChanged.addListener(async (windowId) => {
     return;
   }
   const domain = await detectCurrentFocusedDomain();
-  const nextStore = await flushElapsedTime(domain);
-  if (nextStore.auth && !getEffectiveTimerStatus(nextStore).active) {
-    void checkCloudTimerStatus(false);
-  }
+  await flushElapsedTime(domain);
 });
 
 chrome.idle.onStateChanged.addListener(async (newState) => {
@@ -2163,7 +2357,7 @@ chrome.idle.onStateChanged.addListener(async (newState) => {
   const domain = isIdle ? null : await detectCurrentFocusedDomain();
   await flushElapsedTime(domain);
   if (isIdle) {
-    await syncTodayToSupabase(true);
+    await syncTodayToSupabase(false);
   }
 });
 

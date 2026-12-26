@@ -1,8 +1,8 @@
 {
-  "version": "2.2.37",
-  "buildCode": 73,
+  "version": "2.2.38",
+  "buildCode": 74,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Weighted 90-minute ultradian Focus Score (0.6x/1.0x/1.25x with early-switch penalties and 60m+ recovery grace), Deep Focus Mode toggle & strict tab blocking, live Effect Unlocked preview modal, post-session #1 Champion Quote modal, inline Friend Request Accept/Reject controls in notifications, and Chrome Extension v2.1.0.",
-  "releasedAt": "2026-12-26T08:10:00Z"
+  "notes": "Supabase log ingestion & egress optimization: eliminated Study Room and Android Screen Time Realtime write loops, slowed background polling across web/extension/desktop, filtered Realtime subscriptions, memoized column fallbacks, improved Base64 media migration caching, Chrome Extension v2.1.1, and PC Guard sync optimization.",
+  "releasedAt": "2026-12-26T08:30:00Z"
 }

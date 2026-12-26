@@ -240,9 +240,13 @@ export async function getAndroidTodayUsage(options?: {
   }
 }
 
+let lastSyncedAndroidSig = "";
+let lastSyncedAndroidAt = 0;
+const ANDROID_MIN_UPSERT_INTERVAL_MS = 60_000;
+
 export async function syncAndroidUsageToSupabase(
   userId: string,
-  options?: { scope?: AndroidTrackingMode }
+  options?: { scope?: AndroidTrackingMode; force?: boolean }
 ): Promise<{
   granted: boolean;
   setupRequired: boolean;
@@ -268,6 +272,16 @@ export async function syncAndroidUsageToSupabase(
     return { ...usage, setupRequired: false };
   }
 
+  const nextSig = `${userId}|${usage.dateKey}|${scope}|${usage.totalSeconds}|${usage.distractingSeconds}|${usage.studySeconds}`;
+  const nowMs = Date.now();
+  if (
+    !options?.force &&
+    (nextSig === lastSyncedAndroidSig ||
+      nowMs - lastSyncedAndroidAt < ANDROID_MIN_UPSERT_INTERVAL_MS)
+  ) {
+    return { ...usage, setupRequired: false };
+  }
+
   const { error } = await supabase.from("screen_time_logs").upsert(
     {
       user_id: userId,
@@ -281,6 +295,11 @@ export async function syncAndroidUsageToSupabase(
     },
     { onConflict: "user_id,log_date,source" }
   );
+
+  if (!error) {
+    lastSyncedAndroidSig = nextSig;
+    lastSyncedAndroidAt = nowMs;
+  }
 
   const setupRequired = Boolean(
     error &&

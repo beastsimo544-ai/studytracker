@@ -9,7 +9,9 @@ import {
 import { supabase } from "@/lib/supabase";
 
 export const MEDIA_BUCKET = "user-media";
-const MIGRATED_SESSION_PREFIX = "studytracker_media_migrated_v1_";
+const MIGRATED_AT_PREFIX = "studytracker_media_migrated_at_v1_";
+const MIGRATED_OK_TTL_MS = 86_400_000; // 24 hours when clean/migrated
+const MIGRATED_RETRY_TTL_MS = 21_600_000; // 6 hours backoff when bucket upload fails
 
 function dataUrlToBlob(
   dataUrl: string
@@ -91,12 +93,18 @@ export async function migrateOwnBase64MediaToStorage(
 ): Promise<void> {
   if (typeof window === "undefined" || !userId) return;
 
-  const flagKey = `${MIGRATED_SESSION_PREFIX}${userId}`;
+  const flagKey = `${MIGRATED_AT_PREFIX}${userId}`;
   try {
-    if (window.sessionStorage.getItem(flagKey) === "1") return;
-    window.sessionStorage.setItem(flagKey, "1");
+    const raw = window.localStorage.getItem(flagKey);
+    if (raw) {
+      const nextAllowedMs = Number(raw);
+      if (Number.isFinite(nextAllowedMs) && Date.now() < nextAllowedMs) {
+        return;
+      }
+    }
+    window.localStorage.setItem(flagKey, String(Date.now() + MIGRATED_RETRY_TTL_MS));
   } catch {
-    // Continue even if sessionStorage is restricted
+    // Continue even if localStorage is restricted
   }
 
   await new Promise((resolve) => window.setTimeout(resolve, 4000));
@@ -111,10 +119,13 @@ export async function migrateOwnBase64MediaToStorage(
     if (error || !data) return;
 
     const updates: Record<string, string | null> = {};
+    let hadPendingBase64 = false;
+    let hadUploadFailure = false;
 
     const rawAvatar =
       typeof data.avatar_url === "string" ? data.avatar_url : null;
     if (rawAvatar && rawAvatar.startsWith("data:image/")) {
+      hadPendingBase64 = true;
       const uploaded = await uploadImageDataUrlToStorage(
         userId,
         "avatar",
@@ -122,6 +133,8 @@ export async function migrateOwnBase64MediaToStorage(
       );
       if (uploaded.startsWith("https://")) {
         updates.avatar_url = uploaded;
+      } else {
+        hadUploadFailure = true;
       }
     }
 
@@ -136,6 +149,7 @@ export async function migrateOwnBase64MediaToStorage(
         parsedToday.imageUrl &&
         parsedToday.imageUrl.startsWith("data:image/")
       ) {
+        hadPendingBase64 = true;
         const uploadedQuoteImg = await uploadImageDataUrlToStorage(
           userId,
           "quote",
@@ -146,6 +160,8 @@ export async function migrateOwnBase64MediaToStorage(
             parsedToday.text,
             uploadedQuoteImg
           );
+        } else {
+          hadUploadFailure = true;
         }
       }
     }
@@ -158,6 +174,7 @@ export async function migrateOwnBase64MediaToStorage(
         bundle.customGifUrl &&
         bundle.customGifUrl.startsWith("data:image/")
       ) {
+        hadPendingBase64 = true;
         const uploadedEffect = await uploadImageDataUrlToStorage(
           userId,
           "effect",
@@ -173,12 +190,23 @@ export async function migrateOwnBase64MediaToStorage(
               resolvedId: bundle.resolvedNameplateId,
             }
           );
+        } else {
+          hadUploadFailure = true;
         }
       }
     }
 
     if (Object.keys(updates).length > 0) {
       await supabase.from("profiles").update(updates).eq("user_id", userId);
+    }
+
+    try {
+      const ttl = hadPendingBase64 && hadUploadFailure
+        ? MIGRATED_RETRY_TTL_MS
+        : MIGRATED_OK_TTL_MS;
+      window.localStorage.setItem(flagKey, String(Date.now() + ttl));
+    } catch {
+      // Ignore storage quota errors
     }
   } catch {
     // Non-critical background optimization

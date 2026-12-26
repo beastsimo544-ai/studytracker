@@ -29,7 +29,7 @@ import {
   type ScreenTimeLogRow,
   type TrackedAppEntry,
 } from "@/lib/screen-time";
-import { supabase } from "@/lib/supabase";
+import { getFastSessionUser, supabase } from "@/lib/supabase";
 import { readActiveTimerStatusFromStorage } from "@/lib/timer-windows";
 
 const CATEGORY_CYCLE: Record<ScreenTimeCategory, ScreenTimeCategory> = {
@@ -135,6 +135,9 @@ const ScreenTimeCard = memo(function ScreenTimeCard({
   const [strictFocusEnabled, setStrictFocusEnabled] = useState(false);
   const lastStrictDistractSecondsRef = useRef<number | null>(null);
   const lastStrictAlertAtRef = useRef<number>(0);
+  const inFlightLoadRef = useRef<boolean>(false);
+  const lastLoadAtRef = useRef<number>(0);
+  const userEmailRef = useRef<string | null>(null);
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [isAndroid, setIsAndroid] = useState(false);
   const [androidPermissionGranted, setAndroidPermissionGranted] =
@@ -179,110 +182,130 @@ const ScreenTimeCard = memo(function ScreenTimeCard({
   }, []);
 
   const loadAllUsage = useCallback(
-    async (overrideMode?: AndroidTrackingMode) => {
+    async (options?: {
+      overrideMode?: AndroidTrackingMode;
+      force?: boolean;
+      skipAndroidWrite?: boolean;
+    }) => {
       if (!userId || !isPro) return;
+      const force = Boolean(options?.force);
+      const nowMs = Date.now();
+      if (inFlightLoadRef.current) return;
+      if (!force && nowMs - lastLoadAtRef.current < 15_000) return;
+
+      inFlightLoadRef.current = true;
+      lastLoadAtRef.current = nowMs;
       setIsRefreshing(true);
       setLoadError("");
       syncLocalTimerStatus();
       pingBrowserExtension();
 
-      const nativeAndroid = isAndroidNative();
-      setIsAndroid(nativeAndroid);
-      const effectiveMode = overrideMode ?? loadAndroidTrackingMode();
-      setAndroidTrackingMode(effectiveMode);
-      const localOverrides = loadCategoryOverrides();
-      setOverrides(localOverrides);
+      try {
+        const nativeAndroid = isAndroidNative();
+        setIsAndroid(nativeAndroid);
+        const effectiveMode = options?.overrideMode ?? loadAndroidTrackingMode();
+        setAndroidTrackingMode(effectiveMode);
+        const localOverrides = loadCategoryOverrides();
+        setOverrides(localOverrides);
 
-      let nextAndroidApps: TrackedAppEntry[] = [];
-      let tableMissing = false;
+        let nextAndroidApps: TrackedAppEntry[] = [];
+        let tableMissing = false;
 
-      if (nativeAndroid) {
-        const [nativeRes, overlayGranted] = await Promise.all([
-          syncAndroidUsageToSupabase(userId, {
-            scope: effectiveMode,
-          }),
-          checkAndroidOverlayPermission(),
+        if (nativeAndroid && !options?.skipAndroidWrite) {
+          const [nativeRes, overlayGranted] = await Promise.all([
+            syncAndroidUsageToSupabase(userId, {
+              scope: effectiveMode,
+              force,
+            }),
+            checkAndroidOverlayPermission(),
+          ]);
+          setAndroidPermissionGranted(nativeRes.granted);
+          setAndroidOverlayGranted(overlayGranted);
+          if (nativeRes.setupRequired) tableMissing = true;
+          if (nativeRes.syncError) {
+            setLoadError(nativeRes.syncError);
+          }
+          if (nativeRes.granted) {
+            nextAndroidApps = nativeRes.apps;
+          }
+        }
+
+        const shouldFetchUserEmail = !userEmailRef.current;
+        const [sessionUser, { data, error }] = await Promise.all([
+          shouldFetchUserEmail ? getFastSessionUser() : Promise.resolve(null),
+          supabase
+            .from("screen_time_logs")
+            .select(
+              "source, log_date, total_seconds, distracting_seconds, study_seconds, apps, updated_at"
+            )
+            .eq("user_id", userId)
+            .order("updated_at", { ascending: false })
+            .limit(8),
         ]);
-        setAndroidPermissionGranted(nativeRes.granted);
-        setAndroidOverlayGranted(overlayGranted);
-        if (nativeRes.setupRequired) tableMissing = true;
-        if (nativeRes.syncError) {
-          setLoadError(nativeRes.syncError);
+
+        if (sessionUser?.email) {
+          userEmailRef.current = sessionUser.email;
+          setUserEmail(sessionUser.email);
         }
-        if (nativeRes.granted) {
-          nextAndroidApps = nativeRes.apps;
-        }
-      }
 
-      const [{ data: userData }, { data, error }] = await Promise.all([
-        supabase.auth.getUser(),
-        supabase
-          .from("screen_time_logs")
-          .select(
-            "source, log_date, total_seconds, distracting_seconds, study_seconds, apps, updated_at"
-          )
-          .eq("user_id", userId)
-          .order("updated_at", { ascending: false })
-          .limit(8),
-      ]);
+        const todayKey = getTodayLocalDateKey();
 
-      if (userData?.user?.email) {
-        setUserEmail(userData.user.email);
-      }
-
-      const todayKey = getTodayLocalDateKey();
-
-      if (error) {
-        if (
-          error.code === "42P01" ||
-          error.code === "PGRST205" ||
-          error.message.includes("screen_time_logs")
-        ) {
-          tableMissing = true;
-        } else {
-          setLoadError(error.message);
-        }
-      } else if (data) {
-        const rows = (data as ScreenTimeLogRow[]).filter((r) =>
-          isRowFromToday(r, todayKey)
-        );
-        const extRow = rows.find((r) => r.source === "extension");
-        const andRow = rows.find((r) => r.source === "android");
-        const deskRow = rows.find((r) => r.source === "desktop");
-
-        if (extRow && Array.isArray(extRow.apps)) {
-          setDbExtApps(
-            extRow.apps.map((a) => ({
-              ...a,
-              source: "extension",
-            }))
+        if (error) {
+          if (
+            error.code === "42P01" ||
+            error.code === "PGRST205" ||
+            error.message.includes("screen_time_logs")
+          ) {
+            tableMissing = true;
+          } else {
+            setLoadError(error.message);
+          }
+        } else if (data) {
+          const rows = (data as ScreenTimeLogRow[]).filter((r) =>
+            isRowFromToday(r, todayKey)
           );
-        } else {
-          setDbExtApps([]);
-        }
+          const extRow = rows.find((r) => r.source === "extension");
+          const andRow = rows.find((r) => r.source === "android");
+          const deskRow = rows.find((r) => r.source === "desktop");
 
-        if (deskRow && Array.isArray(deskRow.apps)) {
-          setDesktopApps(
-            deskRow.apps.map((a) => ({
+          if (extRow && Array.isArray(extRow.apps)) {
+            setDbExtApps(
+              extRow.apps.map((a) => ({
+                ...a,
+                source: "extension",
+              }))
+            );
+          } else {
+            setDbExtApps([]);
+          }
+
+          if (deskRow && Array.isArray(deskRow.apps)) {
+            setDesktopApps(
+              deskRow.apps.map((a) => ({
+                ...a,
+                source: "desktop",
+              }))
+            );
+          } else {
+            setDesktopApps([]);
+          }
+
+          if (!nativeAndroid && andRow && Array.isArray(andRow.apps)) {
+            nextAndroidApps = andRow.apps.map((a) => ({
               ...a,
-              source: "desktop",
-            }))
-          );
-        } else {
-          setDesktopApps([]);
+              source: "android",
+            }));
+          }
         }
 
-        if (!nativeAndroid && andRow && Array.isArray(andRow.apps)) {
-          nextAndroidApps = andRow.apps.map((a) => ({
-            ...a,
-            source: "android",
-          }));
+        if (!nativeAndroid || !options?.skipAndroidWrite) {
+          setAndroidApps(nextAndroidApps);
         }
+        setSetupRequired(tableMissing);
+      } finally {
+        inFlightLoadRef.current = false;
+        setIsRefreshing(false);
       }
-
-      setAndroidApps(nextAndroidApps);
-      setSetupRequired(tableMissing);
-      setIsRefreshing(false);
     },
     [userId, isPro, pingBrowserExtension, syncLocalTimerStatus]
   );
@@ -291,7 +314,7 @@ const ScreenTimeCard = memo(function ScreenTimeCard({
     if (!isPro || nextMode === androidTrackingMode) return;
     saveAndroidTrackingMode(nextMode);
     setAndroidTrackingMode(nextMode);
-    void loadAllUsage(nextMode);
+    void loadAllUsage({ overrideMode: nextMode, force: true });
   };
 
   useEffect(() => {
@@ -379,6 +402,7 @@ const ScreenTimeCard = memo(function ScreenTimeCard({
     document.addEventListener("visibilitychange", handleVisibility);
 
     let channel: ReturnType<typeof supabase.channel> | null = null;
+    let realtimeDebounceTimer: number | null = null;
     if (userId) {
       channel = supabase
         .channel(`screen-time-${userId}`)
@@ -390,8 +414,16 @@ const ScreenTimeCard = memo(function ScreenTimeCard({
             table: "screen_time_logs",
             filter: `user_id=eq.${userId}`,
           },
-          () => {
-            loadAllUsage();
+          (payload) => {
+            const row = payload.new as { source?: string } | null;
+            if (isAndroidNative() && row?.source === "android") return;
+            if (realtimeDebounceTimer !== null) {
+              window.clearTimeout(realtimeDebounceTimer);
+            }
+            realtimeDebounceTimer = window.setTimeout(() => {
+              realtimeDebounceTimer = null;
+              void loadAllUsage({ skipAndroidWrite: true });
+            }, 2500);
           }
         )
         .subscribe();
@@ -399,6 +431,9 @@ const ScreenTimeCard = memo(function ScreenTimeCard({
 
     return () => {
       clearTimeout(timer);
+      if (realtimeDebounceTimer !== null) {
+        window.clearTimeout(realtimeDebounceTimer);
+      }
       window.removeEventListener(
         SCREEN_TIME_OVERRIDES_UPDATED_EVENT,
         handleOverridesEvent
@@ -760,7 +795,7 @@ const ScreenTimeCard = memo(function ScreenTimeCard({
             <button
               type="button"
               disabled={isRefreshing}
-              onClick={() => void loadAllUsage()}
+              onClick={() => void loadAllUsage({ force: true })}
               className="h-8 rounded-xl border border-white/15 bg-[#09090b] px-3 text-xs font-medium text-white/80 transition hover:border-white/30 hover:text-white disabled:opacity-50"
             >
               {isRefreshing ? "Syncing..." : "Refresh"}

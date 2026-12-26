@@ -64,6 +64,10 @@ type RawFriendshipRow = {
   status: string;
 };
 
+let liveCardMetaFallbackOnly = false;
+let liveCardStatusFallbackOnly = false;
+const FRIEND_IDS_CACHE_TTL_MS = 300_000;
+
 type RawProfileRow = {
   user_id: string;
   username: string | null;
@@ -158,6 +162,10 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
 
   const scopeRef = useRef<"friends" | "global">("global");
   const friendIdsRef = useRef<Set<string>>(new Set());
+  const friendIdsFetchedAtRef = useRef<number>(0);
+  const checkedAutoNameplateIdsRef = useRef<Set<string>>(new Set());
+  const inFlightFriendsRef = useRef<boolean>(false);
+  const inFlightGlobalRef = useRef<boolean>(false);
   const profileMetaCacheRef = useRef<
     Map<
       string,
@@ -190,19 +198,25 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
         .filter((id) => !profileMetaCacheRef.current.has(id));
 
       if (missingMetaIds.length > 0) {
-        const fullMetaRes = await supabase
-          .from("profiles")
-          .select(
-            "user_id, username, avatar_url, plan, is_comped, premium_expires_at, profile_effect"
-          )
-          .in("user_id", missingMetaIds);
-
-        const resolvedMetaRes = fullMetaRes.error
+        const resolvedMetaRes = liveCardMetaFallbackOnly
           ? await supabase
               .from("profiles")
               .select("user_id, username, avatar_url")
               .in("user_id", missingMetaIds)
-          : fullMetaRes;
+          : await supabase
+              .from("profiles")
+              .select(
+                "user_id, username, avatar_url, plan, is_comped, premium_expires_at, profile_effect"
+              )
+              .in("user_id", missingMetaIds)
+              .then(async (fullMetaRes) => {
+                if (!fullMetaRes.error) return fullMetaRes;
+                liveCardMetaFallbackOnly = true;
+                return supabase
+                  .from("profiles")
+                  .select("user_id, username, avatar_url")
+                  .in("user_id", missingMetaIds);
+              });
 
         if (!resolvedMetaRes.error && Array.isArray(resolvedMetaRes.data)) {
           const missingAutoIds: string[] = [];
@@ -217,9 +231,11 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
               }
               if (
                 !nameplateEffectId &&
+                !checkedAutoNameplateIdsRef.current.has(m.user_id) &&
                 ((userId && m.user_id === userId) ||
                   friendIdsRef.current.has(m.user_id))
               ) {
+                checkedAutoNameplateIdsRef.current.add(m.user_id);
                 missingAutoIds.push(m.user_id);
               }
             }
@@ -239,7 +255,7 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
                 .in("user_id", missingAutoIds)
                 .gt("duration", 0)
                 .order("created_at", { ascending: false })
-                .limit(2000);
+                .limit(500);
 
               if (!sessionsRes.error && Array.isArray(sessionsRes.data)) {
                 const byUser = new Map<string, SessionForAchievements[]>();
@@ -310,45 +326,56 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
 
   const loadLiveFriends = useCallback(
     async (retryCount = 0) => {
-      if (!userId) return;
+      if (!userId || inFlightFriendsRef.current) return;
+      inFlightFriendsRef.current = true;
 
       try {
-        const { data: friendshipRows, error: friendshipError } = await supabase
-          .from("friendships")
-          .select("requester_id, addressee_id, status")
-          .eq("status", "accepted")
-          .or(`requester_id.eq.${userId},addressee_id.eq.${userId}`);
+        const nowCheck = Date.now();
+        let uniqueFriendIds: string[];
+        if (
+          friendIdsFetchedAtRef.current > 0 &&
+          nowCheck - friendIdsFetchedAtRef.current < FRIEND_IDS_CACHE_TTL_MS
+        ) {
+          uniqueFriendIds = Array.from(friendIdsRef.current);
+        } else {
+          const { data: friendshipRows, error: friendshipError } = await supabase
+            .from("friendships")
+            .select("requester_id, addressee_id, status")
+            .eq("status", "accepted")
+            .or(`requester_id.eq.${userId},addressee_id.eq.${userId}`);
 
-        if (friendshipError || !Array.isArray(friendshipRows)) {
-          if (retryCount < 1 && document.visibilityState === "visible") {
-            if (retryTimerRef.current !== null) {
-              window.clearTimeout(retryTimerRef.current);
+          if (friendshipError || !Array.isArray(friendshipRows)) {
+            if (retryCount < 1 && document.visibilityState === "visible") {
+              if (retryTimerRef.current !== null) {
+                window.clearTimeout(retryTimerRef.current);
+              }
+              retryTimerRef.current = window.setTimeout(() => {
+                retryTimerRef.current = null;
+                void loadLiveFriendsRef.current?.(retryCount + 1);
+              }, 2500);
             }
-            retryTimerRef.current = window.setTimeout(() => {
-              retryTimerRef.current = null;
-              void loadLiveFriendsRef.current?.(retryCount + 1);
-            }, 2500);
+            setIsLoading(false);
+            return;
           }
-          setIsLoading(false);
-          return;
+
+          uniqueFriendIds = Array.from(
+            new Set(
+              (friendshipRows as RawFriendshipRow[])
+                .filter(
+                  (row) =>
+                    row.requester_id === userId || row.addressee_id === userId
+                )
+                .map((row) =>
+                  row.requester_id === userId ? row.addressee_id : row.requester_id
+                )
+                .filter((id): id is string => Boolean(id && id !== userId))
+            )
+          );
+
+          friendIdsRef.current = new Set(uniqueFriendIds);
+          friendIdsFetchedAtRef.current = nowCheck;
+          setFriendIds(uniqueFriendIds);
         }
-
-        const uniqueFriendIds = Array.from(
-          new Set(
-            (friendshipRows as RawFriendshipRow[])
-              .filter(
-                (row) =>
-                  row.requester_id === userId || row.addressee_id === userId
-              )
-              .map((row) =>
-                row.requester_id === userId ? row.addressee_id : row.requester_id
-              )
-              .filter((id): id is string => Boolean(id && id !== userId))
-          )
-        );
-
-        friendIdsRef.current = new Set(uniqueFriendIds);
-        setFriendIds(uniqueFriendIds);
 
         if (uniqueFriendIds.length === 0) {
           lastFetchAtRef.current = Date.now();
@@ -359,21 +386,28 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
         }
 
         // Lightweight status query — excludes heavy avatar_url blobs on every poll
-        const fullStatusRes = await supabase
-          .from("profiles")
-          .select(
-            "user_id, studying_subject, studying_started_at, now_playing, share_listening"
-          )
-          .in("user_id", uniqueFriendIds)
-          .not("studying_started_at", "is", null);
-
-        const statusRes = fullStatusRes.error
+        const statusRes = liveCardStatusFallbackOnly
           ? await supabase
               .from("profiles")
               .select("user_id, studying_subject, studying_started_at")
               .in("user_id", uniqueFriendIds)
               .not("studying_started_at", "is", null)
-          : fullStatusRes;
+          : await supabase
+              .from("profiles")
+              .select(
+                "user_id, studying_subject, studying_started_at, now_playing, share_listening"
+              )
+              .in("user_id", uniqueFriendIds)
+              .not("studying_started_at", "is", null)
+              .then(async (fullStatusRes) => {
+                if (!fullStatusRes.error) return fullStatusRes;
+                liveCardStatusFallbackOnly = true;
+                return supabase
+                  .from("profiles")
+                  .select("user_id, studying_subject, studying_started_at")
+                  .in("user_id", uniqueFriendIds)
+                  .not("studying_started_at", "is", null);
+              });
 
         if (statusRes.error || !Array.isArray(statusRes.data)) {
           if (retryCount < 1 && document.visibilityState === "visible") {
@@ -424,6 +458,7 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
           }, 2500);
         }
       } finally {
+        inFlightFriendsRef.current = false;
         setIsLoading(false);
       }
     },
@@ -432,24 +467,14 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
 
   const loadLiveGlobal = useCallback(
     async (retryCount = 0) => {
-      if (!userId) return;
+      if (!userId || inFlightGlobalRef.current) return;
+      inFlightGlobalRef.current = true;
 
       try {
         const cutoffIso = new Date(
           Date.now() - MAX_LIVE_SESSION_MS
         ).toISOString();
-        const fullStatusRes = await supabase
-          .from("profiles")
-          .select(
-            "user_id, studying_subject, studying_started_at, now_playing, share_listening"
-          )
-          .not("studying_subject", "is", null)
-          .not("studying_started_at", "is", null)
-          .gte("studying_started_at", cutoffIso)
-          .order("studying_started_at", { ascending: true })
-          .limit(60);
-
-        const statusRes = fullStatusRes.error
+        const statusRes = liveCardStatusFallbackOnly
           ? await supabase
               .from("profiles")
               .select("user_id, studying_subject, studying_started_at")
@@ -458,7 +483,28 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
               .gte("studying_started_at", cutoffIso)
               .order("studying_started_at", { ascending: true })
               .limit(60)
-          : fullStatusRes;
+          : await supabase
+              .from("profiles")
+              .select(
+                "user_id, studying_subject, studying_started_at, now_playing, share_listening"
+              )
+              .not("studying_subject", "is", null)
+              .not("studying_started_at", "is", null)
+              .gte("studying_started_at", cutoffIso)
+              .order("studying_started_at", { ascending: true })
+              .limit(60)
+              .then(async (fullStatusRes) => {
+                if (!fullStatusRes.error) return fullStatusRes;
+                liveCardStatusFallbackOnly = true;
+                return supabase
+                  .from("profiles")
+                  .select("user_id, studying_subject, studying_started_at")
+                  .not("studying_subject", "is", null)
+                  .not("studying_started_at", "is", null)
+                  .gte("studying_started_at", cutoffIso)
+                  .order("studying_started_at", { ascending: true })
+                  .limit(60);
+              });
 
         if (statusRes.error || !Array.isArray(statusRes.data)) {
           if (retryCount < 1 && document.visibilityState === "visible") {
@@ -498,6 +544,7 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
           }, 2500);
         }
       } finally {
+        inFlightGlobalRef.current = false;
         setIsLoadingGlobal(false);
       }
     },
@@ -557,7 +604,7 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
           void loadLiveFriends();
         }
       }
-    }, 15_000);
+    }, 60_000);
 
     const refreshActiveScope = (minGapMs: number) => {
       if (document.visibilityState === "hidden") return;
@@ -571,7 +618,7 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
       }
     };
 
-    const handleWakeOrFocus = () => refreshActiveScope(3_000);
+    const handleWakeOrFocus = () => refreshActiveScope(30_000);
     const handleOnline = () => refreshActiveScope(0);
 
     const {
@@ -756,8 +803,23 @@ const LiveStudyingFriendsCard = memo(function LiveStudyingFriendsCard({
           event: "*",
           schema: "public",
           table: "friendships",
+          filter: `requester_id=eq.${userId}`,
         },
         () => {
+          friendIdsFetchedAtRef.current = 0;
+          void loadLiveFriends();
+        }
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "friendships",
+          filter: `addressee_id=eq.${userId}`,
+        },
+        () => {
+          friendIdsFetchedAtRef.current = 0;
           void loadLiveFriends();
         }
       );

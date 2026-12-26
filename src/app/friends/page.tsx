@@ -43,6 +43,33 @@ import { playSubtleCue, triggerHaptic } from "@/lib/haptics-audio";
 const ChallengesPanel = dynamic(() => import("@/components/challenges-panel"), {
   ssr: false,
 });
+
+// Memoize winning column-select tiers across reloads so missing columns never trigger repeated 400s
+let cachedMyProfileSelectTier = 0;
+let cachedRelatedProfilesSelectTier = 0;
+
+const MY_PROFILE_SELECT_TIERS: readonly string[] = [
+  "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, champion_quote, profile_effect, plan, is_comped, premium_expires_at, country_code, now_playing, share_listening",
+  "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, champion_quote, profile_effect, plan, is_comped, premium_expires_at, country_code",
+  "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, champion_quote, profile_effect, plan, is_comped, premium_expires_at",
+  "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, champion_quote, profile_effect",
+  "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, champion_quote",
+  "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at",
+  "user_id, username, daily_goal_minutes, studying_subject, studying_started_at",
+  "user_id, username, daily_goal_minutes",
+] as const;
+
+const RELATED_PROFILES_SELECT_TIERS: readonly string[] = [
+  "user_id, username, avatar_url, studying_subject, studying_started_at, champion_quote, profile_effect, plan, is_comped, premium_expires_at, country_code, now_playing, share_listening, ghost_mode",
+  "user_id, username, avatar_url, studying_subject, studying_started_at, champion_quote, profile_effect, plan, is_comped, premium_expires_at, country_code, now_playing, share_listening",
+  "user_id, username, avatar_url, studying_subject, studying_started_at, champion_quote, profile_effect, plan, is_comped, premium_expires_at, country_code",
+  "user_id, username, avatar_url, studying_subject, studying_started_at, champion_quote, profile_effect, plan, is_comped, premium_expires_at",
+  "user_id, username, avatar_url, studying_subject, studying_started_at, champion_quote, profile_effect",
+  "user_id, username, avatar_url, studying_subject, studying_started_at, champion_quote",
+  "user_id, username, avatar_url, studying_subject, studying_started_at",
+  "user_id, username, studying_subject, studying_started_at",
+  "user_id, username",
+] as const;
 const CourseHubPanel = dynamic(() => import("@/components/course-hub-panel"), {
   ssr: false,
 });
@@ -698,6 +725,7 @@ export default function FriendsPage() {
   const [nudgeTick, setNudgeTick] = useState(0);
 
   const visibleUserIdsRef = useRef<Set<string>>(new Set());
+  const [visibleUserIdsKey, setVisibleUserIdsKey] = useState("");
   const unlockedEffectsByUserRef = useRef<Record<string, ProfileEffectId[]>>({});
   const myGroupIdsRef = useRef<Set<number>>(new Set());
   const myChallengeIdsRef = useRef<Set<number>>(new Set());
@@ -710,7 +738,7 @@ export default function FriendsPage() {
     const ids = Array.from(visibleUserIdsRef.current);
     if (ids.length === 0 || isRefreshingLiveRef.current) return;
     const nowMs = Date.now();
-    if (!force && nowMs - lastLiveRefreshAtRef.current < 2000) return;
+    if (!force && nowMs - lastLiveRefreshAtRef.current < 20000) return;
 
     isRefreshingLiveRef.current = true;
     lastLiveRefreshAtRef.current = nowMs;
@@ -835,146 +863,49 @@ export default function FriendsPage() {
         profile: ProfileRow | null;
         setupMissing: boolean;
       }> => {
-        const listeningProfileRes = await supabase
-          .from("profiles")
-          .select(
-            "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, champion_quote, profile_effect, plan, is_comped, premium_expires_at, country_code, now_playing, share_listening"
-          )
-          .eq("user_id", userId)
-          .maybeSingle();
-
-        if (!listeningProfileRes.error) {
-          return {
-            profile: listeningProfileRes.data as ProfileRow | null,
-            setupMissing: false,
-          };
-        }
-
-        const countryProfileRes = await supabase
-          .from("profiles")
-          .select(
-            "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, champion_quote, profile_effect, plan, is_comped, premium_expires_at, country_code"
-          )
-          .eq("user_id", userId)
-          .maybeSingle();
-
-        if (!countryProfileRes.error) {
-          return {
-            profile: countryProfileRes.data as ProfileRow | null,
-            setupMissing: false,
-          };
-        }
-
-        const billingProfileRes = await supabase
-          .from("profiles")
-          .select(
-            "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, champion_quote, profile_effect, plan, is_comped, premium_expires_at"
-          )
-          .eq("user_id", userId)
-          .maybeSingle();
-
-        if (!billingProfileRes.error) {
-          return {
-            profile: billingProfileRes.data as ProfileRow | null,
-            setupMissing: false,
-          };
-        }
-
-        const fullProfileRes = await supabase
-          .from("profiles")
-          .select(
-            "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, champion_quote, profile_effect"
-          )
-          .eq("user_id", userId)
-          .maybeSingle();
-
-        if (!fullProfileRes.error) {
-          return {
-            profile: fullProfileRes.data as ProfileRow | null,
-            setupMissing: false,
-          };
-        }
-
-        if (
-          fullProfileRes.error.message.includes("profile_effect") ||
-          fullProfileRes.error.message.includes("champion_quote") ||
-          fullProfileRes.error.message.includes("avatar_url") ||
-          fullProfileRes.error.message.includes("studying_")
-        ) {
-          const quoteProfileRes = await supabase
+        let lastError: { message: string; code?: string } | null = null;
+        const startTier = cachedMyProfileSelectTier;
+        for (let i = startTier; i < MY_PROFILE_SELECT_TIERS.length; i += 1) {
+          const cols = MY_PROFILE_SELECT_TIERS[i];
+          const res = await supabase
             .from("profiles")
-            .select(
-              "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at, champion_quote"
-            )
+            .select(cols)
             .eq("user_id", userId)
             .maybeSingle();
 
-          if (!quoteProfileRes.error) {
+          if (!res.error) {
+            cachedMyProfileSelectTier = i;
             return {
-              profile: quoteProfileRes.data as ProfileRow | null,
+              profile: res.data as ProfileRow | null,
               setupMissing: false,
             };
           }
 
-          const avatarStudyRes = await supabase
-            .from("profiles")
-            .select(
-              "user_id, username, avatar_url, daily_goal_minutes, studying_subject, studying_started_at"
-            )
-            .eq("user_id", userId)
-            .maybeSingle();
-
-          if (!avatarStudyRes.error) {
-            return {
-              profile: avatarStudyRes.data as ProfileRow | null,
-              setupMissing: false,
-            };
+          lastError = res.error;
+          const isLast = i === MY_PROFILE_SELECT_TIERS.length - 1;
+          if (i === startTier && startTier > 0 && !isLast) {
+            cachedMyProfileSelectTier = 0;
           }
-
-          const midRes = await supabase
-            .from("profiles")
-            .select(
-              "user_id, username, daily_goal_minutes, studying_subject, studying_started_at"
-            )
-            .eq("user_id", userId)
-            .maybeSingle();
-
-          if (!midRes.error) {
-            return {
-              profile: midRes.data as ProfileRow | null,
-              setupMissing: false,
-            };
-          }
-
-          const basicProfileRes = await supabase
-            .from("profiles")
-            .select("user_id, username, daily_goal_minutes")
-            .eq("user_id", userId)
-            .maybeSingle();
-
-          if (basicProfileRes.error) {
+          if (isLast) {
             if (
-              basicProfileRes.error.message.includes("username") ||
-              basicProfileRes.error.code === "42703"
+              res.error.message.includes("username") ||
+              res.error.code === "42703"
             ) {
               return { profile: null, setupMissing: true };
             }
             return { profile: null, setupMissing: false };
           }
-          return {
-            profile: basicProfileRes.data as ProfileRow | null,
-            setupMissing: false,
-          };
         }
 
         if (
-          fullProfileRes.error.message.includes("username") ||
-          fullProfileRes.error.code === "42703"
+          lastError &&
+          (lastError.message.includes("username") || lastError.code === "42703")
         ) {
           return { profile: null, setupMissing: true };
         }
-
-        console.error("Profile fetch error:", fullProfileRes.error);
+        if (lastError) {
+          console.error("Profile fetch error:", lastError);
+        }
         return { profile: null, setupMissing: false };
       };
 
@@ -1179,97 +1110,24 @@ export default function FriendsPage() {
 
       const fetchRelatedProfiles = async (): Promise<ProfileRow[]> => {
         if (otherUserIds.length === 0) return [];
-        const ghostRelatedRes = await supabase
-          .from("profiles")
-          .select(
-            "user_id, username, avatar_url, studying_subject, studying_started_at, champion_quote, profile_effect, plan, is_comped, premium_expires_at, country_code, now_playing, share_listening, ghost_mode"
-          )
-          .in("user_id", otherUserIds);
+        const startTier = cachedRelatedProfilesSelectTier;
+        for (let i = startTier; i < RELATED_PROFILES_SELECT_TIERS.length; i += 1) {
+          const cols = RELATED_PROFILES_SELECT_TIERS[i];
+          const res = await supabase
+            .from("profiles")
+            .select(cols)
+            .in("user_id", otherUserIds);
 
-        if (!ghostRelatedRes.error) {
-          return (ghostRelatedRes.data || []) as ProfileRow[];
+          if (!res.error) {
+            cachedRelatedProfilesSelectTier = i;
+            return (res.data || []) as unknown as ProfileRow[];
+          }
+
+          if (i === startTier && startTier > 0) {
+            cachedRelatedProfilesSelectTier = 0;
+          }
         }
-
-        const listeningRelatedRes = await supabase
-          .from("profiles")
-          .select(
-            "user_id, username, avatar_url, studying_subject, studying_started_at, champion_quote, profile_effect, plan, is_comped, premium_expires_at, country_code, now_playing, share_listening"
-          )
-          .in("user_id", otherUserIds);
-
-        if (!listeningRelatedRes.error) {
-          return (listeningRelatedRes.data || []) as ProfileRow[];
-        }
-
-        const countryRelatedRes = await supabase
-          .from("profiles")
-          .select(
-            "user_id, username, avatar_url, studying_subject, studying_started_at, champion_quote, profile_effect, plan, is_comped, premium_expires_at, country_code"
-          )
-          .in("user_id", otherUserIds);
-
-        if (!countryRelatedRes.error) {
-          return (countryRelatedRes.data || []) as ProfileRow[];
-        }
-
-        const billingRelatedRes = await supabase
-          .from("profiles")
-          .select(
-            "user_id, username, avatar_url, studying_subject, studying_started_at, champion_quote, profile_effect, plan, is_comped, premium_expires_at"
-          )
-          .in("user_id", otherUserIds);
-
-        if (!billingRelatedRes.error) {
-          return (billingRelatedRes.data || []) as ProfileRow[];
-        }
-
-        const fullRelatedRes = await supabase
-          .from("profiles")
-          .select(
-            "user_id, username, avatar_url, studying_subject, studying_started_at, champion_quote, profile_effect"
-          )
-          .in("user_id", otherUserIds);
-
-        if (!fullRelatedRes.error) {
-          return (fullRelatedRes.data || []) as ProfileRow[];
-        }
-
-        const quoteRelatedRes = await supabase
-          .from("profiles")
-          .select(
-            "user_id, username, avatar_url, studying_subject, studying_started_at, champion_quote"
-          )
-          .in("user_id", otherUserIds);
-
-        if (!quoteRelatedRes.error) {
-          return (quoteRelatedRes.data || []) as ProfileRow[];
-        }
-
-        const avatarStudyRelatedRes = await supabase
-          .from("profiles")
-          .select(
-            "user_id, username, avatar_url, studying_subject, studying_started_at"
-          )
-          .in("user_id", otherUserIds);
-
-        if (!avatarStudyRelatedRes.error) {
-          return (avatarStudyRelatedRes.data || []) as ProfileRow[];
-        }
-
-        const midRelatedRes = await supabase
-          .from("profiles")
-          .select("user_id, username, studying_subject, studying_started_at")
-          .in("user_id", otherUserIds);
-
-        if (!midRelatedRes.error) {
-          return (midRelatedRes.data || []) as ProfileRow[];
-        }
-
-        const basicRelatedRes = await supabase
-          .from("profiles")
-          .select("user_id, username")
-          .in("user_id", otherUserIds);
-        return (basicRelatedRes.data || []) as ProfileRow[];
+        return [];
       };
 
       const acceptedFriendIds = typedFriendships
@@ -1369,6 +1227,7 @@ export default function FriendsPage() {
       unlockedEffectsByUserRef.current = nextUnlockedEffectsByUser;
 
       visibleUserIdsRef.current = new Set(allVisibleIds);
+      setVisibleUserIdsKey([...allVisibleIds].sort().join(","));
       myGroupIdsRef.current = new Set(loadedGroupIds);
       myChallengeIdsRef.current = new Set(
         challengeData.challenges.map((c) => c.id)
@@ -1520,9 +1379,11 @@ export default function FriendsPage() {
               setCachedProfileLookup(parsed.cachedProfileLookup ?? {});
               setLeaderboard(parsed.leaderboard);
               if (visibleUserIdsRef.current.size === 0) {
-                visibleUserIdsRef.current = new Set(
-                  parsed.leaderboard.map((e) => e.user_id).filter(Boolean)
-                );
+                const cachedIds = parsed.leaderboard
+                  .map((e) => e.user_id)
+                  .filter(Boolean);
+                visibleUserIdsRef.current = new Set(cachedIds);
+                setVisibleUserIdsKey([...new Set(cachedIds)].sort().join(","));
               }
               setCachedSessions(parsed.cachedSessions ?? []);
               if (typeof parsed.snapshotTimestamp === "number") {
@@ -1551,7 +1412,7 @@ export default function FriendsPage() {
       if (activeUserId && document.visibilityState !== "hidden") {
         void refreshLiveProfiles(true);
       }
-    }, 12000);
+    }, 60000);
 
     const handleVisibilityOrFocus = () => {
       if (activeUserId && document.visibilityState !== "hidden") {
@@ -1656,158 +1517,6 @@ export default function FriendsPage() {
     const channel = supabase
       .channel(
         `friends-live-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
-      )
-      .on(
-        "postgres_changes",
-        { event: "UPDATE", schema: "public", table: "profiles" },
-        (payload) => {
-          const row = payload.new as Partial<ProfileRow>;
-          const uid = row.user_id;
-          if (!uid || !visibleUserIdsRef.current.has(uid)) return;
-
-          const nowMs = Date.now();
-          const resolveLiveStatus = (
-            subj: string | null | undefined,
-            startedAt: string | null | undefined
-          ) => {
-            if (!subj || !startedAt) {
-              return { subject: null, startedAt: null };
-            }
-            const startedMs = new Date(startedAt).getTime();
-            if (
-              !Number.isNaN(startedMs) &&
-              nowMs - startedMs >= -60000 &&
-              nowMs - startedMs < MAX_LIVE_SESSION_MS
-            ) {
-              return { subject: subj, startedAt };
-            }
-            return { subject: null, startedAt: null };
-          };
-
-          const hasUsername = "username" in row;
-          const hasAvatar = "avatar_url" in row;
-          const hasStudyingSubject = "studying_subject" in row;
-          const hasStudyingStartedAt = "studying_started_at" in row;
-          const hasChampionQuote = "champion_quote" in row;
-          const hasProfileEffect = "profile_effect" in row;
-          const hasNowPlaying = "now_playing" in row;
-          const hasShareListening = "share_listening" in row;
-          const hasProFields =
-            "plan" in row ||
-            "is_comped" in row ||
-            "premium_expires_at" in row;
-
-          if (hasUsername && row.username) {
-            const nextUsername = row.username;
-            setUsernamesById((prev) =>
-              prev[uid] === nextUsername
-                ? prev
-                : { ...prev, [uid]: nextUsername }
-            );
-          }
-
-          if (hasAvatar) {
-            const nextAvatar = row.avatar_url ?? null;
-            setAvatarsById((prev) =>
-              prev[uid] === nextAvatar ? prev : { ...prev, [uid]: nextAvatar }
-            );
-          }
-
-          setCachedProfileLookup((prev) => {
-            const existing = prev[uid];
-            if (!existing) return prev;
-            return {
-              ...prev,
-              [uid]: {
-                ...existing,
-                username:
-                  hasUsername && row.username
-                    ? row.username
-                    : existing.username,
-                avatarUrl: hasAvatar
-                  ? (row.avatar_url ?? null)
-                  : existing.avatarUrl,
-                studyingSubject: hasStudyingSubject
-                  ? (row.studying_subject ?? null)
-                  : existing.studyingSubject,
-                studyingStartedAt: hasStudyingStartedAt
-                  ? (row.studying_started_at ?? null)
-                  : existing.studyingStartedAt,
-                championQuote: hasChampionQuote
-                  ? (row.champion_quote ?? null)
-                  : existing.championQuote,
-                profileEffect: hasProfileEffect
-                  ? (row.profile_effect ?? null)
-                  : existing.profileEffect,
-                isPro: hasProFields
-                  ? isProfileRowPro(row as ProfileRow)
-                  : existing.isPro,
-                nowPlaying: hasNowPlaying
-                  ? (row.now_playing ?? null)
-                  : existing.nowPlaying,
-                shareListening: hasShareListening
-                  ? (row.share_listening ?? true)
-                  : existing.shareListening,
-              },
-            };
-          });
-
-          setLeaderboard((prev) =>
-            prev.map((entry) => {
-              if (entry.user_id !== uid) return entry;
-
-              const rawSubject = hasStudyingSubject
-                ? (row.studying_subject ?? null)
-                : entry.studying_subject;
-              const rawStartedAt = hasStudyingStartedAt
-                ? (row.studying_started_at ?? null)
-                : entry.studying_started_at;
-              const liveStatus = resolveLiveStatus(rawSubject, rawStartedAt);
-
-              let nextActiveEffect = entry.active_effect;
-              let nextCustomGifUrl = entry.custom_gif_url;
-              if (hasProfileEffect) {
-                const parsedBundle = parseProfileEffectBundle(
-                  row.profile_effect ?? null
-                );
-                nextCustomGifUrl = parsedBundle.customGifUrl;
-                nextActiveEffect =
-                  resolveActiveProfileEffect(
-                    parsedBundle.effectPref,
-                    mergeUnlockKeys(
-                      entry.unlocked_badges.map((b) => b.id),
-                      unlockedEffectsByUserRef.current[uid]
-                    )
-                  )?.id ?? null;
-              }
-
-              return {
-                ...entry,
-                username:
-                  hasUsername && row.username ? row.username : entry.username,
-                avatar_url: hasAvatar
-                  ? (row.avatar_url ?? null)
-                  : entry.avatar_url,
-                is_pro: hasProFields
-                  ? isProfileRowPro(row as ProfileRow)
-                  : entry.is_pro,
-                studying_subject: liveStatus.subject,
-                studying_started_at: liveStatus.startedAt,
-                champion_quote: hasChampionQuote
-                  ? (row.champion_quote ?? null)
-                  : entry.champion_quote,
-                active_effect: nextActiveEffect,
-                custom_gif_url: nextCustomGifUrl,
-                now_playing: hasNowPlaying
-                  ? (row.now_playing ?? null)
-                  : entry.now_playing,
-                share_listening: hasShareListening
-                  ? (row.share_listening ?? true)
-                  : entry.share_listening,
-              };
-            })
-          );
-        }
       )
       .on(
         "postgres_changes",
@@ -1975,6 +1684,178 @@ export default function FriendsPage() {
       );
     };
   }, [router, loadFriendsData, refreshLiveProfiles]);
+
+  // Filtered Realtime subscription ONLY for visible friend/group IDs (never unfiltered profiles)
+  useEffect(() => {
+    if (!visibleUserIdsKey) return;
+    const ids = visibleUserIdsKey.split(",").filter(Boolean);
+    if (ids.length === 0 || ids.length > 50) return;
+
+    const channel = supabase
+      .channel(`friends-profiles-live-${ids.length}-${Math.random().toString(36).slice(2, 6)}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "profiles",
+          filter: `user_id=in.(${ids.join(",")})`,
+        },
+        (payload) => {
+          const row = payload.new as Partial<ProfileRow>;
+          const uid = row.user_id;
+          if (!uid || !visibleUserIdsRef.current.has(uid)) return;
+
+          const nowMs = Date.now();
+          const resolveLiveStatus = (
+            subj: string | null | undefined,
+            startedAt: string | null | undefined
+          ) => {
+            if (!subj || !startedAt) {
+              return { subject: null, startedAt: null };
+            }
+            const startedMs = new Date(startedAt).getTime();
+            if (
+              !Number.isNaN(startedMs) &&
+              nowMs - startedMs >= -60000 &&
+              nowMs - startedMs < MAX_LIVE_SESSION_MS
+            ) {
+              return { subject: subj, startedAt };
+            }
+            return { subject: null, startedAt: null };
+          };
+
+          const hasUsername = "username" in row;
+          const hasAvatar = "avatar_url" in row;
+          const hasStudyingSubject = "studying_subject" in row;
+          const hasStudyingStartedAt = "studying_started_at" in row;
+          const hasChampionQuote = "champion_quote" in row;
+          const hasProfileEffect = "profile_effect" in row;
+          const hasNowPlaying = "now_playing" in row;
+          const hasShareListening = "share_listening" in row;
+          const hasProFields =
+            "plan" in row ||
+            "is_comped" in row ||
+            "premium_expires_at" in row;
+
+          if (hasUsername && row.username) {
+            const nextUsername = row.username;
+            setUsernamesById((prev) =>
+              prev[uid] === nextUsername
+                ? prev
+                : { ...prev, [uid]: nextUsername }
+            );
+          }
+
+          if (hasAvatar) {
+            const nextAvatar = row.avatar_url ?? null;
+            setAvatarsById((prev) =>
+              prev[uid] === nextAvatar ? prev : { ...prev, [uid]: nextAvatar }
+            );
+          }
+
+          setCachedProfileLookup((prev) => {
+            const existing = prev[uid];
+            if (!existing) return prev;
+            return {
+              ...prev,
+              [uid]: {
+                ...existing,
+                username:
+                  hasUsername && row.username
+                    ? row.username
+                    : existing.username,
+                avatarUrl: hasAvatar
+                  ? (row.avatar_url ?? null)
+                  : existing.avatarUrl,
+                studyingSubject: hasStudyingSubject
+                  ? (row.studying_subject ?? null)
+                  : existing.studyingSubject,
+                studyingStartedAt: hasStudyingStartedAt
+                  ? (row.studying_started_at ?? null)
+                  : existing.studyingStartedAt,
+                championQuote: hasChampionQuote
+                  ? (row.champion_quote ?? null)
+                  : existing.championQuote,
+                profileEffect: hasProfileEffect
+                  ? (row.profile_effect ?? null)
+                  : existing.profileEffect,
+                isPro: hasProFields
+                  ? isProfileRowPro(row as ProfileRow)
+                  : existing.isPro,
+                nowPlaying: hasNowPlaying
+                  ? (row.now_playing ?? null)
+                  : existing.nowPlaying,
+                shareListening: hasShareListening
+                  ? (row.share_listening ?? true)
+                  : existing.shareListening,
+              },
+            };
+          });
+
+          setLeaderboard((prev) =>
+            prev.map((entry) => {
+              if (entry.user_id !== uid) return entry;
+
+              const rawSubject = hasStudyingSubject
+                ? (row.studying_subject ?? null)
+                : entry.studying_subject;
+              const rawStartedAt = hasStudyingStartedAt
+                ? (row.studying_started_at ?? null)
+                : entry.studying_started_at;
+              const liveStatus = resolveLiveStatus(rawSubject, rawStartedAt);
+
+              let nextActiveEffect = entry.active_effect;
+              let nextCustomGifUrl = entry.custom_gif_url;
+              if (hasProfileEffect) {
+                const parsedBundle = parseProfileEffectBundle(
+                  row.profile_effect ?? null
+                );
+                nextCustomGifUrl = parsedBundle.customGifUrl;
+                nextActiveEffect =
+                  resolveActiveProfileEffect(
+                    parsedBundle.effectPref,
+                    mergeUnlockKeys(
+                      entry.unlocked_badges.map((b) => b.id),
+                      unlockedEffectsByUserRef.current[uid]
+                    )
+                  )?.id ?? null;
+              }
+
+              return {
+                ...entry,
+                username:
+                  hasUsername && row.username ? row.username : entry.username,
+                avatar_url: hasAvatar
+                  ? (row.avatar_url ?? null)
+                  : entry.avatar_url,
+                is_pro: hasProFields
+                  ? isProfileRowPro(row as ProfileRow)
+                  : entry.is_pro,
+                studying_subject: liveStatus.subject,
+                studying_started_at: liveStatus.startedAt,
+                champion_quote: hasChampionQuote
+                  ? (row.champion_quote ?? null)
+                  : entry.champion_quote,
+                active_effect: nextActiveEffect,
+                custom_gif_url: nextCustomGifUrl,
+                now_playing: hasNowPlaying
+                  ? (row.now_playing ?? null)
+                  : entry.now_playing,
+                share_listening: hasShareListening
+                  ? (row.share_listening ?? true)
+                  : entry.share_listening,
+              };
+            })
+          );
+        }
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [visibleUserIdsKey]);
 
   const myAchievements = useMemo(() => {
     if (!currentUserId) return evaluateAchievements([]);
