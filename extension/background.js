@@ -75,6 +75,7 @@ const DISTRACTING_KEYWORDS = [
 const STUDY_KEYWORDS = [
   "studyingtracker",
   "studytracker",
+  "studytracker-e2vs.vercel.app",
   "notion",
   "docs.google",
   "drive.google",
@@ -107,6 +108,25 @@ const STUDY_KEYWORDS = [
   "arxiv",
   "localhost",
 ];
+
+// Always whitelisted during Deep Focus Mode so the user never gets locked out of the timer.
+const ALWAYS_ALLOWED_DOMAINS = [
+  "studyingtracker.com",
+  "studytracker-e2vs.vercel.app",
+  "localhost",
+  "127.0.0.1",
+];
+
+function isAlwaysAllowedDomain(domain) {
+  const key = String(domain || "")
+    .toLowerCase()
+    .trim()
+    .replace(/^www\./, "");
+  if (!key) return false;
+  return ALWAYS_ALLOWED_DOMAINS.some(
+    (allowed) => key === allowed || key.endsWith(`.${allowed}`)
+  );
+}
 
 function getTodayDateKey(date = new Date()) {
   const y = date.getFullYear();
@@ -276,6 +296,10 @@ async function getStore() {
     "lastCloudCheckAt",
     "strictBlockerEnabled",
     "strictSnoozeUntil",
+    "deepFocusEnabled",
+    "distractionSwitchCount",
+    "lastDistractionSwitchKey",
+    "lastDistractionSwitchAt",
     "isPro",
     "shareListening",
     "musicTabs",
@@ -319,6 +343,10 @@ async function getStore() {
     lastCloudCheckAt: data.lastCloudCheckAt || 0,
     strictBlockerEnabled: Boolean(data.strictBlockerEnabled),
     strictSnoozeUntil: Number(data.strictSnoozeUntil) || 0,
+    deepFocusEnabled: Boolean(data.deepFocusEnabled),
+    distractionSwitchCount: Number(data.distractionSwitchCount) || 0,
+    lastDistractionSwitchKey: String(data.lastDistractionSwitchKey || ""),
+    lastDistractionSwitchAt: Number(data.lastDistractionSwitchAt) || 0,
     isPro: Boolean(data.isPro),
     shareListening: data.shareListening !== false,
     musicTabs:
@@ -512,6 +540,20 @@ async function updateBadgeAndAlert(store, activeDomain) {
     return summary;
   }
 
+  if (store.deepFocusEnabled) {
+    const timerBadge = formatCompactBadge(timerStatus.elapsedSeconds);
+    try {
+      await chrome.action.setBadgeText({ text: timerBadge || "DF" });
+      await chrome.action.setBadgeBackgroundColor({ color: "#7c3aed" });
+      await chrome.action.setTitle({
+        title: `StudyTracker — Deep Focus Mode ON${timerStatus.subject ? ` (${timerStatus.subject})` : ""}`,
+      });
+    } catch {
+      // Ignore badge API errors
+    }
+    return summary;
+  }
+
   if (!timerStatus.active) {
     try {
       await chrome.action.setBadgeText({ text: "" });
@@ -700,6 +742,7 @@ async function fetchProfileRow(auth) {
   };
   const encodedId = encodeURIComponent(auth.userId);
   const selectAttempts = [
+    "daily_goal_minutes,studying_subject,studying_started_at,plan,is_comped,premium_expires_at,share_listening,active_timer_state,study_field,deep_focus_enabled",
     "daily_goal_minutes,studying_subject,studying_started_at,plan,is_comped,premium_expires_at,share_listening,active_timer_state,study_field",
     "daily_goal_minutes,studying_subject,studying_started_at,plan,is_comped,premium_expires_at,share_listening,study_field",
     "daily_goal_minutes,studying_subject,studying_started_at,plan,is_comped,premium_expires_at,share_listening",
@@ -1617,33 +1660,152 @@ function isProfilePro(profileRow) {
   return false;
 }
 
-async function maybeBlockDistractingTab(tabId, url, store) {
-  if (!tabId || !url || !store) return false;
-  if (!store.strictBlockerEnabled || !store.isPro) return false;
-  const now = Date.now();
-  if (now < (store.strictSnoozeUntil || 0)) return false;
+function getTabBlockDecision(domain, store, now = Date.now()) {
+  if (!domain || !store) return { shouldBlock: false, mode: null, category: null };
+  if (isAlwaysAllowedDomain(domain)) {
+    return { shouldBlock: false, mode: null, category: "study" };
+  }
+
+  const category = classifyDomain(domain, store.overrides);
+
+  // Strict Deep Focus Mode: blocks BOTH Distracting and Neutral sites/tabs.
+  // Only Study-categorized sites and always-allowed StudyTracker domains stay open.
+  if (store.deepFocusEnabled) {
+    if (category === "distracting" || category === "neutral") {
+      return { shouldBlock: true, mode: "deep_focus", category };
+    }
+    return { shouldBlock: false, mode: null, category };
+  }
+
+  // Standard Pro Strict Shield: blocks Distracting sites while Focus Timer runs.
+  if (!store.strictBlockerEnabled || !store.isPro) {
+    return { shouldBlock: false, mode: null, category };
+  }
+  if (now < (store.strictSnoozeUntil || 0)) {
+    return { shouldBlock: false, mode: null, category };
+  }
   const timerStatus = getEffectiveTimerStatus(store, now);
-  if (!timerStatus.active) return false;
+  if (timerStatus.active && category === "distracting") {
+    return { shouldBlock: true, mode: "strict", category };
+  }
 
-  const domain = getHostnameFromUrl(url);
-  if (!domain) return false;
-  if (!isDomainDistractingWithPrefs(domain, store)) return false;
+  return { shouldBlock: false, mode: null, category };
+}
 
+function buildBlockedPageUrl({ domain, category, mode, timerStatus }) {
   const timerUrl = (CONFIG.DASHBOARD_URL || "https://studyingtracker.com/dashboard").replace(
     /\/dashboard\/?$/,
     "/timer"
   );
-  const blockedPage = chrome.runtime.getURL(
-    `blocked.html?domain=${encodeURIComponent(domain)}&subject=${encodeURIComponent(
-      timerStatus.subject || "Focus Timer"
-    )}&timerUrl=${encodeURIComponent(timerUrl)}`
-  );
+  const qs = new URLSearchParams({
+    domain: domain || "Blocked site",
+    category: category || "distracting",
+    mode: mode || "strict",
+    subject: timerStatus?.subject || "Focus Timer",
+    timerUrl,
+    blockTargetMin: "90",
+  });
+  if (timerStatus?.startedAt) qs.set("startedAt", String(timerStatus.startedAt));
+  if (timerStatus?.endsAt) qs.set("endsAt", String(timerStatus.endsAt));
+  return chrome.runtime.getURL(`blocked.html?${qs.toString()}`);
+}
+
+async function recordDistractionSwitchIfNeeded(domain, store, now = Date.now()) {
+  if (!domain || !store) return store;
+  const timerStatus = getEffectiveTimerStatus(store, now);
+  if (!timerStatus.active) return store;
+  if (isAlwaysAllowedDomain(domain)) return store;
+  const category = classifyDomain(domain, store.overrides);
+  if (category !== "distracting") return store;
+
+  const switchKey = `${domain}`;
+  const isDebounced =
+    store.lastDistractionSwitchKey === switchKey &&
+    now - (store.lastDistractionSwitchAt || 0) < 15_000;
+  if (isDebounced) return store;
+
+  const nextCount = (Number(store.distractionSwitchCount) || 0) + 1;
+  await chrome.storage.local.set({
+    distractionSwitchCount: nextCount,
+    lastDistractionSwitchKey: switchKey,
+    lastDistractionSwitchAt: now,
+  });
+  return {
+    ...store,
+    distractionSwitchCount: nextCount,
+    lastDistractionSwitchKey: switchKey,
+    lastDistractionSwitchAt: now,
+  };
+}
+
+async function maybeBlockDistractingTab(tabId, url, store) {
+  if (!tabId || !url || !store) return false;
+  if (String(url).startsWith("chrome-extension://")) return false;
+
+  const domain = getHostnameFromUrl(url);
+  if (!domain) return false;
+
+  const now = Date.now();
+  const decision = getTabBlockDecision(domain, store, now);
+  if (!decision.shouldBlock) return false;
+
+  await recordDistractionSwitchIfNeeded(domain, store, now);
+  const timerStatus = getEffectiveTimerStatus(store, now);
+  const blockedPage = buildBlockedPageUrl({
+    domain,
+    category: decision.category,
+    mode: decision.mode,
+    timerStatus,
+  });
 
   try {
     await chrome.tabs.update(tabId, { url: blockedPage });
     return true;
   } catch {
     return false;
+  }
+}
+
+async function enforceDeepFocusOnAllOpenTabs(store) {
+  if (!store?.deepFocusEnabled) return 0;
+  let blockedCount = 0;
+  try {
+    const allTabs = await chrome.tabs.query({});
+    for (const tab of allTabs) {
+      if (!tab?.id) continue;
+      const targetUrl = tab.pendingUrl || tab.url || "";
+      if (!targetUrl) continue;
+      const didBlock = await maybeBlockDistractingTab(tab.id, targetUrl, store);
+      if (didBlock) blockedCount += 1;
+    }
+  } catch {
+    // Ignore tab query errors
+  }
+  return blockedCount;
+}
+
+async function pushDeepFocusToCloud(authInput, enabled) {
+  const auth = await ensureValidAccessToken(authInput);
+  if (!auth) return;
+  const encodedId = encodeURIComponent(auth.userId);
+  try {
+    await fetch(
+      `${CONFIG.SUPABASE_URL}/rest/v1/profiles?user_id=eq.${encodedId}`,
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          apikey: CONFIG.SUPABASE_ANON_KEY,
+          Authorization: `Bearer ${auth.accessToken}`,
+        },
+        body: JSON.stringify({
+          deep_focus_enabled: Boolean(enabled),
+          deep_focus_updated_at: new Date().toISOString(),
+        }),
+      }
+    );
+  } catch {
+    // Best-effort sync (safe before migration is applied)
   }
 }
 
@@ -1707,6 +1869,11 @@ async function checkCloudTimerStatus(force = false) {
       now
     );
 
+    const prevDeepFocus = Boolean(store.deepFocusEnabled);
+    const hasRemoteDeepFocus = Object.prototype.hasOwnProperty.call(
+      profileRow,
+      "deep_focus_enabled"
+    );
     const patch = {
       lastCloudCheckAt: now,
       isPro: isProfilePro(profileRow),
@@ -1717,6 +1884,9 @@ async function checkCloudTimerStatus(force = false) {
       typeof profileRow.study_field === "string"
         ? { userStudyField: profileRow.study_field }
         : {}),
+      ...(hasRemoteDeepFocus
+        ? { deepFocusEnabled: Boolean(profileRow.deep_focus_enabled) }
+        : {}),
     };
     if (cloudTimerUpdate) {
       patch.cloudTimer = cloudTimerUpdate;
@@ -1724,6 +1894,9 @@ async function checkCloudTimerStatus(force = false) {
     await chrome.storage.local.set(patch);
 
     const nextStore = await getStore();
+    if (!prevDeepFocus && nextStore.deepFocusEnabled) {
+      await enforceDeepFocusOnAllOpenTabs(nextStore);
+    }
     const nextActive = getEffectiveTimerStatus(nextStore, now).active;
     if (prevActive !== nextActive) {
       const domain = nextActive ? await detectCurrentFocusedDomain() : null;
@@ -1906,11 +2079,25 @@ chrome.runtime.onStartup.addListener(async () => {
   await syncNowPlayingFromExtension(false);
 });
 
+chrome.tabs.onCreated.addListener(async (tab) => {
+  try {
+    const store = await getStore();
+    if (!store.deepFocusEnabled && !store.strictBlockerEnabled) return;
+    const targetUrl = tab?.pendingUrl || tab?.url || "";
+    if (tab?.id && targetUrl) {
+      await maybeBlockDistractingTab(tab.id, targetUrl, store);
+    }
+  } catch {
+    // Ignore tab creation race errors
+  }
+});
+
 chrome.tabs.onActivated.addListener(async (activeInfo) => {
   try {
     const tab = await chrome.tabs.get(activeInfo.tabId);
     const domain = getHostnameFromUrl(tab?.url);
     const nextStore = await flushElapsedTime(domain);
+    await recordDistractionSwitchIfNeeded(domain, nextStore);
     await maybeBlockDistractingTab(activeInfo.tabId, tab?.url, nextStore);
     if (nextStore.auth && !getEffectiveTimerStatus(nextStore).active) {
       void checkCloudTimerStatus(false);
@@ -1931,15 +2118,26 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   ) {
     void syncNowPlayingFromExtension(false);
   }
-  if (!changeInfo.url && changeInfo.status !== "complete") return;
+  if (!changeInfo.url && changeInfo.status !== "loading" && changeInfo.status !== "complete") {
+    return;
+  }
+
+  const targetUrl = changeInfo.url || tab?.url || "";
+  const storeNow = await getStore();
+  if (storeNow.deepFocusEnabled && targetUrl) {
+    await maybeBlockDistractingTab(tabId, targetUrl, storeNow);
+  }
+
   if (!tab?.active) return;
   const win = await chrome.windows.get(tab.windowId).catch(() => null);
   if (!win?.focused) return;
-  const nextStore = await flushElapsedTime(getHostnameFromUrl(tab.url));
-  await maybeBlockDistractingTab(tabId, tab.url, nextStore);
+  const domain = getHostnameFromUrl(targetUrl);
+  const nextStore = await flushElapsedTime(domain);
+  await recordDistractionSwitchIfNeeded(domain, nextStore);
+  await maybeBlockDistractingTab(tabId, targetUrl, nextStore);
   if (nextStore.auth && !getEffectiveTimerStatus(nextStore).active) {
     void checkCloudTimerStatus(false);
-    void maybePromptStudySite(tab.url);
+    void maybePromptStudySite(targetUrl);
   }
 });
 
@@ -2110,6 +2308,9 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         cleanDeskEnabled: store.cleanDeskEnabled,
         parkedTabs: store.parkedTabs,
         strictBlockerEnabled: Boolean(store.strictBlockerEnabled),
+        deepFocusEnabled: Boolean(store.deepFocusEnabled),
+        distractionSwitchCount: Number(store.distractionSwitchCount) || 0,
+        lastDistractionSwitchAt: Number(store.lastDistractionSwitchAt) || 0,
         isPro: Boolean(store.isPro),
         nowPlaying: store.currentNowPlaying,
         shareListening: store.shareListening !== false,
@@ -2371,6 +2572,26 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         await syncTodayToSupabase(true);
       }
       sendResponse({ ok: true, summary });
+      return;
+    }
+
+    if (message?.type === "SET_DEEP_FOCUS") {
+      const wantEnabled = Boolean(message.enabled);
+      await chrome.storage.local.set({ deepFocusEnabled: wantEnabled });
+      const updatedStore = await getStore();
+      let blockedCount = 0;
+      if (wantEnabled) {
+        blockedCount = await enforceDeepFocusOnAllOpenTabs(updatedStore);
+      }
+      await updateBadgeAndAlert(updatedStore, updatedStore.activeSession?.domain || null);
+      if (updatedStore.auth) {
+        void pushDeepFocusToCloud(updatedStore.auth, wantEnabled);
+      }
+      sendResponse({
+        ok: true,
+        deepFocusEnabled: wantEnabled,
+        blockedCount,
+      });
       return;
     }
 

@@ -72,6 +72,10 @@ export type SessionReportData = {
   topDistractions: SessionDistractionApp[];
   grade: SessionGrade;
   focusScore?: number;
+  longestBlockMinutes?: number;
+  earlySwitches?: number;
+  plannedBreaks?: number;
+  weightedMinutes?: number;
   pauseCount?: number | null;
   avgPausesPerSession?: number | null;
   isPomodoroBreakNext: boolean;
@@ -400,6 +404,9 @@ export async function buildSessionReport({
   todayContributionSeconds,
   pauseCount = null,
   avgPausesPerSession = null,
+  blockDurationsSeconds,
+  earlySwitches = 0,
+  plannedBreaks = 0,
 }: {
   userId: string;
   subject: string;
@@ -418,6 +425,9 @@ export async function buildSessionReport({
   todayContributionSeconds?: number;
   pauseCount?: number | null;
   avgPausesPerSession?: number | null;
+  blockDurationsSeconds?: number[];
+  earlySwitches?: number;
+  plannedBreaks?: number;
 }): Promise<SessionReportData> {
   const safeDuration = Math.max(1, Math.floor(durationSeconds));
   const now = new Date();
@@ -561,6 +571,9 @@ export async function buildSessionReport({
   const grade = computeSessionGrade(focusPurityPercent, distractionTracked);
   const focusScoreResult = computeSessionFocusScore({
     durationSeconds: safeDuration,
+    blockDurationsSeconds,
+    earlySwitches,
+    plannedBreaks,
     distractingSeconds: sessionDistractingSeconds,
     distractionTracked,
   });
@@ -620,6 +633,10 @@ export async function buildSessionReport({
     topDistractions,
     grade,
     focusScore: focusScoreResult.score,
+    longestBlockMinutes: focusScoreResult.longestBlockMinutes,
+    earlySwitches: focusScoreResult.earlySwitches,
+    plannedBreaks: focusScoreResult.plannedBreaks,
+    weightedMinutes: focusScoreResult.weightedMinutes,
     pauseCount,
     avgPausesPerSession,
     isPomodoroBreakNext,

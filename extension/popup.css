@@ -302,6 +302,73 @@ body {
   margin-top: 2px;
 }
 
+.deep-focus-banner {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #111113;
+  color: #f4f4f5;
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.deep-focus-banner:hover {
+  border-color: rgba(167, 139, 250, 0.45);
+}
+
+.deep-focus-banner.is-on {
+  border-color: rgba(167, 139, 250, 0.65);
+  background: linear-gradient(110deg, rgba(109, 40, 217, 0.22), #111113 85%);
+  box-shadow: 0 0 18px rgba(139, 92, 246, 0.24);
+}
+
+.deep-focus-copy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.deep-focus-title {
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.deep-focus-desc {
+  margin: 1px 0 0;
+  font-size: 9.5px;
+  color: #a1a1aa;
+}
+
+.deep-focus-banner.is-on .deep-focus-desc {
+  color: #ddd6fe;
+}
+
+.deep-focus-pill {
+  flex-shrink: 0;
+  border-radius: 999px;
+  padding: 3px 8px;
+  font-size: 10px;
+  font-weight: 700;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.06);
+  color: #d4d4d8;
+}
+
+.deep-focus-banner.is-on .deep-focus-pill {
+  border-color: rgba(167, 139, 250, 0.65);
+  background: rgba(139, 92, 246, 0.3);
+  color: #f5f3ff;
+}
+
 .quick-chips {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

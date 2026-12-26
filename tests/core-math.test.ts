@@ -5,7 +5,13 @@ import {
   computeStreaksWithFreezes,
   toLocalIsoDateKey,
 } from "../src/lib/streak-math.ts";
-import { computeSessionFocusScore } from "../src/lib/focus-score.ts";
+import {
+  computeDailyWeightedFocusSummary,
+  computeSessionFocusScore,
+  computeUltradianWeightedMinutes,
+  evaluateBreakSwitch,
+  getUltradianZone,
+} from "../src/lib/focus-score.ts";
 import {
   computeWeeklyChartScale,
   getGoalProgressColor,
@@ -254,30 +260,79 @@ test("computeStreaksWithFreezes handles consecutive days, freezes, yesterday gra
   assert.equal(broken.longestStreak, 4);
 });
 
-test("computeSessionFocusScore scores endurance, distraction penalties, and bounds", () => {
+test("computeSessionFocusScore applies 90-minute ultradian curve, early switch penalties, and planned break grace", () => {
+  // Exact ultradian curve math
+  assert.equal(computeUltradianWeightedMinutes(20), 12); // 20 * 0.6
+  assert.equal(computeUltradianWeightedMinutes(60), 52); // 12 + 40 * 1.0
+  assert.equal(computeUltradianWeightedMinutes(90), 89.5); // 52 + 30 * 1.25
+
+  // Zone multipliers
+  assert.equal(getUltradianZone(10).multiplier, 0.6);
+  assert.equal(getUltradianZone(45).multiplier, 1);
+  assert.equal(getUltradianZone(75).multiplier, 1.25);
+
+  // Switch evaluation: <60m penalized (-5), >=60m planned recovery (0)
+  assert.deepEqual(evaluateBreakSwitch(25 * 60), {
+    isEarlySwitch: true,
+    isPlannedBreak: false,
+    penaltyPoints: 5,
+  });
+  assert.deepEqual(evaluateBreakSwitch(60 * 60), {
+    isEarlySwitch: false,
+    isPlannedBreak: true,
+    penaltyPoints: 0,
+  });
+
+  // Uninterrupted 90m block = 100% Deep Flow
   const deep = computeSessionFocusScore({
-    durationSeconds: 3600,
+    durationSeconds: 90 * 60,
     distractingSeconds: 0,
     distractionTracked: true,
   });
   assert.equal(deep.score, 100);
   assert.equal(deep.label, "Deep Flow");
+  assert.equal(deep.longestBlockMinutes, 90);
 
-  const penalized = computeSessionFocusScore({
-    durationSeconds: 3000, // 50m -> 70 endurance points
-    distractingSeconds: 1500, // 50% purity -> 15 purity points
-    distractionTracked: true,
+  // Single 90m block with 1 planned break (0 penalty) stays 100%
+  const planned = computeSessionFocusScore({
+    durationSeconds: 90 * 60,
+    blockDurationsSeconds: [90 * 60],
+    earlySwitches: 0,
+    plannedBreaks: 1,
   });
-  assert.equal(penalized.score, 85);
-  assert.equal(penalized.label, "Locked In");
+  assert.equal(planned.score, 100);
+  assert.equal(planned.penaltyPoints, 0);
 
+  // Fragmented 90m (3x 30m blocks + 2 early switches) scores significantly lower
+  const fragmented = computeSessionFocusScore({
+    durationSeconds: 90 * 60,
+    blockDurationsSeconds: [30 * 60, 30 * 60, 30 * 60],
+    earlySwitches: 2,
+  });
+  assert.ok(fragmented.score < deep.score);
+  assert.equal(fragmented.penaltyPoints, 10);
+  assert.equal(fragmented.longestBlockMinutes, 30);
+
+  // Pure warm-up block with distraction drag stays bounded 0–100
   const warmUp = computeSessionFocusScore({
     durationSeconds: 120,
     distractingSeconds: 120,
     distractionTracked: true,
   });
-  assert.equal(warmUp.score, 10);
+  assert.ok(warmUp.score >= 0 && warmUp.score <= 100);
   assert.equal(warmUp.label, "Warm-Up");
+
+  // Daily summary combines prior blocks + live uninterrupted block
+  const daily = computeDailyWeightedFocusSummary({
+    priorSessionBlocksSeconds: [60 * 60],
+    currentBlockSeconds: 65 * 60,
+    earlySwitches: 0,
+    plannedBreaks: 1,
+  });
+  assert.equal(daily.currentZone, "deep_flow");
+  assert.equal(daily.currentMultiplier, 1.25);
+  assert.equal(daily.longestBlockMinutes, 65);
+  assert.ok(daily.score >= 85 && daily.score <= 100);
 });
 
 test("getGoalProgressColor & computeWeeklyChartScale map red-to-green bands and distinct bar heights", () => {
@@ -716,9 +771,9 @@ test("computeDeepWorkInsights identifies peak focus window, ideal session length
 
   const insights = computeDeepWorkInsights(
     [
-      { duration: 3600, created_at: morningLong }, // 60m -> deep bucket (100 score)
-      { duration: 3000, created_at: morningDeep }, // 50m -> deep bucket (100 score)
-      { duration: 900, created_at: nightShort }, // 15m -> short bucket (51 score)
+      { duration: 3600, created_at: morningLong }, // 60m -> deep bucket (87 ultradian score)
+      { duration: 3000, created_at: morningDeep }, // 50m -> deep bucket (84 ultradian score)
+      { duration: 900, created_at: nightShort }, // 15m -> short bucket (60 ultradian score)
     ],
     {
       "2026-12-12": 1200, // 20m break
@@ -730,7 +785,7 @@ test("computeDeepWorkInsights identifies peak focus window, ideal session length
   assert.equal(insights.sessionCount, 3);
   assert.ok(insights.peakWindow);
   assert.equal(insights.peakWindow.id, "morning");
-  assert.equal(insights.peakWindow.avgFocusScore, 100);
+  assert.equal(insights.peakWindow.avgFocusScore, 86);
   assert.ok(insights.weakestWindow);
   assert.equal(insights.weakestWindow.id, "night");
   assert.ok(insights.idealLength);

@@ -1,8 +1,8 @@
 {
-  "version": "2.2.36",
-  "buildCode": 72,
+  "version": "2.2.37",
+  "buildCode": 73,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Redesigned the StudyTracker Apps page with an all-platform overview grid (Android, iPhone & iPad, Windows PC Guard, Browser Extension), tabbed setup guides, and a Browser Extension spotlight with live 'Listening to' sharing & all 3 animated Pro music effects.",
-  "releasedAt": "2026-12-22T08:55:00Z"
+  "notes": "Weighted 90-minute ultradian Focus Score (0.6x/1.0x/1.25x with early-switch penalties and 60m+ recovery grace), Deep Focus Mode toggle & strict tab blocking, live Effect Unlocked preview modal, post-session #1 Champion Quote modal, inline Friend Request Accept/Reject controls in notifications, and Chrome Extension v2.1.0.",
+  "releasedAt": "2026-12-26T08:10:00Z"
 }

@@ -339,8 +339,27 @@ function SessionReportModalContent({
                         distractingSeconds: report.sessionDistractingSeconds,
                         distractionTracked: report.distractionTracked,
                       }).score}
-                  /100
+                  %
                 </span>
+                {typeof report.longestBlockMinutes === "number" &&
+                  report.longestBlockMinutes >= 1 && (
+                    <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11px] font-medium text-white/70 tabular-nums">
+                      Longest block {report.longestBlockMinutes}m
+                    </span>
+                  )}
+                {typeof report.earlySwitches === "number" &&
+                  report.earlySwitches > 0 && (
+                    <span className="rounded-md border border-amber-400/35 bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-amber-200 tabular-nums">
+                      Early switches: {report.earlySwitches}
+                    </span>
+                  )}
+                {(!report.earlySwitches || report.earlySwitches === 0) &&
+                  typeof report.plannedBreaks === "number" &&
+                  report.plannedBreaks > 0 && (
+                    <span className="rounded-md border border-teal-400/35 bg-teal-500/12 px-2 py-0.5 text-[11px] font-medium text-teal-200">
+                      Planned break · 0 penalty
+                    </span>
+                  )}
                 {report.queuedOffline && (
                   <span className="rounded-md border border-amber-500/35 bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-amber-200">
                     Offline Queue · Will Auto-Sync

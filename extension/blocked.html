@@ -22,15 +22,22 @@
         color: #f4f4f5;
         font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
       }
+      body.mode-deep-focus {
+        background: radial-gradient(ellipse at top, rgba(139, 92, 246, 0.2), transparent 55%), #09090b;
+      }
       .card {
         width: 100%;
-        max-width: 480px;
+        max-width: 490px;
         background: #111113;
         border: 1px solid rgba(16, 185, 129, 0.35);
         border-radius: 24px;
         padding: 32px;
         text-align: center;
         box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+      }
+      body.mode-deep-focus .card {
+        border-color: rgba(139, 92, 246, 0.45);
+        box-shadow: 0 24px 70px rgba(76, 29, 149, 0.28);
       }
       .pill {
         display: inline-flex;
@@ -45,6 +52,11 @@
         background: rgba(16, 185, 129, 0.15);
         border: 1px solid rgba(16, 185, 129, 0.35);
         color: #6ee7b7;
+      }
+      body.mode-deep-focus .pill {
+        background: rgba(139, 92, 246, 0.18);
+        border-color: rgba(167, 139, 250, 0.45);
+        color: #ddd6fe;
       }
       .icon {
         width: 56px;
@@ -68,20 +80,51 @@
         padding: 2px 8px;
         border-radius: 8px;
       }
+      .category-tag {
+        display: inline-block;
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        padding: 2px 7px;
+        border-radius: 6px;
+        background: rgba(255, 255, 255, 0.08);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        color: #e4e4e7;
+      }
       p {
         margin: 10px 0 0;
         font-size: 14px;
         line-height: 1.55;
         color: #a1a1aa;
       }
-      .subject-box {
+      .timer-box {
         margin-top: 18px;
-        padding: 12px 14px;
-        border-radius: 14px;
+        padding: 16px;
+        border-radius: 16px;
         background: #09090b;
-        border: 1px solid rgba(255, 255, 255, 0.08);
-        font-size: 13px;
-        color: #e4e4e7;
+        border: 1px solid rgba(255, 255, 255, 0.09);
+      }
+      .timer-label {
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #a1a1aa;
+      }
+      .timer-clock {
+        margin-top: 6px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 34px;
+        font-weight: 800;
+        letter-spacing: 0.03em;
+        font-variant-numeric: tabular-nums;
+        color: #ffffff;
+      }
+      .timer-sub {
+        margin-top: 6px;
+        font-size: 12px;
+        color: #a1a1aa;
       }
       .actions {
         margin-top: 22px;
@@ -121,20 +164,25 @@
   <body>
     <main class="card">
       <img src="icon.png" alt="StudyTracker" class="icon" />
-      <span class="pill">🛡️ Strict Focus Shield Active</span>
-      <h1>Stay Locked In</h1>
-      <p>
-        <span id="blocked-domain" class="domain">This site</span> is blocked while
+      <span id="mode-pill" class="pill">🛡️ Strict Focus Shield Active</span>
+      <h1 id="headline">Stay Locked In</h1>
+      <p id="reason-copy">
+        <span id="blocked-domain" class="domain">This site</span>
+        (<span id="blocked-category" class="category-tag">Distracting</span>) is blocked while
         your StudyTracker Focus Timer is running.
       </p>
-      <div id="subject-box" class="subject-box">
-        Active session: <strong id="active-subject">Focus Timer</strong>
+      <div class="timer-box">
+        <div id="timer-label" class="timer-label">Remaining in 90m Focus Block</div>
+        <div id="timer-clock" class="timer-clock">90:00</div>
+        <div id="subject-box" class="timer-sub">
+          Active session: <strong id="active-subject">Focus Timer</strong>
+        </div>
       </div>
       <div class="actions">
         <button id="return-btn" type="button" class="btn-primary">
-          Return to StudyTracker Timer
+          Return to Study
         </button>
-        <button id="snooze-btn" type="button" class="btn-secondary">
+        <button id="secondary-btn" type="button" class="btn-secondary">
           Snooze Blocker for 5 Minutes
         </button>
       </div>

@@ -272,6 +272,7 @@ function renderState(res) {
     lastSyncError,
     timerStatus,
     strictBlockerEnabled,
+    deepFocusEnabled,
     isPro,
     nowPlaying,
     shareListening,
@@ -329,6 +330,20 @@ function renderState(res) {
   if (strictChip) {
     strictChip.textContent = strictBlockerEnabled && isPro ? "🛡️ Blocker: On" : "🛡️ Blocker: Off";
     strictChip.classList.toggle("chip-on", Boolean(strictBlockerEnabled && isPro));
+  }
+
+  const dfBtn = document.getElementById("deep-focus-toggle-btn");
+  const dfPill = document.getElementById("deep-focus-pill");
+  const dfDesc = document.getElementById("deep-focus-desc");
+  const dfIcon = document.getElementById("deep-focus-icon");
+  if (dfBtn && dfPill && dfDesc) {
+    const on = Boolean(deepFocusEnabled);
+    dfBtn.classList.toggle("is-on", on);
+    dfPill.textContent = on ? "On" : "Off";
+    dfDesc.textContent = on
+      ? "Active · Only Study sites & StudyTracker allowed"
+      : "Off · Blocks Distracting & Neutral tabs when enabled";
+    if (dfIcon) dfIcon.textContent = on ? "🔒" : "🛡️";
   }
 
   renderParkedTabs(parkedTabs);
@@ -800,6 +815,26 @@ document.getElementById("chip-park-tabs").addEventListener("click", async () => 
       ? `Parked ${res.parkedCount} distracting tab${res.parkedCount === 1 ? "" : "s"}.`
       : "No distracting tabs to park."
   );
+  await refresh();
+});
+
+document.getElementById("deep-focus-toggle-btn").addEventListener("click", async () => {
+  const nextEnabled = !Boolean(lastState?.deepFocusEnabled);
+  const res = await sendMsg({
+    type: "SET_DEEP_FOCUS",
+    enabled: nextEnabled,
+  });
+  if (nextEnabled) {
+    const count = Number(res?.blockedCount) || 0;
+    showFeedback(
+      "timer-feedback",
+      count > 0
+        ? `Deep Focus ON — blocked ${count} open tab${count === 1 ? "" : "s"}.`
+        : "Deep Focus ON — Study sites only."
+    );
+  } else {
+    showFeedback("timer-feedback", "Deep Focus Mode turned off.");
+  }
   await refresh();
 });
 

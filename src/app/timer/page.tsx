@@ -26,10 +26,19 @@ const SessionReportModal = dynamic(
   () => import("@/components/session-report-modal"),
   { ssr: false }
 );
+const TimerFocusStrip = dynamic(
+  () => import("@/components/timer-focus-strip"),
+  { ssr: false }
+);
 const StudyRewardsCard = dynamic(
   () => import("@/components/study-rewards-card"),
   { ssr: false }
 );
+import {
+  computeDailyWeightedFocusSummary,
+  computeSessionFocusScore,
+  evaluateBreakSwitch,
+} from "@/lib/focus-score";
 import {
   evaluateChampionQuoteEligibility,
   parseDailyChampionQuote,
@@ -390,11 +399,55 @@ async function insertSessionWithOptionalNote(payload: {
   duration: number;
   note: string | null;
   created_at?: string;
+  focus_score?: number | null;
+  longest_block_minutes?: number | null;
+  early_switches?: number | null;
 }): Promise<{ id: number | null; error: { message: string } | null }> {
-  if (payload.note) {
-    const withNote = await supabase
+  const hasFocusMetrics =
+    typeof payload.focus_score === "number" ||
+    typeof payload.longest_block_minutes === "number" ||
+    typeof payload.early_switches === "number";
+
+  if (payload.note || hasFocusMetrics) {
+    const withAll = await supabase
       .from("study_sessions")
       .insert(payload)
+      .select("id")
+      .single();
+    if (!withAll.error) {
+      return {
+        id: typeof withAll.data?.id === "number" ? withAll.data.id : null,
+        error: null,
+      };
+    }
+    const missingOptionalCol =
+      withAll.error.message.includes("note") ||
+      withAll.error.message.includes("focus_score") ||
+      withAll.error.message.includes("longest_block_minutes") ||
+      withAll.error.message.includes("early_switches");
+    if (!missingOptionalCol) {
+      return { id: null, error: withAll.error };
+    }
+  }
+
+  // Fallback without new focus columns (keeps note if supported)
+  if (payload.note) {
+    const noteOnlyPayload: {
+      user_id: string;
+      subject: string;
+      duration: number;
+      note: string;
+      created_at?: string;
+    } = {
+      user_id: payload.user_id,
+      subject: payload.subject,
+      duration: payload.duration,
+      note: payload.note,
+    };
+    if (payload.created_at) noteOnlyPayload.created_at = payload.created_at;
+    const withNote = await supabase
+      .from("study_sessions")
+      .insert(noteOnlyPayload)
       .select("id")
       .single();
     if (!withNote.error) {
@@ -442,6 +495,9 @@ async function persistSplitSessionSlices(params: {
   subject: string;
   note: string | null;
   slices: DaySessionSlice[];
+  focusScore?: number;
+  longestBlockMinutes?: number;
+  earlySwitches?: number;
 }): Promise<{
   primarySessionId: number | null;
   savedOffline: boolean;
@@ -477,6 +533,15 @@ async function persistSplitSessionSlices(params: {
           duration: slice.durationSeconds,
           note: params.note,
           created_at: slice.createdAtIso,
+          ...(typeof params.focusScore === "number"
+            ? { focus_score: params.focusScore }
+            : {}),
+          ...(typeof params.longestBlockMinutes === "number"
+            ? { longest_block_minutes: params.longestBlockMinutes }
+            : {}),
+          ...(typeof params.earlySwitches === "number"
+            ? { early_switches: params.earlySwitches }
+            : {}),
         });
         id = res.id;
         error = res.error;
@@ -550,6 +615,8 @@ async function persistSplitSessionSlices(params: {
   };
 }
 
+const DEEP_FOCUS_STORAGE_KEY = "studytracker_deep_focus_v1";
+
 const MICRO_BREAK_TIPS = [
   "Look at something 20ft away for 20 seconds (20-20-20 rule) to relax eye strain.",
   "Stand up, roll your shoulders back, and take 3 slow deep breaths.",
@@ -582,6 +649,22 @@ export default function TimerPage() {
   const [sessionIntention, setSessionIntention] = useState("");
   const [pauseCount, setPauseCount] = useState(0);
   const pauseCountRef = useRef(0);
+  const [completedFocusBlocksSec, setCompletedFocusBlocksSec] = useState<
+    number[]
+  >([]);
+  const completedFocusBlocksSecRef = useRef<number[]>([]);
+  const [currentBlockAccumulatedMs, setCurrentBlockAccumulatedMs] = useState(0);
+  const currentBlockAccumulatedMsRef = useRef(0);
+  const [currentBlockStartedAtMs, setCurrentBlockStartedAtMs] = useState<
+    number | null
+  >(null);
+  const currentBlockStartedAtMsRef = useRef<number | null>(null);
+  const [earlySwitchesCount, setEarlySwitchesCount] = useState(0);
+  const earlySwitchesCountRef = useRef(0);
+  const [plannedBreaksCount, setPlannedBreaksCount] = useState(0);
+  const plannedBreaksCountRef = useRef(0);
+  const [deepFocusEnabled, setDeepFocusEnabled] = useState(false);
+  const lastSeenExtDistractionSwitchesRef = useRef<number | null>(null);
   const [showMobileIntention, setShowMobileIntention] = useState(false);
   const targetGoalCelebratedRef = useRef(false);
   const celebratedRewardKeysRef = useRef<Set<string>>(new Set());
@@ -744,10 +827,22 @@ export default function TimerPage() {
         type?: string;
         payload?: {
           ok?: boolean;
+          enabled?: boolean;
+          deepFocusEnabled?: boolean;
+          distractionSwitchCount?: number;
           summary?: { apps?: TrackedAppEntry[] };
         };
       };
-      if (!msg || msg.type !== "STUDYTRACKER_EXT_STATE" || !msg.payload?.ok) {
+      if (!msg) return;
+
+      if (msg.type === "STUDYTRACKER_EXT_DEEP_FOCUS" && msg.payload) {
+        const nextDf = Boolean(msg.payload.enabled);
+        setDeepFocusEnabled(nextDf);
+        writeStoredString(DEEP_FOCUS_STORAGE_KEY, nextDf ? "1" : "0");
+        return;
+      }
+
+      if (msg.type !== "STUDYTRACKER_EXT_STATE" || !msg.payload?.ok) {
         return;
       }
       const apps = msg.payload.summary?.apps;
@@ -757,7 +852,54 @@ export default function TimerPage() {
           source: "extension" as const,
         }));
       }
+      if (typeof msg.payload.deepFocusEnabled === "boolean") {
+        const nextDf = msg.payload.deepFocusEnabled;
+        setDeepFocusEnabled(nextDf);
+        writeStoredString(DEEP_FOCUS_STORAGE_KEY, nextDf ? "1" : "0");
+      }
+      if (typeof msg.payload.distractionSwitchCount === "number") {
+        const incomingSwitches = msg.payload.distractionSwitchCount;
+        const prevSwitches = lastSeenExtDistractionSwitchesRef.current;
+        lastSeenExtDistractionSwitchesRef.current = incomingSwitches;
+        if (
+          prevSwitches !== null &&
+          incomingSwitches > prevSwitches &&
+          startedAtRef.current !== null
+        ) {
+          const nowMs = Date.now();
+          const blockStart = currentBlockStartedAtMsRef.current ?? startedAtRef.current;
+          const blockSec = Math.floor(
+            (currentBlockAccumulatedMsRef.current +
+              Math.max(0, nowMs - blockStart)) /
+              1000
+          );
+          if (blockSec > 0) {
+            const nextBlocks = [...completedFocusBlocksSecRef.current, blockSec];
+            completedFocusBlocksSecRef.current = nextBlocks;
+            setCompletedFocusBlocksSec(nextBlocks);
+          }
+          const switchEval = evaluateBreakSwitch(blockSec);
+          if (switchEval.isEarlySwitch) {
+            earlySwitchesCountRef.current += 1;
+            setEarlySwitchesCount(earlySwitchesCountRef.current);
+          } else if (switchEval.isPlannedBreak) {
+            plannedBreaksCountRef.current += 1;
+            setPlannedBreaksCount(plannedBreaksCountRef.current);
+          }
+          currentBlockAccumulatedMsRef.current = 0;
+          setCurrentBlockAccumulatedMs(0);
+          currentBlockStartedAtMsRef.current = nowMs;
+          setCurrentBlockStartedAtMs(nowMs);
+        }
+      }
     };
+
+    const initDfTimer = window.setTimeout(() => {
+      const savedDf = readStoredString(DEEP_FOCUS_STORAGE_KEY);
+      if (savedDf === "1") {
+        setDeepFocusEnabled(true);
+      }
+    }, 0);
 
     window.addEventListener("message", handleExtensionState);
     window.postMessage(
@@ -766,6 +908,7 @@ export default function TimerPage() {
     );
 
     return () => {
+      window.clearTimeout(initDfTimer);
       window.removeEventListener("message", handleExtensionState);
     };
   }, []);
@@ -2945,6 +3088,10 @@ export default function TimerPage() {
     }
     setSessionGuardModal(null);
     setStartedAt(now);
+    if (timerMode !== "pomodoro" || pomodoroPhase === "focus") {
+      currentBlockStartedAtMsRef.current = now;
+      setCurrentBlockStartedAtMs(now);
+    }
 
     if (isFreshFocusStart) {
       if (typeof window !== "undefined") {
@@ -3031,6 +3178,19 @@ export default function TimerPage() {
       }
     }
     const totalMs = accumulatedMs + Math.max(0, now - startedAt);
+    if (
+      (timerMode !== "pomodoro" || pomodoroPhase === "focus") &&
+      currentBlockStartedAtMsRef.current !== null &&
+      now > currentBlockStartedAtMsRef.current
+    ) {
+      const nextBlockAcc =
+        currentBlockAccumulatedMsRef.current +
+        Math.max(0, now - currentBlockStartedAtMsRef.current);
+      currentBlockAccumulatedMsRef.current = nextBlockAcc;
+      setCurrentBlockAccumulatedMs(nextBlockAcc);
+    }
+    currentBlockStartedAtMsRef.current = null;
+    setCurrentBlockStartedAtMs(null);
     setAccumulatedMs(totalMs);
     startedAtRef.current = null;
     setStartedAt(null);
@@ -3069,6 +3229,16 @@ export default function TimerPage() {
     setSeconds(0);
     pauseCountRef.current = 0;
     setPauseCount(0);
+    completedFocusBlocksSecRef.current = [];
+    setCompletedFocusBlocksSec([]);
+    currentBlockAccumulatedMsRef.current = 0;
+    setCurrentBlockAccumulatedMs(0);
+    currentBlockStartedAtMsRef.current = null;
+    setCurrentBlockStartedAtMs(null);
+    earlySwitchesCountRef.current = 0;
+    setEarlySwitchesCount(0);
+    plannedBreaksCountRef.current = 0;
+    setPlannedBreaksCount(0);
     lastCheckInAtRef.current = null;
     setLastCheckInAt(null);
     setCheckInSecondsLeft(null);
@@ -3130,6 +3300,16 @@ export default function TimerPage() {
     setSeconds(0);
     pauseCountRef.current = 0;
     setPauseCount(0);
+    completedFocusBlocksSecRef.current = [];
+    setCompletedFocusBlocksSec([]);
+    currentBlockAccumulatedMsRef.current = 0;
+    setCurrentBlockAccumulatedMs(0);
+    currentBlockStartedAtMsRef.current = null;
+    setCurrentBlockStartedAtMs(null);
+    earlySwitchesCountRef.current = 0;
+    setEarlySwitchesCount(0);
+    plannedBreaksCountRef.current = 0;
+    setPlannedBreaksCount(0);
     pomodoroTargetChimedRef.current = false;
     setPomodoroPhase("focus");
     setStatusBanner("");
@@ -3214,6 +3394,45 @@ export default function TimerPage() {
     };
   }, [activeBreakStartedAtMs]);
 
+  const toggleDeepFocus = () => {
+    const nextEnabled = !deepFocusEnabled;
+    triggerHaptic(nextEnabled ? "success" : "light");
+    setDeepFocusEnabled(nextEnabled);
+    writeStoredString(DEEP_FOCUS_STORAGE_KEY, nextEnabled ? "1" : "0");
+    if (typeof window !== "undefined") {
+      window.postMessage(
+        {
+          type: "STUDYTRACKER_EXT_SET_DEEP_FOCUS",
+          enabled: nextEnabled,
+        },
+        window.location.origin
+      );
+    }
+    const uid = currentUserIdRef.current;
+    if (uid) {
+      void supabase
+        .from("profiles")
+        .update({
+          deep_focus_enabled: nextEnabled,
+          deep_focus_updated_at: new Date().toISOString(),
+        })
+        .eq("user_id", uid)
+        .then(({ error }) => {
+          if (error) {
+            // Safe no-op if migration isn't applied yet
+          }
+        });
+    }
+    if (nextEnabled) {
+      toast.success(
+        "🔒 Deep Focus Mode ON",
+        "Extension now blocks both Distracting & Neutral tabs (Study sites stay open)."
+      );
+    } else {
+      toast.info("Deep Focus Mode turned off");
+    }
+  };
+
   const startTrackedBreak = () => {
     if (activeBreakStartedAtMs !== null) return;
     primeAudioEngine();
@@ -3224,6 +3443,39 @@ export default function TimerPage() {
       startedAt !== null
         ? accumulatedMs + Math.max(0, now - startedAt)
         : accumulatedMs;
+    const activeBlockMs =
+      currentBlockAccumulatedMsRef.current +
+      (currentBlockStartedAtMsRef.current !== null
+        ? Math.max(0, now - currentBlockStartedAtMsRef.current)
+        : 0);
+    const activeBlockSeconds = Math.floor(activeBlockMs / 1000);
+    let breakBanner = "☕ On Break — your break time is being tracked.";
+
+    if (activeBlockSeconds > 0) {
+      const nextBlocks = [
+        ...completedFocusBlocksSecRef.current,
+        activeBlockSeconds,
+      ];
+      completedFocusBlocksSecRef.current = nextBlocks;
+      setCompletedFocusBlocksSec(nextBlocks);
+      const switchEval = evaluateBreakSwitch(activeBlockSeconds);
+      if (switchEval.isEarlySwitch) {
+        earlySwitchesCountRef.current += 1;
+        setEarlySwitchesCount(earlySwitchesCountRef.current);
+        breakBanner =
+          "☕ Early break (<60m block) — -5% switch penalty applied. Block timer reset.";
+      } else if (switchEval.isPlannedBreak) {
+        plannedBreaksCountRef.current += 1;
+        setPlannedBreaksCount(plannedBreaksCountRef.current);
+        breakBanner =
+          "☕ Planned Recovery Break (60m+ block) — 0 switch penalty!";
+      }
+      currentBlockAccumulatedMsRef.current = 0;
+      setCurrentBlockAccumulatedMs(0);
+      currentBlockStartedAtMsRef.current = null;
+      setCurrentBlockStartedAtMs(null);
+    }
+
     if (startedAt !== null) {
       pauseTimerInternal(true, true, true);
     }
@@ -3236,7 +3488,7 @@ export default function TimerPage() {
       startedAtMs: now,
       autoResumeStudy: wasRunningStudy,
     });
-    setStatusBanner("☕ On Break — your break time is being tracked.");
+    setStatusBanner(breakBanner);
     void broadcastLiveStatus(LIVE_BREAK_STATUS_TOKEN, now);
     syncLiveLockScreenNotification({ trackedBreakStartMs: now });
     pushTimerTransition({
@@ -3303,6 +3555,16 @@ export default function TimerPage() {
     pomodoroTargetChimedRef.current = false;
     pauseCountRef.current = 0;
     setPauseCount(0);
+    completedFocusBlocksSecRef.current = [];
+    setCompletedFocusBlocksSec([]);
+    currentBlockAccumulatedMsRef.current = 0;
+    setCurrentBlockAccumulatedMs(0);
+    currentBlockStartedAtMsRef.current = null;
+    setCurrentBlockStartedAtMs(null);
+    earlySwitchesCountRef.current = 0;
+    setEarlySwitchesCount(0);
+    plannedBreaksCountRef.current = 0;
+    setPlannedBreaksCount(0);
     setPreset(nextPreset);
     if (nextPreset === "25-5") {
       setFocusMinutes(25);
@@ -3541,6 +3803,38 @@ export default function TimerPage() {
         return segs;
       })();
 
+    const finalBlockMs =
+      currentBlockAccumulatedMsRef.current +
+      (currentBlockStartedAtMsRef.current !== null
+        ? Math.max(0, finishNowSnapshot - currentBlockStartedAtMsRef.current)
+        : 0);
+    const finalBlockSeconds = Math.floor(finalBlockMs / 1000);
+    const sessionBlocksSeconds = [
+      ...completedFocusBlocksSecRef.current,
+      ...(finalBlockSeconds > 0 ? [finalBlockSeconds] : []),
+    ];
+    const effectiveSessionBlocks =
+      sessionBlocksSeconds.length > 0 ? sessionBlocksSeconds : [finalSeconds];
+    const sessionEarlySwitches = earlySwitchesCountRef.current;
+    const sessionPlannedBreaks = plannedBreaksCountRef.current;
+    const sessionWeightedScore = computeSessionFocusScore({
+      durationSeconds: finalSeconds,
+      blockDurationsSeconds: effectiveSessionBlocks,
+      earlySwitches: sessionEarlySwitches,
+      plannedBreaks: sessionPlannedBreaks,
+    });
+
+    completedFocusBlocksSecRef.current = [];
+    setCompletedFocusBlocksSec([]);
+    currentBlockAccumulatedMsRef.current = 0;
+    setCurrentBlockAccumulatedMs(0);
+    currentBlockStartedAtMsRef.current = null;
+    setCurrentBlockStartedAtMs(null);
+    earlySwitchesCountRef.current = 0;
+    setEarlySwitchesCount(0);
+    plannedBreaksCountRef.current = 0;
+    setPlannedBreaksCount(0);
+
     setAccumulatedMs(finalSeconds * 1000);
     startedAtRef.current = null;
     setStartedAt(null);
@@ -3612,6 +3906,9 @@ export default function TimerPage() {
         subject: cleanedSubject,
         note: encodedNote,
         slices: daySlices,
+        focusScore: sessionWeightedScore.score,
+        longestBlockMinutes: sessionWeightedScore.longestBlockMinutes,
+        earlySwitches: sessionEarlySwitches,
       });
 
       const goalPctAfter = Math.min(
@@ -3768,6 +4065,9 @@ export default function TimerPage() {
             todayContributionSeconds: todaySliceSeconds,
             pauseCount: sessionPauseCount,
             avgPausesPerSession,
+            blockDurationsSeconds: effectiveSessionBlocks,
+            earlySwitches: sessionEarlySwitches,
+            plannedBreaks: sessionPlannedBreaks,
           });
         } catch (reportErr) {
           console.warn("Could not build session report:", reportErr);
@@ -3894,6 +4194,11 @@ export default function TimerPage() {
             },
             isPomodoroBreakNext: isPomodoroCompletedFocus,
             breakMinutes,
+            focusScore: sessionWeightedScore.score,
+            longestBlockMinutes: sessionWeightedScore.longestBlockMinutes,
+            earlySwitches: sessionEarlySwitches,
+            plannedBreaks: sessionPlannedBreaks,
+            weightedMinutes: sessionWeightedScore.weightedMinutes,
             pauseCount: sessionPauseCount,
             avgPausesPerSession,
             queuedOffline: true,
@@ -4748,8 +5053,6 @@ export default function TimerPage() {
     breakSummary.todaySeconds +
     (isOnTrackedBreak ? activeBreakElapsedSeconds : 0);
   const todayStudyTotalSeconds = todayPriorSeconds + activeStudySeconds;
-  const combinedStudyAndBreakSeconds =
-    todayStudyTotalSeconds + todayBreakSeconds;
 
   useEffect(() => {
     if (!hasHydrated || !isRunning || todayStudyTotalSeconds <= 0) return;
@@ -4771,12 +5074,26 @@ export default function TimerPage() {
       }
     }
   }, [hasHydrated, isRunning, todayDayKey, todayStudyTotalSeconds, toast]);
-  const focusSplitPct =
-    combinedStudyAndBreakSeconds > 0
-      ? Math.round(
-          (todayStudyTotalSeconds / combinedStudyAndBreakSeconds) * 100
-        )
-      : 100;
+  const liveCurrentBlockSeconds = Math.floor(
+    (currentBlockAccumulatedMs +
+      (currentBlockStartedAtMs !== null
+        ? Math.max(0, seconds * 1000 - accumulatedMs)
+        : 0)) /
+      1000
+  );
+  const liveFocusSummary = computeDailyWeightedFocusSummary({
+    priorSessionBlocksSeconds:
+      todayPriorSeconds > 0 ? [todayPriorSeconds] : [],
+    completedSessionBlocksSeconds: completedFocusBlocksSec,
+    currentBlockSeconds:
+      liveCurrentBlockSeconds > 0
+        ? liveCurrentBlockSeconds
+        : !isBreakPhase
+          ? seconds
+          : 0,
+    earlySwitches: earlySwitchesCount,
+    plannedBreaks: plannedBreaksCount,
+  });
 
   const resetConfirmModal = isResetConfirmOpen ? (
     <div
@@ -5315,23 +5632,16 @@ export default function TimerPage() {
                 </button>
               )}
             </div>
-            <div className="mx-auto mt-3 flex max-w-sm flex-wrap items-center justify-between gap-2 text-[11px] text-white/55 tabular-nums">
-              {!isBreakPhase && (
-                <button
-                  type="button"
-                  onClick={() => startTrackedBreak()}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-blue-400/30 bg-blue-500/10 px-3 font-medium text-blue-200 transition hover:bg-blue-500/20"
-                >
-                  <span>☕ Take a Break</span>
-                </button>
-              )}
-              <span>
-                Breaks today:{" "}
-                <span className="font-mono font-semibold text-blue-300">
-                  {formatReportDuration(todayBreakSeconds)}
-                </span>
-              </span>
-            </div>
+            <TimerFocusStrip
+              studiedSecondsToday={todayStudyTotalSeconds}
+              breakSecondsToday={todayBreakSeconds}
+              focusSummary={liveFocusSummary}
+              deepFocusEnabled={deepFocusEnabled}
+              isBreakPhase={isBreakPhase}
+              compact
+              onTakeBreak={() => startTrackedBreak()}
+              onToggleDeepFocus={toggleDeepFocus}
+            />
           </>
           )}
         </div>
@@ -6774,43 +7084,16 @@ export default function TimerPage() {
           )}
         </div>
 
-        {/* Take a Break action + Live Study vs. Break Today strip */}
-        <div className="mx-auto mt-3 flex max-w-lg items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-[#09090b]/60 px-3 py-2 sm:mt-3.5 sm:rounded-2xl sm:border-white/[0.08] sm:bg-[#09090b]/90 sm:px-3.5 sm:py-2.5">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] tabular-nums sm:gap-x-3 sm:text-xs">
-            <span className="inline-flex items-center gap-1.5 text-white/70">
-              <span className="h-2 w-2 rounded-full bg-emerald-400" />
-              Studied:{" "}
-              <strong className="font-mono text-white">
-                {formatReportDuration(todayStudyTotalSeconds)}
-              </strong>
-            </span>
-            <span className="inline-flex items-center gap-1.5 text-white/70">
-              <span className="h-2 w-2 rounded-full bg-blue-400" />
-              Break:{" "}
-              <strong className="font-mono text-blue-300">
-                {formatReportDuration(todayBreakSeconds)}
-              </strong>
-            </span>
-            {todayBreakSeconds > 0 && todayStudyTotalSeconds > 0 && (
-              <span className="hidden text-[11px] text-white/45 sm:inline">
-                {focusSplitPct}% focus
-              </span>
-            )}
-          </div>
-
-          {!isBreakPhase && (
-            <button
-              type="button"
-              onClick={startTrackedBreak}
-              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-blue-400/25 bg-blue-500/10 px-2.5 text-[11px] font-medium text-blue-200 transition hover:bg-blue-500/20 sm:h-8 sm:rounded-xl sm:border-blue-400/35 sm:px-3 sm:text-xs sm:font-semibold"
-            >
-              <span aria-hidden="true">☕</span>
-              <span>
-                <span className="hidden sm:inline">Take a </span>Break
-              </span>
-            </button>
-          )}
-        </div>
+        {/* Weighted Focus Score + Take a Break + Deep Focus Mode strip */}
+        <TimerFocusStrip
+          studiedSecondsToday={todayStudyTotalSeconds}
+          breakSecondsToday={todayBreakSeconds}
+          focusSummary={liveFocusSummary}
+          deepFocusEnabled={deepFocusEnabled}
+          isBreakPhase={isBreakPhase}
+          onTakeBreak={startTrackedBreak}
+          onToggleDeepFocus={toggleDeepFocus}
+        />
 
         <StudyRewardsCard
           userId={currentUserId}

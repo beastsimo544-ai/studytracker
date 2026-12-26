@@ -182,6 +182,24 @@
       } catch {
         // Ignore invalidated extension context
       }
+      return;
+    }
+
+    if (data.type === "STUDYTRACKER_EXT_SET_DEEP_FOCUS") {
+      try {
+        chrome.runtime.sendMessage(
+          {
+            type: "SET_DEEP_FOCUS",
+            enabled: Boolean(data.enabled),
+          },
+          () => {
+            if (chrome.runtime.lastError) return;
+            forwardState(false);
+          }
+        );
+      } catch {
+        // Ignore invalidated extension context
+      }
     }
   });
 
@@ -201,6 +219,32 @@
       const shareChanged =
         Boolean(changes.shareListening) &&
         changes.shareListening.newValue !== changes.shareListening.oldValue;
+      const deepFocusChanged =
+        Boolean(changes.deepFocusEnabled) &&
+        changes.deepFocusEnabled.newValue !== changes.deepFocusEnabled.oldValue;
+      const switchChanged =
+        Boolean(changes.distractionSwitchCount) &&
+        changes.distractionSwitchCount.newValue !==
+          changes.distractionSwitchCount.oldValue;
+
+      if (deepFocusChanged) {
+        try {
+          window.postMessage(
+            {
+              type: "STUDYTRACKER_EXT_DEEP_FOCUS",
+              payload: { enabled: Boolean(changes.deepFocusEnabled.newValue) },
+            },
+            window.location.origin
+          );
+        } catch {
+          // Ignore cross-origin post errors
+        }
+      }
+
+      if (deepFocusChanged || switchChanged) {
+        forwardState(false);
+      }
+
       if (!trackChanged && !shareChanged) return;
 
       try {
