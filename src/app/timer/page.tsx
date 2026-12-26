@@ -75,6 +75,11 @@ import {
   syncAndroidWidgetData,
 } from "@/lib/android-screen-time";
 import {
+  loadFlipToFocusEnabled,
+  saveFlipToFocusEnabled,
+  startFlipToFocusWatcher,
+} from "@/lib/flip-to-focus";
+import {
   playCompletionChime,
   playPomodoroAlarmChime,
   playSubtleCue,
@@ -664,6 +669,13 @@ export default function TimerPage() {
   const [plannedBreaksCount, setPlannedBreaksCount] = useState(0);
   const plannedBreaksCountRef = useRef(0);
   const [deepFocusEnabled, setDeepFocusEnabled] = useState(false);
+  const [flipToFocusEnabled, setFlipToFocusEnabled] = useState(false);
+  const widgetActionHandledRef = useRef(false);
+  const flipActionsRef = useRef<{
+    isRunning: boolean;
+    startTimer: () => void;
+    pauseTimer: () => void;
+  }>({ isRunning: false, startTimer: () => {}, pauseTimer: () => {} });
   const lastSeenExtDistractionSwitchesRef = useRef<number | null>(null);
   const [showMobileIntention, setShowMobileIntention] = useState(false);
   const targetGoalCelebratedRef = useRef(false);
@@ -2760,6 +2772,61 @@ export default function TimerPage() {
 
   useEffect(() => {
     if (!hasHydrated) return;
+    const enabled = loadFlipToFocusEnabled();
+    const timer = window.setTimeout(() => setFlipToFocusEnabled(enabled), 0);
+    return () => window.clearTimeout(timer);
+  }, [hasHydrated]);
+
+  useEffect(() => {
+    if (!hasHydrated || !flipToFocusEnabled) return;
+    const stop = startFlipToFocusWatcher((faceDown) => {
+      const { isRunning: runningNow, startTimer: start, pauseTimer: pause } =
+        flipActionsRef.current;
+      if (faceDown && !runningNow) {
+        triggerHaptic("success");
+        start();
+        toast.info("📱 Flip-to-Focus started", "Phone face-down — timer running.");
+      } else if (!faceDown && runningNow) {
+        pause();
+        toast.info("📱 Flip-to-Focus paused", "Put your phone face-down to resume.");
+      }
+    });
+    return stop;
+  }, [hasHydrated, flipToFocusEnabled, toast]);
+
+  useEffect(() => {
+    if (!hasHydrated || typeof window === "undefined") return;
+    if (widgetActionHandledRef.current) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("widgetAction") !== "toggle") return;
+    widgetActionHandledRef.current = true;
+    const cleanUrl = `${window.location.pathname}${window.location.hash}`;
+    window.history.replaceState({}, "", cleanUrl);
+    const t = window.setTimeout(() => {
+      const { isRunning: runningNow, startTimer: start, pauseTimer: pause } =
+        flipActionsRef.current;
+      if (runningNow) {
+        pause();
+      } else {
+        start();
+      }
+    }, 150);
+    return () => window.clearTimeout(t);
+  }, [hasHydrated]);
+
+  useEffect(() => {
+    if (!hasHydrated || !isAndroidNative()) return;
+    const onBreak = activeBreakStartedAtMs !== null || pomodoroPhase === "break";
+    void syncAndroidWidgetData({
+      todaySeconds: todayPriorSeconds + (onBreak ? 0 : seconds),
+      goalSeconds: Math.max(60, dailyGoalMinutes * 60),
+      timerRunning: isRunning && !onBreak,
+      timerSubject: selectedSubject || "Study",
+    });
+  }, [hasHydrated, isRunning, activeBreakStartedAtMs, pomodoroPhase, selectedSubject]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!hasHydrated) return;
     if (startedAt === null && activeBreakStartedAtMs === null) return;
     syncLiveNotificationRef.current?.();
     const refreshInterval = window.setInterval(() => {
@@ -3217,6 +3284,10 @@ export default function TimerPage() {
   const pauseTimer = () => {
     pauseTimerInternal(false);
   };
+
+  useEffect(() => {
+    flipActionsRef.current = { isRunning, startTimer, pauseTimer };
+  });
 
   const resetTimer = () => {
     sessionStartedAtRef.current = null;
@@ -5642,6 +5713,31 @@ export default function TimerPage() {
               onTakeBreak={() => startTrackedBreak()}
               onToggleDeepFocus={toggleDeepFocus}
             />
+            <div className="mt-2 flex justify-center">
+              <button
+                type="button"
+                aria-pressed={flipToFocusEnabled}
+                onClick={() => {
+                  const next = !flipToFocusEnabled;
+                  saveFlipToFocusEnabled(next);
+                  setFlipToFocusEnabled(next);
+                  toast.info(
+                    next ? "📱 Flip-to-Focus enabled" : "Flip-to-Focus disabled",
+                    next
+                      ? "Place your phone face-down to auto-start studying."
+                      : "Sensor listener stopped."
+                  );
+                }}
+                className={`inline-flex h-7 items-center gap-1.5 rounded-full border px-3 text-[11px] font-medium transition ${
+                  flipToFocusEnabled
+                    ? "border-emerald-400/45 bg-emerald-500/15 text-emerald-200"
+                    : "border-white/10 bg-white/[0.03] text-white/55 hover:border-white/25 hover:text-white/85"
+                }`}
+              >
+                <span aria-hidden="true">📱</span>
+                <span>Flip-to-Focus: {flipToFocusEnabled ? "On" : "Off"}</span>
+              </button>
+            </div>
           </>
           )}
         </div>

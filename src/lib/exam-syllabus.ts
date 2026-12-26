@@ -1,13 +1,69 @@
 import { notifyLocalPrefChanged } from "@/lib/pref-sync-signal";
 
+export type ChapterConfidence = "hard" | "good" | "easy";
+
 export type ExamChapterItem = {
   id: string;
   title: string;
   done: boolean;
+  confidence?: ChapterConfidence;
+  lastReviewedAt?: string;
 };
 
 export const EXAM_SYLLABUS_UPDATED_EVENT =
   "studytracker-exam-syllabus-updated";
+
+function getExamSubjectIndexKey(userId: string | null): string {
+  return `studytracker_exam_subject_index_v1_${userId || "guest"}`;
+}
+
+export function saveExamSubjectIndex(
+  userId: string | null,
+  exams: Array<{ id: number; subject: string }>
+): void {
+  if (typeof window === "undefined") return;
+  try {
+    const map: Record<string, string> = {};
+    for (const ex of exams) {
+      if (ex && typeof ex.id === "number" && ex.subject) {
+        map[String(ex.id)] = ex.subject.trim();
+      }
+    }
+    window.localStorage.setItem(
+      getExamSubjectIndexKey(userId),
+      JSON.stringify(map)
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function findSyllabusForSubject(
+  userId: string | null,
+  subject: string
+): { examId: number; chapters: ExamChapterItem[] } | null {
+  if (typeof window === "undefined" || !subject) return null;
+  try {
+    const rawIdx = window.localStorage.getItem(getExamSubjectIndexKey(userId));
+    if (!rawIdx) return null;
+    const index = JSON.parse(rawIdx) as Record<string, string>;
+    const norm = subject.trim().toLowerCase();
+    const all = loadAllExamSyllabi(userId);
+    for (const [examIdStr, examSubj] of Object.entries(index)) {
+      const clean = String(examSubj || "").trim().toLowerCase();
+      if (!clean) continue;
+      if (clean === norm || clean.includes(norm) || norm.includes(clean)) {
+        const chapters = all[examIdStr];
+        if (chapters && chapters.length > 0) {
+          return { examId: Number(examIdStr), chapters };
+        }
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 function getStorageKey(userId: string | null): string {
   return `studytracker_exam_syllabus_v1_${userId || "guest"}`;
@@ -44,6 +100,14 @@ export function loadAllExamSyllabi(
           id: item.id,
           title: item.title.trim().slice(0, 100),
           done: Boolean(item.done),
+          ...(item.confidence === "hard" ||
+          item.confidence === "good" ||
+          item.confidence === "easy"
+            ? { confidence: item.confidence }
+            : {}),
+          ...(typeof item.lastReviewedAt === "string"
+            ? { lastReviewedAt: item.lastReviewedAt }
+            : {}),
         }))
         .filter((item) => item.title.length > 0)
         .slice(0, 50);
@@ -184,30 +248,72 @@ export function deleteExamChapter(
   return nextMap;
 }
 
+export function setExamChapterConfidence(
+  userId: string | null,
+  examId: number,
+  chapterId: string,
+  confidence: ChapterConfidence
+): Record<string, ExamChapterItem[]> {
+  const current = loadAllExamSyllabi(userId);
+  const key = String(examId);
+  const existing = current[key];
+  if (!existing) return current;
+
+  const nowIso = new Date().toISOString();
+  const nextMap: Record<string, ExamChapterItem[]> = {
+    ...current,
+    [key]: existing.map((item) =>
+      item.id === chapterId
+        ? {
+            ...item,
+            confidence,
+            lastReviewedAt: nowIso,
+            done: confidence === "easy" ? true : confidence === "hard" ? false : item.done,
+          }
+        : item
+    ),
+  };
+  saveAllExamSyllabi(userId, nextMap);
+  return nextMap;
+}
+
 export function getExamSyllabusStats(
   chapters: ExamChapterItem[] | undefined
 ): {
   total: number;
   done: number;
+  hardCount: number;
   percent: number;
   nextChapter: ExamChapterItem | null;
 } {
   if (!chapters || chapters.length === 0) {
-    return { total: 0, done: 0, percent: 0, nextChapter: null };
+    return { total: 0, done: 0, hardCount: 0, percent: 0, nextChapter: null };
   }
   let done = 0;
-  let nextChapter: ExamChapterItem | null = null;
+  let hardCount = 0;
+  let firstHard: ExamChapterItem | null = null;
+  let firstUnrated: ExamChapterItem | null = null;
+  let firstGoodOpen: ExamChapterItem | null = null;
   for (const ch of chapters) {
     if (ch.done) {
       done += 1;
-    } else if (!nextChapter) {
-      nextChapter = ch;
+    }
+    if (ch.confidence === "hard") {
+      hardCount += 1;
+      if (!firstHard) firstHard = ch;
+    } else if (!ch.done) {
+      if (!ch.confidence && !firstUnrated) {
+        firstUnrated = ch;
+      } else if (ch.confidence === "good" && !firstGoodOpen) {
+        firstGoodOpen = ch;
+      }
     }
   }
   return {
     total: chapters.length,
     done,
+    hardCount,
     percent: Math.round((done / chapters.length) * 100),
-    nextChapter,
+    nextChapter: firstHard ?? firstUnrated ?? firstGoodOpen,
   };
 }

@@ -3,6 +3,7 @@ export const ULTRADIAN_ACTIVE_END_MIN = 60;
 export const ULTRADIAN_DEEP_BENCHMARK_MIN = 90;
 export const PLANNED_BREAK_GRACE_MINUTES = 60;
 export const EARLY_SWITCH_PENALTY_POINTS = 5;
+export const MAX_EARLY_SWITCH_PENALTY_POINTS = 35;
 
 export const ULTRADIAN_BENCHMARK_WEIGHTED_MIN =
   ULTRADIAN_WARMUP_END_MIN * 0.6 +
@@ -157,7 +158,10 @@ export function computeSessionFocusScore({
 
   const safeEarlySwitches = Math.max(0, Math.floor(Number(earlySwitches) || 0));
   const safePlannedBreaks = Math.max(0, Math.floor(Number(plannedBreaks) || 0));
-  const penaltyPoints = safeEarlySwitches * EARLY_SWITCH_PENALTY_POINTS;
+  const penaltyPoints = Math.min(
+    MAX_EARLY_SWITCH_PENALTY_POINTS,
+    safeEarlySwitches * EARLY_SWITCH_PENALTY_POINTS
+  );
 
   if (rawMinutes <= 0) {
     return {

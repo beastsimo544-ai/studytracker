@@ -283,6 +283,9 @@ function renderState(res) {
     idleAutoPauseMinutes,
     studyPromptEnabled,
     cleanDeskEnabled,
+    allowMusicInDeepFocus,
+    floatingTimerEnabled,
+    autoStartStudySites,
     parkedTabs,
   } = res;
 
@@ -318,6 +321,12 @@ function renderState(res) {
   if (promptToggle) promptToggle.checked = studyPromptEnabled !== false;
   const cleanDeskToggle = document.getElementById("pref-clean-desk");
   if (cleanDeskToggle) cleanDeskToggle.checked = Boolean(cleanDeskEnabled);
+  const allowMusicToggle = document.getElementById("pref-allow-music");
+  if (allowMusicToggle) allowMusicToggle.checked = allowMusicInDeepFocus !== false;
+  const floatingToggle = document.getElementById("pref-floating-timer");
+  if (floatingToggle) floatingToggle.checked = floatingTimerEnabled !== false;
+  const autoStartToggle = document.getElementById("pref-auto-start");
+  if (autoStartToggle) autoStartToggle.checked = Boolean(autoStartStudySites);
 
   // Quick chips on Timer tab
   const ytChip = document.getElementById("chip-yt-mode");
@@ -922,6 +931,24 @@ document.getElementById("pref-study-prompt").addEventListener("change", async (e
   await sendMsg({
     type: "SET_EXTENSION_PREFS",
     prefs: { studyPromptEnabled: Boolean(e.target.checked) },
+  });
+});
+document.getElementById("pref-allow-music").addEventListener("change", async (e) => {
+  await sendMsg({
+    type: "SET_EXTENSION_PREFS",
+    prefs: { allowMusicInDeepFocus: Boolean(e.target.checked) },
+  });
+});
+document.getElementById("pref-floating-timer").addEventListener("change", async (e) => {
+  await sendMsg({
+    type: "SET_EXTENSION_PREFS",
+    prefs: { floatingTimerEnabled: Boolean(e.target.checked) },
+  });
+});
+document.getElementById("pref-auto-start").addEventListener("change", async (e) => {
+  await sendMsg({
+    type: "SET_EXTENSION_PREFS",
+    prefs: { autoStartStudySites: Boolean(e.target.checked) },
   });
 });
 

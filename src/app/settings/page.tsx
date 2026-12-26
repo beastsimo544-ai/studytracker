@@ -175,6 +175,10 @@ import {
   flushOfflineSessionQueue,
   getOfflineQueueCount,
 } from "@/lib/offline-session-queue";
+import {
+  loadSmartRemindersEnabled,
+  saveSmartRemindersEnabled,
+} from "@/lib/smart-reminders";
 import { SITE_URL } from "@/lib/site-config";
 import { supabase } from "@/lib/supabase";
 
@@ -221,6 +225,9 @@ export default function SettingsPage() {
   const [exactAlarmPerm, setExactAlarmPerm] = useState<
     "granted" | "denied" | "prompt" | "unsupported"
   >("unsupported");
+  const [smartRemindersOn, setSmartRemindersOn] = useState(() =>
+    loadSmartRemindersEnabled()
+  );
 
   const [isEditingEmail, setIsEditingEmail] = useState(false);
   const [newEmail, setNewEmail] = useState("");
@@ -2672,6 +2679,38 @@ export default function SettingsPage() {
               notifPrefs.allNotificationsMuted ? "opacity-50" : ""
             }`}
           >
+          {/* Smart On-Device Exam Pace & Streak Reminders */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-3.5">
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium">
+                Smart Exam Pace &amp; Streak Reminders
+              </p>
+              <p className="text-xs text-white/50">
+                100% local Android alerts at 5 PM when an exam is behind pace and 9 PM if your streak is at risk.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const next = !smartRemindersOn;
+                saveSmartRemindersEnabled(next);
+                setSmartRemindersOn(next);
+                toast.success(
+                  next
+                    ? "Smart reminders enabled"
+                    : "Smart reminders disabled"
+                );
+              }}
+              className={`h-8 min-w-[60px] shrink-0 rounded-full px-3 text-xs font-semibold transition ${
+                smartRemindersOn
+                  ? "bg-emerald-400 text-black hover:bg-emerald-300"
+                  : "border border-white/15 bg-white/[0.04] text-white/65 hover:text-white"
+              }`}
+            >
+              {smartRemindersOn ? "On" : "Off"}
+            </button>
+          </div>
+
           {/* Hourly Start-Studying Reminder */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-3.5">
             <div className="min-w-0 flex-1">

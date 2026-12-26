@@ -30,7 +30,45 @@
   const timerLabelEl = document.getElementById("timer-label");
   const timerClockEl = document.getElementById("timer-clock");
   const returnBtn = document.getElementById("return-btn");
+  const passBtn = document.getElementById("pass-btn");
   const secondaryBtn = document.getElementById("secondary-btn");
+
+  if (passBtn) {
+    try {
+      chrome.runtime.sendMessage({ type: "GET_UNBLOCK_PASS_STATUS" }, (res) => {
+        if (chrome.runtime.lastError || !res) return;
+        const left = Math.max(0, Number(res.remainingToday) || 0);
+        passBtn.textContent =
+          left > 0
+            ? `⏱️ 5-Min Unblock Pass (${left} left today)`
+            : "⏱️ Unblock Pass Used Up (0/2 today)";
+        if (left === 0) {
+          passBtn.disabled = true;
+          passBtn.style.opacity = "0.45";
+          passBtn.style.cursor = "not-allowed";
+        }
+      });
+    } catch {
+      // Ignore messaging error
+    }
+
+    passBtn.addEventListener("click", () => {
+      const fallbackUrl = domain && domain !== "Blocked site" ? `https://${domain}` : null;
+      passBtn.disabled = true;
+      try {
+        chrome.runtime.sendMessage({ type: "USE_UNBLOCK_PASS", domain }, (res) => {
+          if (res && res.ok && fallbackUrl) {
+            window.location.href = fallbackUrl;
+          } else {
+            passBtn.textContent = "⏱️ Unblock Pass Used Up (0/2 today)";
+            passBtn.style.opacity = "0.45";
+          }
+        });
+      } catch {
+        window.history.back();
+      }
+    });
+  }
 
   if (domainEl) domainEl.textContent = domain;
   if (categoryEl) categoryEl.textContent = categoryLabel;

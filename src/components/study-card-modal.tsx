@@ -45,11 +45,13 @@ export type StudyCardData = {
   weekDays: StudyCardDay[];
   todayTimeRangeLabel?: string | null;
   monthWrapped?: MonthlyWrappedData;
+  locationSplit?: { home: number; coffee: number; library: number };
+  avgFocusScore?: number | null;
 };
 
 type CardPeriod = "week" | "today" | "month";
 type CardFormat = "story" | "square";
-type CardTheme = "emerald" | "violet" | "amber";
+type CardTheme = "emerald" | "violet" | "amber" | "receipt";
 
 const THEMES: Record<
   CardTheme,
@@ -72,6 +74,12 @@ const THEMES: Record<
     accent: "#f59e0b",
     glowRgba: "rgba(245, 158, 11, 0.22)",
     pillBg: "rgba(245, 158, 11, 0.14)",
+  },
+  receipt: {
+    label: "Receipt",
+    accent: "#fafaf9",
+    glowRgba: "rgba(255, 255, 255, 0.12)",
+    pillBg: "rgba(24, 24, 27, 0.08)",
   },
 };
 
@@ -194,12 +202,224 @@ function loadImageWithTimeout(
   });
 }
 
+async function renderReceiptCanvas(
+  data: StudyCardData,
+  period: CardPeriod,
+  format: CardFormat
+): Promise<string> {
+  const width = 1080;
+  const height = format === "story" ? 1920 : 1080;
+  const isStory = format === "story";
+
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return "";
+
+  const fontMono =
+    'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+
+  // Dark backdrop with subtle spotlight
+  ctx.fillStyle = "#111113";
+  ctx.fillRect(0, 0, width, height);
+
+  // Paper receipt sheet centered
+  const sheetW = isStory ? 840 : 760;
+  const sheetX = (width - sheetW) / 2;
+  const sheetY = isStory ? 110 : 54;
+  const sheetH = height - sheetY * 2;
+  const padX = sheetX + 58;
+  const contentW = sheetW - 116;
+
+  // Paper shadow
+  ctx.save();
+  ctx.fillStyle = "rgba(0, 0, 0, 0.55)";
+  ctx.fillRect(sheetX + 10, sheetY + 14, sheetW, sheetH);
+  ctx.restore();
+
+  // Off-white thermal paper
+  ctx.fillStyle = "#fafaf9";
+  ctx.fillRect(sheetX, sheetY, sheetW, sheetH);
+
+  // Serrated edge triangles (top & bottom)
+  const tooth = 24;
+  ctx.fillStyle = "#111113";
+  for (let x = sheetX; x < sheetX + sheetW; x += tooth) {
+    ctx.beginPath();
+    ctx.moveTo(x, sheetY);
+    ctx.lineTo(x + tooth / 2, sheetY + 12);
+    ctx.lineTo(x + tooth, sheetY);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(x, sheetY + sheetH);
+    ctx.lineTo(x + tooth / 2, sheetY + sheetH - 12);
+    ctx.lineTo(x + tooth, sheetY + sheetH);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  let y = sheetY + (isStory ? 92 : 66);
+  const drawDashed = () => {
+    ctx.save();
+    ctx.strokeStyle = "#a1a1aa";
+    ctx.lineWidth = 2;
+    ctx.setLineDash([10, 8]);
+    ctx.beginPath();
+    ctx.moveTo(padX, y);
+    ctx.lineTo(padX + contentW, y);
+    ctx.stroke();
+    ctx.restore();
+    y += isStory ? 44 : 28;
+  };
+
+  ctx.fillStyle = "#18181b";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.font = `800 ${isStory ? 44 : 34}px ${fontMono}`;
+  ctx.fillText("STUDY RECEIPT", width / 2, y);
+  y += isStory ? 46 : 34;
+
+  ctx.fillStyle = "#52525b";
+  ctx.font = `600 ${isStory ? 22 : 18}px ${fontMono}`;
+  ctx.fillText(getPeriodDateLabel(period, data.monthWrapped?.monthLabel), width / 2, y);
+  y += isStory ? 34 : 24;
+  ctx.fillText(`STUDENT: ${data.username ? `@${data.username.toUpperCase()}` : "SCHOLAR"}`, width / 2, y);
+  y += isStory ? 44 : 30;
+  drawDashed();
+
+  const subjects =
+    period === "month" && data.monthWrapped
+      ? data.monthWrapped.topSubjects
+      : period === "today"
+        ? data.todaySubjects
+        : data.weekSubjects;
+  const totalSecs =
+    period === "month" && data.monthWrapped
+      ? data.monthWrapped.monthSeconds
+      : period === "today"
+        ? data.todaySeconds
+        : data.weekSeconds;
+
+  // Column header
+  ctx.fillStyle = "#71717a";
+  ctx.font = `700 ${isStory ? 20 : 16}px ${fontMono}`;
+  ctx.textAlign = "left";
+  ctx.fillText("QTY  SUBJECT", padX, y);
+  ctx.textAlign = "right";
+  ctx.fillText("TIME", padX + contentW, y);
+  y += isStory ? 42 : 28;
+
+  const maxRows = isStory ? 7 : 5;
+  const rows = subjects.slice(0, maxRows);
+  if (rows.length === 0) {
+    ctx.fillStyle = "#52525b";
+    ctx.font = `600 ${isStory ? 24 : 18}px ${fontMono}`;
+    ctx.textAlign = "center";
+    ctx.fillText("NO SESSIONS RECORDED YET", width / 2, y + 10);
+    y += isStory ? 56 : 40;
+  } else {
+    rows.forEach((item, idx) => {
+      ctx.fillStyle = "#18181b";
+      ctx.font = `700 ${isStory ? 26 : 20}px ${fontMono}`;
+      ctx.textAlign = "left";
+      ctx.fillText(
+        truncateText(ctx, `0${idx + 1}   ${item.subject.toUpperCase()}`, contentW - 150),
+        padX,
+        y
+      );
+      ctx.textAlign = "right";
+      ctx.fillText(formatDuration(item.seconds), padX + contentW, y);
+      y += isStory ? 48 : 34;
+    });
+  }
+
+  y += isStory ? 12 : 8;
+  drawDashed();
+
+  // TOTAL STUDIED
+  ctx.fillStyle = "#18181b";
+  ctx.font = `800 ${isStory ? 40 : 30}px ${fontMono}`;
+  ctx.textAlign = "left";
+  ctx.fillText("TOTAL STUDIED", padX, y);
+  ctx.textAlign = "right";
+  ctx.fillText(formatDuration(totalSecs), padX + contentW, y);
+  y += isStory ? 58 : 42;
+
+  const focusVal =
+    data.monthWrapped?.avgFocusScore ?? data.avgFocusScore ?? null;
+  const statsPairs: Array<[string, string]> = [
+    ["STREAK", `${data.currentStreak} DAYS`],
+    ["DAILY AVG", formatDuration(data.dailyAvgSeconds)],
+  ];
+  if (typeof focusVal === "number" && focusVal > 0) {
+    statsPairs.push(["AVG FOCUS SCORE", `${Math.round(focusVal)}%`]);
+  }
+  if (data.locationSplit) {
+    const { home, coffee, library } = data.locationSplit;
+    if (home + coffee + library > 0) {
+      const parts: string[] = [];
+      if (home > 0) parts.push(`HOME ${home}`);
+      if (coffee > 0) parts.push(`CAFE ${coffee}`);
+      if (library > 0) parts.push(`LIB ${library}`);
+      statsPairs.push(["SPOTS", parts.join(" · ")]);
+    }
+  }
+
+  ctx.font = `600 ${isStory ? 23 : 18}px ${fontMono}`;
+  for (const [label, value] of statsPairs) {
+    ctx.fillStyle = "#52525b";
+    ctx.textAlign = "left";
+    ctx.fillText(label, padX, y);
+    ctx.fillStyle = "#18181b";
+    ctx.textAlign = "right";
+    ctx.fillText(value, padX + contentW, y);
+    y += isStory ? 38 : 28;
+  }
+
+  y += isStory ? 20 : 12;
+  drawDashed();
+
+  // Bottom barcode
+  const barTop = Math.min(sheetY + sheetH - (isStory ? 200 : 140), y + 10);
+  const barH = isStory ? 92 : 64;
+  ctx.fillStyle = "#18181b";
+  let bx = padX + 40;
+  const barEnd = padX + contentW - 40;
+  let seed = (Math.floor(totalSecs) + data.currentStreak * 13 + 7) >>> 0;
+  while (bx < barEnd) {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    const w = 2 + (seed % 7);
+    const gap = 3 + ((seed >>> 4) % 6);
+    if (bx + w <= barEnd) {
+      ctx.fillRect(bx, barTop, w, barH);
+    }
+    bx += w + gap;
+  }
+
+  ctx.fillStyle = "#52525b";
+  ctx.font = `700 ${isStory ? 20 : 16}px ${fontMono}`;
+  ctx.textAlign = "center";
+  ctx.fillText(
+    `THANK YOU FOR STAYING LOCKED IN · ${SITE_HOST.toUpperCase()}`,
+    width / 2,
+    barTop + barH + (isStory ? 44 : 30)
+  );
+
+  return canvas.toDataURL("image/png");
+}
+
 async function renderCardCanvas(
   data: StudyCardData,
   period: CardPeriod,
   format: CardFormat,
   themeKey: CardTheme
 ): Promise<string> {
+  if (themeKey === "receipt") {
+    return renderReceiptCanvas(data, period, format);
+  }
   const width = 1080;
   const height = format === "story" ? 1920 : 1080;
   const isStory = format === "story";

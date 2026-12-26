@@ -14,8 +14,14 @@ import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.Process;
 import android.provider.Settings;
 
@@ -42,7 +48,30 @@ import java.util.Map;
 import java.util.Set;
 
 @CapacitorPlugin(name = "ScreenTime")
-public class ScreenTimePlugin extends Plugin {
+public class ScreenTimePlugin extends Plugin implements SensorEventListener {
+
+    private SensorManager sensorManager;
+    private Sensor accelerometer;
+    private Sensor proximitySensor;
+    private boolean flipListening = false;
+    private boolean isNearProximity = false;
+    private boolean lastEmittedFaceDown = false;
+    private Boolean pendingFaceDown = null;
+    private final Handler flipHandler = new Handler(Looper.getMainLooper());
+    private final Runnable emitFlipRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!flipListening || pendingFaceDown == null) return;
+            boolean nextState = pendingFaceDown;
+            pendingFaceDown = null;
+            if (nextState != lastEmittedFaceDown) {
+                lastEmittedFaceDown = nextState;
+                JSObject payload = new JSObject();
+                payload.put("faceDown", nextState);
+                notifyListeners("flipToFocusChanged", payload);
+            }
+        }
+    };
 
     private static final int EVENT_SCREEN_NON_INTERACTIVE = 16;
     private static final int EVENT_KEYGUARD_SHOWN = 17;
@@ -598,6 +627,18 @@ public class ScreenTimePlugin extends Plugin {
             editor.putString(StudyTrackerWidgetProvider.KEY_UPDATED_DATE, updatedDateKey);
         }
 
+        if (call.hasOption("timerRunning")) {
+            editor.putBoolean(
+                StudyTrackerWidgetProvider.KEY_TIMER_RUNNING,
+                Boolean.TRUE.equals(call.getBoolean("timerRunning", false))
+            );
+        }
+
+        String timerSubject = call.getString("timerSubject");
+        if (timerSubject != null) {
+            editor.putString(StudyTrackerWidgetProvider.KEY_TIMER_SUBJECT, timerSubject);
+        }
+
         editor.apply();
         StudyTrackerWidgetProvider.triggerUpdate(context);
         call.resolve();
@@ -740,5 +781,98 @@ public class ScreenTimePlugin extends Plugin {
             }
         }
         call.resolve();
+    }
+
+    @PluginMethod
+    public void startFlipToFocus(PluginCall call) {
+        Context context = getContext();
+        JSObject ret = new JSObject();
+        if (context == null) {
+            ret.put("started", false);
+            call.resolve(ret);
+            return;
+        }
+        if (sensorManager == null) {
+            sensorManager = (SensorManager) context.getSystemService(Context.SENSOR_SERVICE);
+        }
+        if (sensorManager == null) {
+            ret.put("started", false);
+            call.resolve(ret);
+            return;
+        }
+        if (accelerometer == null) {
+            accelerometer = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+        }
+        if (proximitySensor == null) {
+            proximitySensor = sensorManager.getDefaultSensor(Sensor.TYPE_PROXIMITY);
+        }
+        if (accelerometer != null && !flipListening) {
+            flipListening = true;
+            lastEmittedFaceDown = false;
+            pendingFaceDown = null;
+            sensorManager.registerListener(this, accelerometer, SensorManager.SENSOR_DELAY_NORMAL);
+            if (proximitySensor != null) {
+                sensorManager.registerListener(this, proximitySensor, SensorManager.SENSOR_DELAY_NORMAL);
+            }
+        }
+        ret.put("started", flipListening);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void stopFlipToFocus(PluginCall call) {
+        stopFlipSensorsInternal();
+        call.resolve();
+    }
+
+    private void stopFlipSensorsInternal() {
+        flipListening = false;
+        pendingFaceDown = null;
+        flipHandler.removeCallbacks(emitFlipRunnable);
+        if (sensorManager != null) {
+            try {
+                sensorManager.unregisterListener(this);
+            } catch (Exception ignored) {
+                // Safe unregister
+            }
+        }
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        stopFlipSensorsInternal();
+        super.handleOnDestroy();
+    }
+
+    @Override
+    public void onSensorChanged(SensorEvent event) {
+        if (!flipListening || event == null || event.sensor == null) return;
+        if (event.sensor.getType() == Sensor.TYPE_PROXIMITY) {
+            float maxRange = event.sensor.getMaximumRange();
+            isNearProximity = event.values.length > 0 && event.values[0] < Math.min(5f, maxRange);
+            return;
+        }
+        if (event.sensor.getType() == Sensor.TYPE_ACCELEROMETER && event.values.length >= 3) {
+            float x = event.values[0];
+            float y = event.values[1];
+            float z = event.values[2];
+            boolean tiltedFaceDown = z < -8.0f && Math.abs(x) < 3.5f && Math.abs(y) < 3.5f;
+            boolean faceDown = tiltedFaceDown && (proximitySensor == null || isNearProximity);
+            if (faceDown == lastEmittedFaceDown) {
+                pendingFaceDown = null;
+                flipHandler.removeCallbacks(emitFlipRunnable);
+                return;
+            }
+            if (pendingFaceDown == null || pendingFaceDown != faceDown) {
+                pendingFaceDown = faceDown;
+                flipHandler.removeCallbacks(emitFlipRunnable);
+                flipHandler.postDelayed(emitFlipRunnable, faceDown ? 2000L : 1200L);
+            }
+        }
+    }
+
+    @Override
+    public void onAccuracyChanged(Sensor sensor, int accuracy) {
+        // Not needed
     }
 }

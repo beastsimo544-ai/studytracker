@@ -14,6 +14,12 @@ import {
 } from "@/lib/session-report";
 import { formatTimeRange } from "@/lib/session-time-range";
 import { triggerHaptic } from "@/lib/haptics-audio";
+import {
+  findSyllabusForSubject,
+  getExamSyllabusStats,
+  setExamChapterConfidence,
+  type ChapterConfidence,
+} from "@/lib/exam-syllabus";
 import { scheduleReviewItem } from "@/lib/review-queue";
 import {
   markSessionsCacheDirty,
@@ -98,6 +104,16 @@ function SessionReportModalContent({
   const [scheduledReviewDays, setScheduledReviewDays] = useState<number | null>(
     null
   );
+  const [chapterMatch, setChapterMatch] = useState(() => {
+    const found = findSyllabusForSubject(userId, report.subject);
+    if (!found) return null;
+    const stats = getExamSyllabusStats(found.chapters);
+    return stats.nextChapter
+      ? { examId: found.examId, chapter: stats.nextChapter }
+      : null;
+  });
+  const [ratedConfidence, setRatedConfidence] =
+    useState<ChapterConfidence | null>(null);
 
   const persistSessionNoteMeta = async (
     nextTags: SessionReflectionTagId[],
@@ -799,6 +815,68 @@ function SessionReportModalContent({
                     </button>
                   );
                 })}
+              </div>
+            </div>
+          )}
+
+          {/* Chapter Confidence Check-in (prioritizes weak chapters in syllabus) */}
+          {chapterMatch && (
+            <div className="mt-3 rounded-2xl border border-violet-400/20 bg-violet-500/[0.06] p-3 sm:px-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-violet-200/90">
+                    🧠 Chapter Confidence Check-in
+                  </p>
+                  <p className="mt-0.5 truncate text-[11px] text-white/65">
+                    {ratedConfidence
+                      ? `✓ Rated "${chapterMatch.chapter.title}" as ${ratedConfidence} · review queued`
+                      : chapterMatch.chapter.title}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {(
+                    [
+                      { id: "hard", label: "Hard · 1d", days: 1, cls: "border-rose-400/35 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25" },
+                      { id: "good", label: "Good · 3d", days: 3, cls: "border-amber-400/35 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25" },
+                      { id: "easy", label: "Easy · 7d", days: 7, cls: "border-emerald-400/35 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic("success");
+                        const updated = setExamChapterConfidence(
+                          userId,
+                          chapterMatch.examId,
+                          chapterMatch.chapter.id,
+                          opt.id
+                        );
+                        scheduleReviewItem(userId, {
+                          subject: report.subject,
+                          topic: chapterMatch.chapter.title,
+                          intervalDays: opt.days,
+                        });
+                        setRatedConfidence(opt.id);
+                        setScheduledReviewDays(opt.days);
+                        const nextStats = getExamSyllabusStats(
+                          updated[String(chapterMatch.examId)]
+                        );
+                        if (opt.id === "easy" && nextStats.nextChapter) {
+                          setChapterMatch({
+                            examId: chapterMatch.examId,
+                            chapter: nextStats.nextChapter,
+                          });
+                        }
+                      }}
+                      className={`h-7 rounded-lg border px-2 text-[10px] font-semibold transition ${opt.cls} ${
+                        ratedConfidence === opt.id ? "ring-1 ring-white/50" : ""
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
           )}

@@ -189,3 +189,40 @@ export async function removeStudyDuo(
   }
   return { ok: true };
 }
+
+const STREAK_RESCUE_STORAGE_PREFIX = "studytracker_duo_rescue_v1_";
+
+export function getStreakRescueMonthKey(now = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  return `${y}-${m}`;
+}
+
+export function canUseMonthlyStreakRescue(
+  userId: string,
+  partnerId: string,
+  now = new Date()
+): boolean {
+  if (typeof window === "undefined" || !userId || !partnerId) return true;
+  try {
+    const key = `${STREAK_RESCUE_STORAGE_PREFIX}${userId}_${partnerId}`;
+    const lastUsedMonth = window.localStorage.getItem(key);
+    return lastUsedMonth !== getStreakRescueMonthKey(now);
+  } catch {
+    return true;
+  }
+}
+
+export function recordMonthlyStreakRescue(
+  userId: string,
+  partnerId: string,
+  now = new Date()
+): void {
+  if (typeof window === "undefined" || !userId || !partnerId) return;
+  try {
+    const key = `${STREAK_RESCUE_STORAGE_PREFIX}${userId}_${partnerId}`;
+    window.localStorage.setItem(key, getStreakRescueMonthKey(now));
+  } catch {
+    // Ignore storage quota errors
+  }
+}

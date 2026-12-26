@@ -15,6 +15,7 @@ import {
 } from "@/lib/ambient-background";
 import { triggerHaptic } from "@/lib/haptics-audio";
 import {
+  flushOfflineSessionQueue,
   getOfflineQueueCount,
   OFFLINE_QUEUE_UPDATED_EVENT,
 } from "@/lib/offline-session-queue";
@@ -82,6 +83,7 @@ export default function Navbar() {
     markAsRead,
     markAllAsRead,
     clearNotifications,
+    toast,
   } = useNotifications();
 
   const [isLoggedIn, setIsLoggedIn] = useState(false);
@@ -98,6 +100,7 @@ export default function Navbar() {
   const [commandOpen, setCommandOpen] = useState(false);
   const [isOnline, setIsOnline] = useState(true);
   const [offlineQueueCount, setOfflineQueueCount] = useState(0);
+  const [isFlushingOffline, setIsFlushingOffline] = useState(false);
   const bellContainerRef = useRef<HTMLDivElement | null>(null);
   const lastAutoSyncedNameplateRef = useRef<string | null>(null);
 
@@ -582,19 +585,51 @@ export default function Navbar() {
         },
       ];
 
+  const handleOfflineBadgeClick = async () => {
+    if (!isOnline) {
+      toast.info(
+        "Offline mode active",
+        offlineQueueCount > 0
+          ? `${offlineQueueCount} session(s) are safely saved on this device and will sync automatically when you're back online.`
+          : "Any sessions you finish while offline are saved locally and auto-sync later."
+      );
+      return;
+    }
+    if (offlineQueueCount === 0 || isFlushingOffline) return;
+    setIsFlushingOffline(true);
+    try {
+      const user = await getFastSessionUser();
+      if (!user) return;
+      const res = await flushOfflineSessionQueue(user.id);
+      setOfflineQueueCount(res.remainingCount);
+      if (res.syncedCount > 0) {
+        toast.success(
+          `Synced ${res.syncedCount} offline ${res.syncedCount === 1 ? "session" : "sessions"}!`
+        );
+      } else if (res.remainingCount > 0) {
+        toast.info("Still waiting to sync", "Check your connection and tap again.");
+      }
+    } finally {
+      setIsFlushingOffline(false);
+    }
+  };
+
   const renderOfflineStatusPill = (compact: boolean) => {
     if (isOnline && offlineQueueCount === 0) return null;
     return (
-      <span
+      <button
+        type="button"
+        onClick={() => void handleOfflineBadgeClick()}
+        disabled={isFlushingOffline}
         title={
           !isOnline
-            ? "Offline mode — finished sessions save locally and auto-sync when online"
-            : `${offlineQueueCount} offline session(s) queued for sync`
+            ? "Offline mode — tap for details"
+            : `${offlineQueueCount} offline session(s) queued — tap to sync now`
         }
-        className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2 text-[10px] font-semibold tabular-nums ${
+        className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2 text-[10px] font-semibold tabular-nums transition ${
           !isOnline
-            ? "border-amber-400/35 bg-amber-500/12 text-amber-200"
-            : "border-emerald-400/35 bg-emerald-500/12 text-emerald-200"
+            ? "border-amber-400/35 bg-amber-500/12 text-amber-200 hover:bg-amber-500/20"
+            : "border-emerald-400/35 bg-emerald-500/12 text-emerald-200 hover:bg-emerald-500/20"
         }`}
       >
         <span
@@ -611,11 +646,15 @@ export default function Navbar() {
               : offlineQueueCount > 0
                 ? `Offline · ${offlineQueueCount} queued`
                 : "Offline"
-            : compact
-              ? `${offlineQueueCount}q`
-              : `Syncing ${offlineQueueCount}`}
+            : isFlushingOffline
+              ? compact
+                ? "…"
+                : "Syncing…"
+              : compact
+                ? `${offlineQueueCount}q`
+                : `Sync ${offlineQueueCount}`}
         </span>
-      </span>
+      </button>
     );
   };
 

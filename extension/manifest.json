@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "StudyTracker — Focus Timer, Blocker & Live Music",
-  "version": "2.1.1",
-  "description": "Mini study timer, live toolbar badge, YouTube Study Mode, Clean Desk tab park, live friends & music status, Course Hub saver, and Pro site guard.",
+  "version": "2.2.0",
+  "description": "Mini study timer, floating on-page timer pill, live toolbar badge, YouTube Study Mode, Clean Desk tab park, live friends & music status, 1-click Course Hub pin, and Pro site guard.",
   "web_accessible_resources": [
     {
       "resources": ["blocked.html", "blocked.js", "icon.png"],
@@ -14,7 +14,8 @@
     "idle",
     "storage",
     "alarms",
-    "notifications"
+    "notifications",
+    "contextMenus"
   ],
   "host_permissions": [
     "https://*.supabase.co/*"
@@ -55,6 +56,16 @@
         "youtube-focus.js"
       ],
       "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://*/*",
+        "http://*/*"
+      ],
+      "js": [
+        "floating-timer.js"
+      ],
+      "run_at": "document_idle"
     }
   ],
   "action": {

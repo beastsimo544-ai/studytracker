@@ -76,12 +76,18 @@ import { syncAndroidWidgetData } from "@/lib/android-screen-time";
 import { startAppGuideTour } from "@/lib/app-guide";
 import { triggerHaptic } from "@/lib/haptics-audio";
 import {
+  computeSmartReminderPlan,
+  syncLocalSmartReminders,
+} from "@/lib/smart-reminders";
+import { parseSessionNoteAndTags } from "@/lib/session-tags";
+import {
   addExamChapter,
   bulkAddExamChapters,
   deleteExamChapter,
   EXAM_SYLLABUS_UPDATED_EVENT,
   getExamSyllabusStats,
   loadAllExamSyllabi,
+  saveExamSubjectIndex,
   toggleExamChapter,
   type ExamChapterItem,
 } from "@/lib/exam-syllabus";
@@ -2221,6 +2227,22 @@ const saveDailyGoal = useCallback(
       streakDays: currentStreak,
       nextExamLabel,
     });
+    saveExamSubjectIndex(
+      currentUserId,
+      exams.map((ex) => ({ id: ex.id, subject: ex.subject || "" }))
+    );
+    const plan = computeSmartReminderPlan({
+      exams: exams.map((ex) => ({
+        title: ex.title,
+        subject: ex.subject || ex.title,
+        daysLeft: getExamDaysRemaining(ex.exam_date),
+        behindPace:
+          getExamDaysRemaining(ex.exam_date) >= 0 && (ex.target_hours ?? 0) > 0,
+      })),
+      todayStudySeconds: todaySeconds,
+      currentStreak,
+    });
+    void syncLocalSmartReminders(plan);
   }, [
     isLoading,
     currentUserId,
@@ -5553,6 +5575,17 @@ const saveDailyGoal = useCallback(
             weekDays: weekCardDays,
             todayTimeRangeLabel,
             monthWrapped,
+            locationSplit: (() => {
+              const split = { home: 0, coffee: 0, library: 0 };
+              for (const s of sessions) {
+                const loc = parseSessionNoteAndTags(s.note).location;
+                if (loc === "home" || loc === "coffee" || loc === "library") {
+                  split[loc] += 1;
+                }
+              }
+              return split;
+            })(),
+            avgFocusScore: monthWrapped?.avgFocusScore ?? null,
           }}
         />
       )}

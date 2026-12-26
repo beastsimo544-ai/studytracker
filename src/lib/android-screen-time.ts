@@ -1,4 +1,8 @@
-import { Capacitor, registerPlugin } from "@capacitor/core";
+import {
+  Capacitor,
+  registerPlugin,
+  type PluginListenerHandle,
+} from "@capacitor/core";
 import {
   classifyAppOrDomain,
   getRuleRootKeyword,
@@ -63,9 +67,15 @@ type ScreenTimePluginInterface = {
     progressPercent: number;
   }): Promise<void>;
   clearLiveTimerNotification(): Promise<void>;
+  startFlipToFocus(): Promise<{ started: boolean }>;
+  stopFlipToFocus(): Promise<void>;
+  addListener(
+    eventName: "flipToFocusChanged",
+    listenerFunc: (event: { faceDown: boolean }) => void
+  ): Promise<PluginListenerHandle>;
 };
 
-const ScreenTime = registerPlugin<ScreenTimePluginInterface>("ScreenTime");
+export const ScreenTime = registerPlugin<ScreenTimePluginInterface>("ScreenTime");
 
 export function isAndroidNative(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android";
@@ -320,6 +330,8 @@ export async function syncAndroidWidgetData(payload: {
   goalSeconds: number;
   streakDays?: number;
   nextExamLabel?: string;
+  timerRunning?: boolean;
+  timerSubject?: string | null;
 }): Promise<void> {
   if (!isAndroidNative()) return;
   try {
@@ -329,6 +341,8 @@ export async function syncAndroidWidgetData(payload: {
       streakDays?: number;
       nextExamLabel?: string;
       updatedDateKey: string;
+      timerRunning?: boolean;
+      timerSubject?: string;
     } = {
       todaySeconds: Math.max(0, Math.floor(payload.todaySeconds)),
       goalSeconds: Math.max(60, Math.floor(payload.goalSeconds)),
@@ -339,6 +353,12 @@ export async function syncAndroidWidgetData(payload: {
     }
     if (typeof payload.nextExamLabel === "string") {
       args.nextExamLabel = payload.nextExamLabel.slice(0, 80);
+    }
+    if (typeof payload.timerRunning === "boolean") {
+      args.timerRunning = payload.timerRunning;
+    }
+    if (typeof payload.timerSubject === "string") {
+      args.timerSubject = payload.timerSubject.slice(0, 60);
     }
     await ScreenTime.updateWidgetData(args);
   } catch {

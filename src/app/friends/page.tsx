@@ -87,6 +87,10 @@ const StudyRoomsPanel = dynamic(() => import("@/components/study-rooms-panel"), 
 const StudyDuosCard = dynamic(() => import("@/components/study-duos-card"), {
   ssr: false,
 });
+const WeeklyDuelsCard = dynamic(
+  () => import("@/components/weekly-duels-card"),
+  { ssr: false }
+);
 const SquadWeeklyGoalCard = dynamic(
   () => import("@/components/squad-weekly-goal-card"),
   { ssr: false }
@@ -3796,6 +3800,20 @@ export default function FriendsPage() {
           {/* DUO ACCOUNTABILITY STREAKS */}
           {currentUserId && (
             <StudyDuosCard
+              currentUserId={currentUserId}
+              friends={acceptedFriendOptions.map((f) => ({
+                user_id: f.userId,
+                username: f.username,
+                avatar_url: f.avatarUrl,
+              }))}
+              sessions={cachedSessions}
+              onCheerNudge={handleDuoCheerNudge}
+            />
+          )}
+
+          {/* 1V1 WEEKLY STUDY DUELS */}
+          {currentUserId && (
+            <WeeklyDuelsCard
               currentUserId={currentUserId}
               friends={acceptedFriendOptions.map((f) => ({
                 user_id: f.userId,

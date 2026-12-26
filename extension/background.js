@@ -378,6 +378,13 @@ async function getStore() {
     "lastStudyPromptAt",
     "cleanDeskEnabled",
     "parkedTabs",
+    "allowMusicInDeepFocus",
+    "floatingTimerEnabled",
+    "autoStartStudySites",
+    "customWhitelist",
+    "unblockPassDateKey",
+    "unblockPassesUsedToday",
+    "unblockPassesByDomain",
   ]);
   const ytMode = data.ytFocusMode;
   const idleMins =
@@ -426,6 +433,16 @@ async function getStore() {
     lastStudyPromptAt: Number(data.lastStudyPromptAt) || 0,
     cleanDeskEnabled: Boolean(data.cleanDeskEnabled),
     parkedTabs: Array.isArray(data.parkedTabs) ? data.parkedTabs : [],
+    allowMusicInDeepFocus: data.allowMusicInDeepFocus !== false,
+    floatingTimerEnabled: data.floatingTimerEnabled !== false,
+    autoStartStudySites: Boolean(data.autoStartStudySites),
+    customWhitelist: Array.isArray(data.customWhitelist) ? data.customWhitelist : [],
+    unblockPassDateKey: String(data.unblockPassDateKey || ""),
+    unblockPassesUsedToday: Number(data.unblockPassesUsedToday) || 0,
+    unblockPassesByDomain:
+      data.unblockPassesByDomain && typeof data.unblockPassesByDomain === "object"
+        ? data.unblockPassesByDomain
+        : {},
   };
 }
 
@@ -1517,13 +1534,38 @@ async function saveLinkToCourseHub(authInput, payload) {
 
 async function maybePromptStudySite(url) {
   const store = await getStore();
-  if (!store.studyPromptEnabled || !store.auth) return;
+  if (!store.auth) return;
   if (getEffectiveTimerStatus(store).active) return;
   if (!isStudyPromptUrl(url)) return;
   const now = Date.now();
+  const domain = getHostnameFromUrl(url) || "study site";
+
+  // Optional Auto-Start Timer on Study Sites (with 15m grace after manual stop)
+  if (
+    store.autoStartStudySites &&
+    !store.isIdle &&
+    now - (store.timerStoppedLocallyAt || 0) >= 15 * 60 * 1000
+  ) {
+    const subject =
+      store.extTimer?.subject || store.userSubjects?.[0]?.name || "Study";
+    await startExtTimer({ subject });
+    try {
+      chrome.notifications.create(`st-autostart-${now}`, {
+        type: "basic",
+        iconUrl: "icon.png",
+        title: `Auto-started ${subject} timer`,
+        message: `Detected study site (${domain}). Pause anytime from the popup or floating pill.`,
+        priority: 0,
+      });
+    } catch {
+      // Ignore notification errors
+    }
+    return;
+  }
+
+  if (!store.studyPromptEnabled) return;
   if (now - (store.lastStudyPromptAt || 0) < STUDY_PROMPT_COOLDOWN_MS) return;
 
-  const domain = getHostnameFromUrl(url) || "study site";
   await chrome.storage.local.set({ lastStudyPromptAt: now });
   try {
     chrome.notifications.create(STUDY_PROMPT_NOTIF_ID, {
@@ -1807,10 +1849,49 @@ function isProfilePro(profileRow) {
   return false;
 }
 
+const MAX_UNBLOCK_PASSES_PER_DAY = 2;
+const UNBLOCK_PASS_DURATION_MS = 5 * 60 * 1000;
+
+function isMusicDomain(domain) {
+  const key = String(domain || "").toLowerCase().trim().replace(/^www\./, "");
+  if (!key) return false;
+  return (
+    key === "open.spotify.com" ||
+    key.endsWith(".open.spotify.com") ||
+    key === "music.youtube.com" ||
+    key === "soundcloud.com" ||
+    key.endsWith(".soundcloud.com")
+  );
+}
+
+function isDomainWhitelisted(domain, whitelist) {
+  if (!Array.isArray(whitelist) || whitelist.length === 0) return false;
+  const key = String(domain || "").toLowerCase().trim().replace(/^www\./, "");
+  return whitelist.some((entry) => {
+    const clean = String(entry || "").toLowerCase().trim().replace(/^www\./, "");
+    return clean && (key === clean || key.endsWith(`.${clean}`));
+  });
+}
+
+function hasActiveUnblockPass(domain, store, now = Date.now()) {
+  const passes = store?.unblockPassesByDomain || {};
+  const key = String(domain || "").toLowerCase().trim().replace(/^www\./, "");
+  return Number(passes[key] || 0) > now;
+}
+
 function getTabBlockDecision(domain, store, now = Date.now()) {
   if (!domain || !store) return { shouldBlock: false, mode: null, category: null };
   if (isAlwaysAllowedDomain(domain)) {
     return { shouldBlock: false, mode: null, category: "study" };
+  }
+  if (store.allowMusicInDeepFocus !== false && isMusicDomain(domain)) {
+    return { shouldBlock: false, mode: null, category: "study" };
+  }
+  if (isDomainWhitelisted(domain, store.customWhitelist)) {
+    return { shouldBlock: false, mode: null, category: "study" };
+  }
+  if (hasActiveUnblockPass(domain, store, now)) {
+    return { shouldBlock: false, mode: null, category: "neutral" };
   }
 
   const category = classifyDomain(domain, store.overrides);
@@ -1862,6 +1943,8 @@ async function recordDistractionSwitchIfNeeded(domain, store, now = Date.now()) 
   const timerStatus = getEffectiveTimerStatus(store, now);
   if (!timerStatus.active) return store;
   if (isAlwaysAllowedDomain(domain)) return store;
+  if (store.allowMusicInDeepFocus !== false && isMusicDomain(domain)) return store;
+  if (isDomainWhitelisted(domain, store.customWhitelist)) return store;
   const category = classifyDomain(domain, store.overrides);
   if (category !== "distracting") return store;
 
@@ -2256,6 +2339,51 @@ async function ensureHeartbeat() {
   }
 }
 
+function ensureContextMenus() {
+  if (!chrome.contextMenus) return;
+  try {
+    chrome.contextMenus.removeAll(() => {
+      chrome.contextMenus.create({
+        id: "st-pin-course-hub",
+        title: "Pin to StudyTracker Course Hub",
+        contexts: ["page", "link"],
+      });
+    });
+  } catch {
+    // Ignore context menu errors
+  }
+}
+
+if (chrome.contextMenus && chrome.contextMenus.onClicked) {
+  chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+    if (info.menuItemId !== "st-pin-course-hub") return;
+    const url = info.linkUrl || tab?.url || "";
+    const title = tab?.title || url || "Saved resource";
+    const store = await getStore();
+    if (!store.auth) {
+      chrome.notifications.create(`st-pin-${Date.now()}`, {
+        type: "basic",
+        iconUrl: "icon.png",
+        title: "Sign in to pin links",
+        message: "Open the StudyTracker extension popup to sign in first.",
+      });
+      return;
+    }
+    const res = await saveLinkToCourseHub(store.auth, {
+      title: String(title).slice(0, 120),
+      url,
+      studyField: store.userStudyField || "other",
+      subject: store.extTimer?.subject || store.userSubjects?.[0]?.name || "",
+    });
+    chrome.notifications.create(`st-pin-${Date.now()}`, {
+      type: "basic",
+      iconUrl: "icon.png",
+      title: res.ok ? "Pinned to Course Hub! 📚" : "Could not pin link",
+      message: res.ok ? String(title).slice(0, 100) : res.error || "Try again from the popup.",
+    });
+  });
+}
+
 chrome.runtime.onInstalled.addListener(async () => {
   cachedProfileSelectCols = null;
   cachedSubjectsSelectCols = null;
@@ -2265,6 +2393,7 @@ chrome.runtime.onInstalled.addListener(async () => {
     "cachedSubjectsSelectCols",
     "cachedFriendsProfileSelectCols",
   ]);
+  ensureContextMenus();
   await ensureHeartbeat();
   const domain = await detectCurrentFocusedDomain();
   await flushElapsedTime(domain);
@@ -2272,6 +2401,7 @@ chrome.runtime.onInstalled.addListener(async () => {
 });
 
 chrome.runtime.onStartup.addListener(async () => {
+  ensureContextMenus();
   await ensureHeartbeat();
   const domain = await detectCurrentFocusedDomain();
   await flushElapsedTime(domain);
@@ -2500,6 +2630,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         idleAutoPauseMinutes: store.idleAutoPauseMinutes,
         studyPromptEnabled: store.studyPromptEnabled,
         cleanDeskEnabled: store.cleanDeskEnabled,
+        allowMusicInDeepFocus: store.allowMusicInDeepFocus !== false,
+        floatingTimerEnabled: store.floatingTimerEnabled !== false,
+        autoStartStudySites: Boolean(store.autoStartStudySites),
+        customWhitelist: store.customWhitelist || [],
         parkedTabs: store.parkedTabs,
         strictBlockerEnabled: Boolean(store.strictBlockerEnabled),
         deepFocusEnabled: Boolean(store.deepFocusEnabled),
@@ -2579,6 +2713,21 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       if (typeof prefs.cleanDeskEnabled === "boolean") {
         patch.cleanDeskEnabled = prefs.cleanDeskEnabled;
       }
+      if (typeof prefs.allowMusicInDeepFocus === "boolean") {
+        patch.allowMusicInDeepFocus = prefs.allowMusicInDeepFocus;
+      }
+      if (typeof prefs.floatingTimerEnabled === "boolean") {
+        patch.floatingTimerEnabled = prefs.floatingTimerEnabled;
+      }
+      if (typeof prefs.autoStartStudySites === "boolean") {
+        patch.autoStartStudySites = prefs.autoStartStudySites;
+      }
+      if (Array.isArray(prefs.customWhitelist)) {
+        patch.customWhitelist = prefs.customWhitelist
+          .map((d) => String(d || "").toLowerCase().trim().replace(/^www\./, ""))
+          .filter(Boolean)
+          .slice(0, 40);
+      }
       if (Object.keys(patch).length > 0) {
         await chrome.storage.local.set(patch);
       }
@@ -2589,6 +2738,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         idleAutoPauseMinutes: updatedStore.idleAutoPauseMinutes,
         studyPromptEnabled: updatedStore.studyPromptEnabled,
         cleanDeskEnabled: updatedStore.cleanDeskEnabled,
+        allowMusicInDeepFocus: updatedStore.allowMusicInDeepFocus !== false,
+        floatingTimerEnabled: updatedStore.floatingTimerEnabled !== false,
+        autoStartStudySites: Boolean(updatedStore.autoStartStudySites),
+        customWhitelist: updatedStore.customWhitelist || [],
       });
       return;
     }
@@ -2809,6 +2962,44 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         strictSnoozeUntil: Date.now() + 5 * 60 * 1000,
       });
       sendResponse({ ok: true });
+      return;
+    }
+
+    if (message?.type === "GET_UNBLOCK_PASS_STATUS") {
+      const store = await getStore();
+      const todayKey = getTodayDateKey();
+      const used = store.unblockPassDateKey === todayKey ? store.unblockPassesUsedToday : 0;
+      const remaining = Math.max(0, MAX_UNBLOCK_PASSES_PER_DAY - used);
+      sendResponse({ ok: true, usedToday: used, remainingToday: remaining, limit: MAX_UNBLOCK_PASSES_PER_DAY });
+      return;
+    }
+
+    if (message?.type === "USE_UNBLOCK_PASS") {
+      const store = await getStore();
+      const now = Date.now();
+      const todayKey = getTodayDateKey();
+      const used = store.unblockPassDateKey === todayKey ? store.unblockPassesUsedToday : 0;
+      if (used >= MAX_UNBLOCK_PASSES_PER_DAY) {
+        sendResponse({ ok: false, remainingToday: 0, error: "Daily unblock pass limit reached (2/day)." });
+        return;
+      }
+      const domain = String(message.domain || "").toLowerCase().trim().replace(/^www\./, "");
+      const expiresAt = now + UNBLOCK_PASS_DURATION_MS;
+      const nextByDomain = { ...(store.unblockPassesByDomain || {}), ...(domain ? { [domain]: expiresAt } : {}) };
+      const nextUsed = used + 1;
+      const nextSwitches = (Number(store.distractionSwitchCount) || 0) + 1;
+      await chrome.storage.local.set({
+        unblockPassDateKey: todayKey,
+        unblockPassesUsedToday: nextUsed,
+        unblockPassesByDomain: nextByDomain,
+        distractionSwitchCount: nextSwitches,
+        lastDistractionSwitchAt: now,
+      });
+      sendResponse({
+        ok: true,
+        remainingToday: Math.max(0, MAX_UNBLOCK_PASSES_PER_DAY - nextUsed),
+        expiresAt,
+      });
       return;
     }
 

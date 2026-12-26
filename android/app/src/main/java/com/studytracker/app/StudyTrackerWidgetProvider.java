@@ -22,6 +22,8 @@ public class StudyTrackerWidgetProvider extends AppWidgetProvider {
     public static final String KEY_STREAK_DAYS = "streak_days";
     public static final String KEY_NEXT_EXAM = "next_exam_label";
     public static final String KEY_UPDATED_DATE = "updated_date_key";
+    public static final String KEY_TIMER_RUNNING = "timer_running";
+    public static final String KEY_TIMER_SUBJECT = "timer_subject";
     public static final String KEY_PENDING_ROUTE = "pending_route";
     public static final String EXTRA_WIDGET_ROUTE = "widget_route";
 
@@ -66,6 +68,8 @@ public class StudyTrackerWidgetProvider extends AppWidgetProvider {
         long goalSeconds = Math.max(60L, prefs.getLong(KEY_GOAL_SECONDS, 7200L));
         int streakDays = Math.max(0, prefs.getInt(KEY_STREAK_DAYS, 0));
         String nextExam = prefs.getString(KEY_NEXT_EXAM, "Open StudyTracker");
+        boolean timerRunning = prefs.getBoolean(KEY_TIMER_RUNNING, false);
+        String timerSubject = prefs.getString(KEY_TIMER_SUBJECT, "");
 
         int progressPct = (int) Math.min(100L, Math.max(0L, Math.round((todaySeconds * 100.0) / goalSeconds)));
 
@@ -73,7 +77,13 @@ public class StudyTrackerWidgetProvider extends AppWidgetProvider {
         views.setTextViewText(R.id.widget_today_time, formatDuration(todaySeconds));
         views.setTextViewText(R.id.widget_goal_text, "Goal: " + formatDuration(goalSeconds));
         views.setTextViewText(R.id.widget_streak, "🔥 " + streakDays + "d streak");
-        views.setTextViewText(R.id.widget_next_exam, nextExam);
+        String subtitle = timerRunning
+                ? (timerSubject != null && !timerSubject.trim().isEmpty()
+                    ? "Studying: " + timerSubject.trim()
+                    : "Timer running")
+                : nextExam;
+        views.setTextViewText(R.id.widget_next_exam, subtitle);
+        views.setTextViewText(R.id.widget_start_btn, timerRunning ? "⏸ Pause" : "▶ Start");
         views.setProgressBar(R.id.widget_progress, 100, progressPct, false);
 
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
@@ -83,7 +93,7 @@ public class StudyTrackerWidgetProvider extends AppWidgetProvider {
 
         Intent startIntent = new Intent(context, MainActivity.class);
         startIntent.setAction("com.studytracker.app.ACTION_WIDGET_TIMER");
-        startIntent.putExtra(EXTRA_WIDGET_ROUTE, "/timer");
+        startIntent.putExtra(EXTRA_WIDGET_ROUTE, "/timer?widgetAction=toggle");
         startIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent startPending = PendingIntent.getActivity(context, 101, startIntent, flags);
         views.setOnClickPendingIntent(R.id.widget_start_btn, startPending);

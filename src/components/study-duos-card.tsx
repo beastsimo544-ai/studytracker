@@ -6,8 +6,10 @@ import UserAvatar from "@/components/user-avatar";
 import { playSubtleCue, triggerHaptic } from "@/lib/haptics-audio";
 import {
   acceptStudyDuo,
+  canUseMonthlyStreakRescue,
   computeDuoSharedStreak,
   fetchUserStudyDuos,
+  recordMonthlyStreakRescue,
   removeStudyDuo,
   requestStudyDuo,
   type StudyDuoRow,
@@ -53,6 +55,7 @@ export default function StudyDuosCard({
   const [minMinutes, setMinMinutes] = useState(30);
   const [isMutating, setIsMutating] = useState(false);
   const [nudgingFriendId, setNudgingFriendId] = useState<string | null>(null);
+  const [rescueTick, setRescueTick] = useState(0);
 
   const loadDuos = useCallback(async () => {
     const res = await fetchUserStudyDuos(currentUserId);
@@ -305,6 +308,40 @@ export default function StudyDuosCard({
                 </div>
 
                 <div className="flex shrink-0 items-center gap-1.5">
+                  {stats.partnerTodaySeconds === 0 &&
+                    stats.sharedStreak > 0 &&
+                    (() => {
+                      void rescueTick;
+                      const available = canUseMonthlyStreakRescue(
+                        currentUserId,
+                        partnerId
+                      );
+                      return available ? (
+                        <button
+                          type="button"
+                          disabled={nudgingFriendId === partnerId}
+                          onClick={async () => {
+                            triggerHaptic("success");
+                            recordMonthlyStreakRescue(currentUserId, partnerId);
+                            setRescueTick((t) => t + 1);
+                            setNudgingFriendId(partnerId);
+                            await onCheerNudge(partnerId, partnerUsername);
+                            setNudgingFriendId(null);
+                            toast.success(
+                              `🛟 Streak rescue vouched for @${partnerUsername}!`,
+                              "Monthly 1/mo accountability pact rescue recorded."
+                            );
+                          }}
+                          className="h-8 rounded-lg border border-sky-400/35 bg-sky-500/15 px-2.5 text-xs font-semibold text-sky-200 transition hover:bg-sky-500/25 disabled:opacity-50"
+                        >
+                          🛟 Rescue
+                        </button>
+                      ) : (
+                        <span className="rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 text-[10px] font-medium text-white/45">
+                          🛟 Rescued
+                        </span>
+                      );
+                    })()}
                   {!stats.partnerHitToday && (
                     <button
                       type="button"

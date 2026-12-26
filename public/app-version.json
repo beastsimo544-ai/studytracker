@@ -1,8 +1,8 @@
 {
-  "version": "2.2.38",
-  "buildCode": 74,
+  "version": "2.2.39",
+  "buildCode": 75,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Supabase log ingestion & egress optimization: eliminated Study Room and Android Screen Time Realtime write loops, slowed background polling across web/extension/desktop, filtered Realtime subscriptions, memoized column fallbacks, improved Base64 media migration caching, Chrome Extension v2.1.1, and PC Guard sync optimization.",
-  "releasedAt": "2026-12-26T08:30:00Z"
+  "notes": "Focus Score breakdown popover & 35% switch penalty cap, 1v1 Weekly Study Duels, thermal Study Receipt share card, Syllabus Chapter Confidence check-ins, Monthly Duo Streak Rescue, interactive offline sync badge, Start/Pause Android widget, Flip-to-Focus mode, smart on-device exam/streak reminders, and Chrome Extension v2.2.0 (floating mini timer, Allow Music in Deep Focus, 1-click Course Hub pin, auto-start on study sites, 5-min unblock passes).",
+  "releasedAt": "2026-12-26T20:00:00Z"
 }

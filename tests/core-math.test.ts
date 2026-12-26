@@ -11,7 +11,12 @@ import {
   computeUltradianWeightedMinutes,
   evaluateBreakSwitch,
   getUltradianZone,
+  MAX_EARLY_SWITCH_PENALTY_POINTS,
 } from "../src/lib/focus-score.ts";
+import {
+  evaluateWeeklyDuel,
+  getCurrentWeekBounds,
+} from "../src/lib/weekly-duels.ts";
 import {
   computeWeeklyChartScale,
   getGoalProgressColor,
@@ -2271,4 +2276,57 @@ test("effect-unlock-queue gates running timers, allows breaks, dedupes unlocks, 
   // Deep-link hrefs
   assert.equal(getEffectsTabHref("profile"), "/profile?effects=profile");
   assert.equal(getEffectsTabHref("nameplate"), "/profile?effects=nameplates");
+});
+
+test("Focus Score caps early switch penalty at MAX_EARLY_SWITCH_PENALTY_POINTS (35)", () => {
+  const res = computeSessionFocusScore({
+    durationSeconds: 90 * 60,
+    blockDurationsSeconds: [90 * 60],
+    earlySwitches: 15,
+  });
+  assert.equal(MAX_EARLY_SWITCH_PENALTY_POINTS, 35);
+  assert.equal(res.penaltyPoints, 35);
+  assert.equal(res.score, 65);
+});
+
+test("evaluateWeeklyDuel computes hours and focus score head-to-head leaders", () => {
+  const ref = new Date(2026, 11, 23, 14, 0, 0); // Wednesday Dec 23, 2026
+  const { weekStartKey } = getCurrentWeekBounds(ref);
+  const inWeekIso = new Date(2026, 11, 22, 10, 0, 0).toISOString();
+  const lastWeekIso = new Date(2026, 11, 10, 10, 0, 0).toISOString();
+
+  const hoursDuel = evaluateWeeklyDuel(
+    {
+      id: "d1",
+      opponentId: "u2",
+      metric: "hours",
+      weekStartKey,
+      createdAt: inWeekIso,
+    },
+    [
+      { duration: 7200, created_at: inWeekIso },
+      { duration: 36000, created_at: lastWeekIso }, // ignored (last week)
+    ],
+    [{ duration: 3600, created_at: inWeekIso }],
+    ref
+  );
+  assert.equal(hoursDuel.leader, "self");
+  assert.equal(hoursDuel.mySeconds, 7200);
+  assert.equal(hoursDuel.opponentSeconds, 3600);
+  assert.equal(hoursDuel.marginLabel, "Leading by 1h");
+
+  const focusDuel = evaluateWeeklyDuel(
+    {
+      id: "d2",
+      opponentId: "u2",
+      metric: "focus_score",
+      weekStartKey,
+      createdAt: inWeekIso,
+    },
+    [{ duration: 15 * 60, created_at: inWeekIso }],
+    [{ duration: 90 * 60, created_at: inWeekIso }],
+    ref
+  );
+  assert.equal(focusDuel.leader, "opponent");
+  assert.ok(focusDuel.opponentAvgFocusScore > focusDuel.myAvgFocusScore);
 });
