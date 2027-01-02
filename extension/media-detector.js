@@ -253,34 +253,83 @@
     }, delay);
   }
 
+  const PLAYER_SELECTORS = [
+    '[data-testid="now-playing-widget"]',
+    'footer[data-testid="now-playing-bar"]',
+    "ytmusic-player-bar",
+    ".playControls",
+  ];
+
+  const observedElements = new WeakSet();
+  let lastKnownPlaying = false;
+  let pollTimer = 0;
+
   const observer = new MutationObserver(() => {
     scheduleEmit(400);
   });
 
-  if (document.body) {
-    observer.observe(document.body, {
-      subtree: true,
-      childList: true,
-      attributes: true,
-      attributeFilter: ["aria-label", "title", "class"],
-    });
+  function attachNarrowObservers() {
+    const titleEl = document.querySelector("title");
+    if (titleEl && !observedElements.has(titleEl)) {
+      observedElements.add(titleEl);
+      observer.observe(titleEl, {
+        childList: true,
+        characterData: true,
+        subtree: true,
+      });
+    }
+    for (const selector of PLAYER_SELECTORS) {
+      const el = document.querySelector(selector);
+      if (el && !observedElements.has(el)) {
+        observedElements.add(el);
+        observer.observe(el, {
+          subtree: true,
+          childList: true,
+          attributes: true,
+          attributeFilter: ["aria-label", "title"],
+        });
+      }
+    }
   }
 
-  const titleEl = document.querySelector("title");
-  if (titleEl) {
-    observer.observe(titleEl, {
-      childList: true,
-      characterData: true,
-      subtree: true,
-    });
+  function scheduleNextPoll() {
+    if (pollTimer) {
+      window.clearTimeout(pollTimer);
+    }
+    const isNowPlaying =
+      navigator.mediaSession?.playbackState === "playing" || lastKnownPlaying;
+    const delayMs = isNowPlaying ? 4000 : 15000;
+    pollTimer = window.setTimeout(() => {
+      pollTimer = 0;
+      attachNarrowObservers();
+      if (document.visibilityState !== "hidden" || isNowPlaying) {
+        emitSnapshot(false);
+      }
+      lastKnownPlaying = navigator.mediaSession?.playbackState === "playing";
+      scheduleNextPoll();
+    }, delayMs);
   }
 
-  const pollId = window.setInterval(() => {
-    emitSnapshot(false);
-  }, 5000);
+  const handleMediaEvent = () => {
+    attachNarrowObservers();
+    scheduleEmit(200);
+  };
+
+  document.addEventListener("play", handleMediaEvent, true);
+  document.addEventListener("pause", handleMediaEvent, true);
+  document.addEventListener("ended", handleMediaEvent, true);
+
+  attachNarrowObservers();
+  scheduleNextPoll();
 
   const handleUnload = () => {
-    window.clearInterval(pollId);
+    if (pollTimer) {
+      window.clearTimeout(pollTimer);
+      pollTimer = 0;
+    }
+    document.removeEventListener("play", handleMediaEvent, true);
+    document.removeEventListener("pause", handleMediaEvent, true);
+    document.removeEventListener("ended", handleMediaEvent, true);
     observer.disconnect();
     if (!isExtensionAlive()) return;
     try {
@@ -303,7 +352,15 @@
 
   window.addEventListener("pagehide", handleUnload);
   window.addEventListener("beforeunload", handleUnload);
-  document.addEventListener("visibilitychange", () => emitSnapshot(false));
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      attachNarrowObservers();
+      emitSnapshot(false);
+    }
+  });
 
-  window.setTimeout(() => emitSnapshot(true), 900);
+  window.setTimeout(() => {
+    attachNarrowObservers();
+    emitSnapshot(true);
+  }, 900);
 })();

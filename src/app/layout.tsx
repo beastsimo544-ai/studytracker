@@ -1,12 +1,10 @@
-import AmbientBackground from "@/components/ambient-background";
-import AndroidBetaTesterModal from "@/components/android-beta-tester-modal";
-import CloudTimerSyncBridge from "@/components/cloud-timer-sync-bridge";
 import ColorModeSync from "@/components/color-mode-sync";
-import FreeTrialPopupModal from "@/components/free-trial-popup-modal";
-import IosInstallBanner from "@/components/ios-install-banner";
+import {
+  DeferredAmbientBackground,
+  DeferredGlobalOverlays,
+} from "@/components/deferred-global-overlays";
 import Navbar from "@/components/navbar";
 import NotificationProvider from "@/components/notification-provider";
-import PwaUpdateBanner from "@/components/pwa-update-banner";
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
@@ -89,7 +87,7 @@ export const metadata: Metadata = {
       "Track study hours by subject, run Pomodoro blocks with calm break alarms, review Session Rapport distraction stats, and see what your friends are studying live.",
     images: [
       {
-        url: "/og-image.png",
+        url: "/og-image.jpg",
         width: 1200,
         height: 630,
         alt: "StudyTracker — Free Study Tracker, Pomodoro Timer & Friends Leaderboard",
@@ -108,7 +106,7 @@ export const metadata: Metadata = {
       "StudyTracker — Free Study Tracker, Pomodoro Timer & Friends Leaderboard",
     description:
       "Track study hours, focus with Pomodoro & Focus Mode, set calm break alarms, and compete on daily & weekly study leaderboards with friends.",
-    images: ["/og-image.png"],
+    images: ["/og-image.jpg"],
   },
   robots: {
     index: true,
@@ -154,15 +152,11 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       </head>
       <body className="flex min-h-dvh flex-col pb-[calc(4rem+max(0.5rem,env(safe-area-inset-bottom)))] md:pb-0">
         <ColorModeSync />
-        <AmbientBackground />
+        <DeferredAmbientBackground />
         <NotificationProvider>
           <Navbar />
           {children}
-          <IosInstallBanner />
-          <PwaUpdateBanner />
-          <FreeTrialPopupModal />
-          <AndroidBetaTesterModal />
-          <CloudTimerSyncBridge />
+          <DeferredGlobalOverlays />
         </NotificationProvider>
       </body>
     </html>

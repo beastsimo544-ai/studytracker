@@ -414,7 +414,10 @@ export default function AmbientBackground({
     };
 
     const resize = () => {
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      dpr = Math.min(
+        window.devicePixelRatio || 1,
+        window.innerWidth < 768 ? 1.5 : 2
+      );
       const rect = canvas.getBoundingClientRect();
       width = Math.max(1, Math.floor(rect.width || window.innerWidth));
       height = Math.max(1, Math.floor(rect.height || window.innerHeight));
@@ -790,23 +793,45 @@ export default function AmbientBackground({
       };
     }
 
+    const FRAME_INTERVAL_MS = 1000 / 30;
     const tick = (now: number) => {
-      if (document.visibilityState !== "hidden") {
+      rafId = 0;
+      if (document.visibilityState === "hidden") {
+        return;
+      }
+      if (lastTime === 0 || now - lastTime >= FRAME_INTERVAL_MS) {
         const dt =
           lastTime === 0 ? 0.016 : Math.min(0.05, (now - lastTime) / 1000);
         lastTime = now;
         elapsed += dt;
         renderFrame(dt);
-      } else {
-        lastTime = now;
       }
       rafId = window.requestAnimationFrame(tick);
     };
 
-    rafId = window.requestAnimationFrame(tick);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        if (rafId) {
+          window.cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      } else if (!rafId) {
+        lastTime = 0;
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    if (document.visibilityState !== "hidden") {
+      rafId = window.requestAnimationFrame(tick);
+    }
 
     return () => {
-      window.cancelAnimationFrame(rafId);
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("resize", handleResize);
     };
   }, [activeBg, embedded]);

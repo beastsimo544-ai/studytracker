@@ -68,14 +68,25 @@
       };
     }
     if (localTimer && localTimer.active && (!localTimer.endsAt || now < localTimer.endsAt)) {
-      const elapsedMs = localTimer.startedAt ? Math.max(0, now - localTimer.startedAt) : 0;
+      const base = Math.max(0, Number(localTimer.accumulatedMs) || 0);
+      const elapsedMs = base + (localTimer.startedAt ? Math.max(0, now - localTimer.startedAt) : 0);
       return {
         visible: true,
         running: true,
         source: "local",
         subject: localTimer.subject || "Focus",
         elapsedSeconds: Math.floor(elapsedMs / 1000),
-        sessionKey: `local_${localTimer.startedAt || 0}`,
+        sessionKey: `local_${localTimer.startedAt || base}`,
+      };
+    }
+    if (localTimer && localTimer.paused && Number(localTimer.accumulatedMs) > 0) {
+      return {
+        visible: true,
+        running: false,
+        source: "local",
+        subject: localTimer.subject || "Paused",
+        elapsedSeconds: Math.floor(Number(localTimer.accumulatedMs) / 1000),
+        sessionKey: `local_paused_${localTimer.updatedAt || 0}`,
       };
     }
     return { visible: false, running: false, source: "ext", subject: "", elapsedSeconds: 0, sessionKey: "" };
@@ -227,14 +238,10 @@
       e.stopPropagation();
       const snap = getTimerSnapshot();
       try {
-        if (snap.source === "local" && snap.running) {
-          chrome.runtime.sendMessage({ type: "PAUSE_WEB_TIMER" });
-        } else {
-          chrome.runtime.sendMessage({
-            type: snap.running ? "TIMER_PAUSE" : "TIMER_START",
-            subject: snap.subject || "Study",
-          });
-        }
+        chrome.runtime.sendMessage({
+          type: snap.running ? "TIMER_PAUSE" : "TIMER_START",
+          subject: snap.subject || "Study",
+        });
       } catch {
         // Ignore invalidated context
       }
@@ -381,13 +388,15 @@
     zoneEl.style.color = snap.running ? zone.color : "#a1a1aa";
     toggleBtn.textContent = snap.running ? "⏸" : "▶";
 
-    if (snap.running && !tickInterval) {
+    if (snap.running && document.visibilityState === "visible" && !tickInterval) {
       tickInterval = window.setInterval(render, 1000);
-    } else if (!snap.running && tickInterval) {
+    } else if ((!snap.running || document.visibilityState !== "visible") && tickInterval) {
       window.clearInterval(tickInterval);
       tickInterval = 0;
     }
   }
+
+  document.addEventListener("visibilitychange", render);
 
   try {
     chrome.storage.local.get(

@@ -68,7 +68,7 @@ export default function Home() {
     operatingSystem: "Web, iOS, Android",
     url: SITE_URL,
     downloadUrl: `${SITE_URL}/StudyTracker.apk`,
-    screenshot: `${SITE_URL}/og-image.png`,
+    screenshot: `${SITE_URL}/og-image.jpg`,
     description:
       "Free studying tracker and Pomodoro study timer with post-session Session Rapport, calm break alarms, color-coded subjects, daily study streaks, exam countdowns, screen-time guard, CSV export, and live friends leaderboards.",
     featureList: [

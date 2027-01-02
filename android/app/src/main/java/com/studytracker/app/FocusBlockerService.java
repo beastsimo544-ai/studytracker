@@ -7,8 +7,10 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.app.usage.UsageEvents;
 import android.app.usage.UsageStatsManager;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
@@ -18,8 +20,10 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -47,6 +51,7 @@ public class FocusBlockerService extends Service {
     private static final String CHANNEL_ID = "studytracker_focus_shield";
     private static final int NOTIFICATION_ID = 4401;
     private static final long POLL_INTERVAL_MS = 1500L;
+    private static final long SELF_FOREGROUND_POLL_INTERVAL_MS = 2500L;
     private static final long SNOOZE_DURATION_MS = 5L * 60L * 1000L;
 
     private static final List<String> DEFAULT_DISTRACTING_KEYWORDS = Arrays.asList(
@@ -69,38 +74,102 @@ public class FocusBlockerService extends Service {
         "discord"
     );
 
-    private Handler handler;
+    private Handler mainHandler;
+    private HandlerThread pollThread;
+    private Handler pollHandler;
+    private PowerManager powerManager;
+    private BroadcastReceiver screenStateReceiver;
+    private volatile boolean isScreenInteractive = true;
+    private volatile boolean isDestroyed = false;
     private WindowManager windowManager;
     private View overlayView;
     private TextView overlayMessageView;
-    private String activeSubject = "Focus Session";
+    private volatile String activeSubject = "Focus Session";
     private final Set<String> customBlockedPackages = new HashSet<>();
     private final Set<String> customAllowedKeywords = new HashSet<>();
-    private long snoozeUntilMs = 0L;
+    private volatile long snoozeUntilMs = 0L;
     private String currentBlockedPkg = null;
 
     private final Runnable pollRunnable = new Runnable() {
         @Override
         public void run() {
-            checkForegroundApp();
-            if (handler != null) {
-                handler.postDelayed(this, POLL_INTERVAL_MS);
+            if (isDestroyed) return;
+            if (!isScreenInteractive || !isDeviceInteractive()) {
+                isScreenInteractive = false;
+                if (mainHandler != null) {
+                    mainHandler.post(FocusBlockerService.this::removeOverlay);
+                }
+                return;
+            }
+            long nextDelayMs = checkForegroundApp();
+            if (!isDestroyed && isScreenInteractive && pollHandler != null) {
+                pollHandler.postDelayed(this, nextDelayMs);
             }
         }
     };
 
+    private boolean isDeviceInteractive() {
+        if (powerManager == null) return true;
+        try {
+            return powerManager.isInteractive();
+        } catch (Exception ignored) {
+            return true;
+        }
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
-        handler = new Handler(Looper.getMainLooper());
+        mainHandler = new Handler(Looper.getMainLooper());
+        pollThread = new HandlerThread("FocusBlockerPoll");
+        pollThread.start();
+        pollHandler = new Handler(pollThread.getLooper());
+        powerManager = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        isScreenInteractive = isDeviceInteractive();
         windowManager = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
         createNotificationChannel();
+
+        screenStateReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (intent == null || intent.getAction() == null) return;
+                String action = intent.getAction();
+                if (Intent.ACTION_SCREEN_OFF.equals(action)) {
+                    isScreenInteractive = false;
+                    if (pollHandler != null) {
+                        pollHandler.removeCallbacks(pollRunnable);
+                    }
+                    if (mainHandler != null) {
+                        mainHandler.post(FocusBlockerService.this::removeOverlay);
+                    }
+                } else if (Intent.ACTION_SCREEN_ON.equals(action)) {
+                    isScreenInteractive = true;
+                    if (!isDestroyed && pollHandler != null) {
+                        pollHandler.removeCallbacks(pollRunnable);
+                        pollHandler.post(pollRunnable);
+                    }
+                }
+            }
+        };
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(Intent.ACTION_SCREEN_OFF);
+        filter.addAction(Intent.ACTION_SCREEN_ON);
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(screenStateReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(screenStateReceiver, filter);
+        }
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
-            removeOverlay();
+            if (pollHandler != null) {
+                pollHandler.removeCallbacks(pollRunnable);
+            }
+            if (mainHandler != null) {
+                mainHandler.post(this::removeOverlay);
+            }
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -111,20 +180,24 @@ public class FocusBlockerService extends Service {
                 activeSubject = subj.trim();
             }
             ArrayList<String> extras = intent.getStringArrayListExtra(EXTRA_CUSTOM_PACKAGES);
-            customBlockedPackages.clear();
-            if (extras != null) {
-                for (String pkg : extras) {
-                    if (pkg != null && !pkg.trim().isEmpty()) {
-                        customBlockedPackages.add(pkg.trim().toLowerCase(Locale.US));
+            synchronized (customBlockedPackages) {
+                customBlockedPackages.clear();
+                if (extras != null) {
+                    for (String pkg : extras) {
+                        if (pkg != null && !pkg.trim().isEmpty()) {
+                            customBlockedPackages.add(pkg.trim().toLowerCase(Locale.US));
+                        }
                     }
                 }
             }
             ArrayList<String> allowedExtras = intent.getStringArrayListExtra(EXTRA_ALLOWED_PACKAGES);
-            customAllowedKeywords.clear();
-            if (allowedExtras != null) {
-                for (String pkg : allowedExtras) {
-                    if (pkg != null && !pkg.trim().isEmpty()) {
-                        customAllowedKeywords.add(pkg.trim().toLowerCase(Locale.US));
+            synchronized (customAllowedKeywords) {
+                customAllowedKeywords.clear();
+                if (allowedExtras != null) {
+                    for (String pkg : allowedExtras) {
+                        if (pkg != null && !pkg.trim().isEmpty()) {
+                            customAllowedKeywords.add(pkg.trim().toLowerCase(Locale.US));
+                        }
                     }
                 }
             }
@@ -141,8 +214,13 @@ public class FocusBlockerService extends Service {
             startForeground(NOTIFICATION_ID, notification);
         }
 
-        handler.removeCallbacks(pollRunnable);
-        handler.post(pollRunnable);
+        isScreenInteractive = isDeviceInteractive();
+        if (pollHandler != null) {
+            pollHandler.removeCallbacks(pollRunnable);
+            if (isScreenInteractive) {
+                pollHandler.post(pollRunnable);
+            }
+        }
         return START_STICKY;
     }
 
@@ -182,23 +260,28 @@ public class FocusBlockerService extends Service {
             .build();
     }
 
-    private void checkForegroundApp() {
+    @SuppressWarnings("deprecation")
+    private long checkForegroundApp() {
         long now = System.currentTimeMillis();
         if (now < snoozeUntilMs) {
-            removeOverlay();
-            return;
+            if (mainHandler != null) {
+                mainHandler.post(this::removeOverlay);
+            }
+            return SELF_FOREGROUND_POLL_INTERVAL_MS;
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
-            removeOverlay();
-            return;
+            if (mainHandler != null) {
+                mainHandler.post(this::removeOverlay);
+            }
+            return SELF_FOREGROUND_POLL_INTERVAL_MS;
         }
 
         UsageStatsManager usm = (UsageStatsManager) getSystemService(Context.USAGE_STATS_SERVICE);
-        if (usm == null) return;
+        if (usm == null) return POLL_INTERVAL_MS;
 
         UsageEvents events = usm.queryEvents(now - 10000L, now);
-        if (events == null) return;
+        if (events == null) return POLL_INTERVAL_MS;
 
         String latestPkg = null;
         long latestTs = 0L;
@@ -206,8 +289,10 @@ public class FocusBlockerService extends Service {
         while (events.hasNextEvent()) {
             events.getNextEvent(event);
             int type = event.getEventType();
-            if (type == UsageEvents.Event.ACTIVITY_RESUMED
-                || type == UsageEvents.Event.MOVE_TO_FOREGROUND) {
+            boolean isResumed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                ? (type == UsageEvents.Event.ACTIVITY_RESUMED)
+                : (type == UsageEvents.Event.MOVE_TO_FOREGROUND);
+            if (isResumed) {
                 if (event.getTimeStamp() >= latestTs) {
                     latestTs = event.getTimeStamp();
                     latestPkg = event.getPackageName();
@@ -216,33 +301,45 @@ public class FocusBlockerService extends Service {
         }
 
         if (latestPkg == null || latestPkg.equals(getPackageName())) {
-            removeOverlay();
-            return;
+            if (mainHandler != null) {
+                mainHandler.post(this::removeOverlay);
+            }
+            return SELF_FOREGROUND_POLL_INTERVAL_MS;
         }
 
-        if (isPackageDistracting(latestPkg)) {
-            showOverlayForPackage(latestPkg);
+        final String targetPkg = latestPkg;
+        if (isPackageDistracting(targetPkg)) {
+            if (mainHandler != null) {
+                mainHandler.post(() -> showOverlayForPackage(targetPkg));
+            }
         } else {
-            removeOverlay();
+            if (mainHandler != null) {
+                mainHandler.post(this::removeOverlay);
+            }
         }
+        return POLL_INTERVAL_MS;
     }
 
     private boolean isPackageDistracting(String pkg) {
         String lower = pkg.toLowerCase(Locale.US);
-        if (customAllowedKeywords.contains(lower)) {
-            return false;
-        }
-        for (String allowed : customAllowedKeywords) {
-            if (allowed.length() >= 4 && lower.contains(allowed)) {
+        synchronized (customAllowedKeywords) {
+            if (customAllowedKeywords.contains(lower)) {
                 return false;
             }
+            for (String allowed : customAllowedKeywords) {
+                if (allowed.length() >= 4 && lower.contains(allowed)) {
+                    return false;
+                }
+            }
         }
-        if (customBlockedPackages.contains(lower)) {
-            return true;
-        }
-        for (String blocked : customBlockedPackages) {
-            if (blocked.length() >= 4 && lower.contains(blocked)) {
+        synchronized (customBlockedPackages) {
+            if (customBlockedPackages.contains(lower)) {
                 return true;
+            }
+            for (String blocked : customBlockedPackages) {
+                if (blocked.length() >= 4 && lower.contains(blocked)) {
+                    return true;
+                }
             }
         }
         for (String kw : DEFAULT_DISTRACTING_KEYWORDS) {
@@ -434,8 +531,21 @@ public class FocusBlockerService extends Service {
 
     @Override
     public void onDestroy() {
-        if (handler != null) {
-            handler.removeCallbacks(pollRunnable);
+        isDestroyed = true;
+        if (pollHandler != null) {
+            pollHandler.removeCallbacks(pollRunnable);
+        }
+        if (screenStateReceiver != null) {
+            try {
+                unregisterReceiver(screenStateReceiver);
+            } catch (Exception ignored) {
+                // Ignore if not registered
+            }
+            screenStateReceiver = null;
+        }
+        if (pollThread != null) {
+            pollThread.quitSafely();
+            pollThread = null;
         }
         removeOverlay();
         super.onDestroy();

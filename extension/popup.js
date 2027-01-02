@@ -151,12 +151,12 @@ function updateTimerClockDisplay() {
 
   const now = Date.now();
   let elapsedSeconds = Number(timerStatus.elapsedSeconds) || 0;
-  if (timerStatus.active && typeof timerStatus.startedAt === "number" && lastState.extTimer?.status === "running") {
-    elapsedSeconds = Math.floor(
-      ((Number(lastState.extTimer.accumulatedMs) || 0) + Math.max(0, now - lastState.extTimer.startedAt)) / 1000
-    );
-  } else if (timerStatus.active && typeof timerStatus.startedAt === "number") {
-    elapsedSeconds = Math.floor(Math.max(0, now - timerStatus.startedAt) / 1000);
+  if (timerStatus.active && typeof timerStatus.startedAt === "number") {
+    const baseMs =
+      timerStatus.source === "extension" && lastState.extTimer?.status === "running"
+        ? Math.max(0, Number(lastState.extTimer.accumulatedMs) || 0)
+        : Math.max(0, Number(timerStatus.accumulatedMs) || 0);
+    elapsedSeconds = Math.floor((baseMs + Math.max(0, now - timerStatus.startedAt)) / 1000);
   }
 
   const isPomodoro =
@@ -837,7 +837,9 @@ document.getElementById("timer-primary-btn").addEventListener("click", async () 
 
 document.getElementById("timer-finish-btn").addEventListener("click", async () => {
   const res = await sendMsg({ type: "TIMER_FINISH" });
-  if (res?.savedSession) {
+  if (res?.forwardedToWeb) {
+    showFeedback("timer-feedback", "Session finished & saved on StudyTracker ✓");
+  } else if (res?.savedSession) {
     showFeedback("timer-feedback", `Saved ${formatDuration(res.durationSeconds)} to StudyTracker ✓`);
   } else if (res?.error) {
     showFeedback("timer-feedback", res.error, true);

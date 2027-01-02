@@ -340,52 +340,75 @@ function getOrInitExtDeviceId(raw) {
   return `ext_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
+const STORE_KEYS = [
+  "dailyUsage",
+  "overrides",
+  "activeSession",
+  "auth",
+  "studyMeta",
+  "lastSyncAt",
+  "lastSyncError",
+  "lastWarningAt",
+  "isIdle",
+  "idleSinceMs",
+  "localTimer",
+  "cloudTimer",
+  "extTimer",
+  "extDeviceId",
+  "timerStoppedLocallyAt",
+  "lastCloudCheckAt",
+  "strictBlockerEnabled",
+  "strictSnoozeUntil",
+  "deepFocusEnabled",
+  "distractionSwitchCount",
+  "lastDistractionSwitchKey",
+  "lastDistractionSwitchAt",
+  "isPro",
+  "shareListening",
+  "musicTabs",
+  "lastNowPlayingSync",
+  "currentNowPlaying",
+  "lastNowPlayingError",
+  "userSubjects",
+  "userStudyField",
+  "ytFocusMode",
+  "idleAutoPauseMinutes",
+  "studyPromptEnabled",
+  "lastStudyPromptAt",
+  "cleanDeskEnabled",
+  "parkedTabs",
+  "allowMusicInDeepFocus",
+  "floatingTimerEnabled",
+  "autoStartStudySites",
+  "customWhitelist",
+  "unblockPassDateKey",
+  "unblockPassesUsedToday",
+  "unblockPassesByDomain",
+];
+
+let rawStoreCache = null;
+const STORE_KEY_SET = new Set(STORE_KEYS);
+
+if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local" || !rawStoreCache) return;
+    for (const [key, change] of Object.entries(changes)) {
+      if (!STORE_KEY_SET.has(key)) continue;
+      if (Object.prototype.hasOwnProperty.call(change, "newValue")) {
+        rawStoreCache[key] = change.newValue;
+      } else {
+        delete rawStoreCache[key];
+      }
+    }
+  });
+}
+
 async function getStore() {
-  const data = await chrome.storage.local.get([
-    "dailyUsage",
-    "overrides",
-    "activeSession",
-    "auth",
-    "studyMeta",
-    "lastSyncAt",
-    "lastSyncError",
-    "lastWarningAt",
-    "isIdle",
-    "idleSinceMs",
-    "localTimer",
-    "cloudTimer",
-    "extTimer",
-    "extDeviceId",
-    "timerStoppedLocallyAt",
-    "lastCloudCheckAt",
-    "strictBlockerEnabled",
-    "strictSnoozeUntil",
-    "deepFocusEnabled",
-    "distractionSwitchCount",
-    "lastDistractionSwitchKey",
-    "lastDistractionSwitchAt",
-    "isPro",
-    "shareListening",
-    "musicTabs",
-    "lastNowPlayingSync",
-    "currentNowPlaying",
-    "lastNowPlayingError",
-    "userSubjects",
-    "userStudyField",
-    "ytFocusMode",
-    "idleAutoPauseMinutes",
-    "studyPromptEnabled",
-    "lastStudyPromptAt",
-    "cleanDeskEnabled",
-    "parkedTabs",
-    "allowMusicInDeepFocus",
-    "floatingTimerEnabled",
-    "autoStartStudySites",
-    "customWhitelist",
-    "unblockPassDateKey",
-    "unblockPassesUsedToday",
-    "unblockPassesByDomain",
-  ]);
+  if (!rawStoreCache) {
+    const loaded = await chrome.storage.local.get(STORE_KEYS);
+    rawStoreCache = { ...loaded };
+  }
+  const data = rawStoreCache;
   const ytMode = data.ytFocusMode;
   const idleMins =
     typeof data.idleAutoPauseMinutes === "number" && Number.isFinite(data.idleAutoPauseMinutes)
@@ -473,6 +496,7 @@ function getEffectiveTimerStatus(store, now = Date.now()) {
         subject: ext.subject || null,
         timerMode: isPomodoro ? "pomodoro" : "stopwatch",
         focusMinutes: Number(ext.focusMinutes) || 25,
+        accumulatedMs: Math.max(0, Number(ext.accumulatedMs) || 0),
         elapsedSeconds: Math.floor(elapsedMs / 1000),
         startedAt: ext.startedAt || null,
         endsAt,
@@ -483,10 +507,11 @@ function getEffectiveTimerStatus(store, now = Date.now()) {
 
   const local = store.localTimer;
   if (local && local.active && (!local.endsAt || now < local.endsAt)) {
+    const accumulatedMs = Math.max(0, Number(local.accumulatedMs) || 0);
     const elapsedSeconds =
       typeof local.startedAt === "number" && local.startedAt > 0
-        ? Math.floor(Math.max(0, now - local.startedAt) / 1000)
-        : 0;
+        ? Math.floor((accumulatedMs + Math.max(0, now - local.startedAt)) / 1000)
+        : Math.floor(accumulatedMs / 1000);
     return {
       active: true,
       paused: false,
@@ -494,6 +519,7 @@ function getEffectiveTimerStatus(store, now = Date.now()) {
       subject: local.subject || null,
       timerMode: local.timerMode === "pomodoro" ? "pomodoro" : "stopwatch",
       focusMinutes: 25,
+      accumulatedMs,
       elapsedSeconds,
       startedAt: local.startedAt || null,
       endsAt: local.endsAt || null,
@@ -528,6 +554,7 @@ function getEffectiveTimerStatus(store, now = Date.now()) {
   }
 
   if (ext && ext.status === "paused") {
+    const accumulatedMs = Math.max(0, Number(ext.accumulatedMs) || 0);
     return {
       active: false,
       paused: true,
@@ -535,10 +562,28 @@ function getEffectiveTimerStatus(store, now = Date.now()) {
       subject: ext.subject || null,
       timerMode: ext.timerMode === "pomodoro" ? "pomodoro" : "stopwatch",
       focusMinutes: Number(ext.focusMinutes) || 25,
-      elapsedSeconds: Math.floor(computeExtTimerElapsedMs(ext, now) / 1000),
+      accumulatedMs,
+      elapsedSeconds: Math.floor(accumulatedMs / 1000),
       startedAt: null,
       endsAt: null,
       source: "extension",
+    };
+  }
+
+  if (local && local.paused && Number(local.accumulatedMs) > 0) {
+    const accumulatedMs = Math.max(0, Number(local.accumulatedMs) || 0);
+    return {
+      active: false,
+      paused: true,
+      status: "paused",
+      subject: local.subject || null,
+      timerMode: local.timerMode === "pomodoro" ? "pomodoro" : "stopwatch",
+      focusMinutes: 25,
+      accumulatedMs,
+      elapsedSeconds: Math.floor(accumulatedMs / 1000),
+      startedAt: null,
+      endsAt: null,
+      source: "local",
     };
   }
 
@@ -1096,11 +1141,72 @@ async function restoreParkedTabs(singleId = null) {
   return { restoredCount: targets.length, parkedTabs: remaining };
 }
 
+async function forwardWebTimerCommand(msgType) {
+  let forwardedCount = 0;
+  try {
+    const tabs = await chrome.tabs.query({});
+    const matchingTabs = tabs
+      .filter((tab) => {
+        const url = String(tab.url || "").toLowerCase();
+        return (
+          Boolean(tab.id) &&
+          (url.includes("studyingtracker.com") ||
+            url.includes("studytracker-e2vs.vercel.app") ||
+            url.includes("localhost:3000"))
+        );
+      })
+      .sort((a, b) => {
+        const aIsTimer = String(a.url || "").toLowerCase().includes("/timer") ? 0 : 1;
+        const bIsTimer = String(b.url || "").toLowerCase().includes("/timer") ? 0 : 1;
+        return aIsTimer - bIsTimer;
+      });
+
+    for (const tab of matchingTabs) {
+      try {
+        await chrome.tabs.sendMessage(tab.id, { type: msgType });
+        forwardedCount += 1;
+      } catch {
+        // Tab may not have content bridge loaded
+      }
+    }
+  } catch {
+    // Ignore tab query errors
+  }
+  return forwardedCount;
+}
+
 async function startExtTimer(options = {}) {
   const store = await getStore();
   const now = Date.now();
   const prev = store.extTimer || createEmptyExtTimer();
-  const isResuming = prev.status === "paused";
+  const isResumingExt = prev.status === "paused";
+
+  if (!isResumingExt && store.localTimer?.paused) {
+    const forwardedCount = await forwardWebTimerCommand("ST_RESUME_WEB_TIMER");
+    if (forwardedCount > 0) {
+      const nextLocal = {
+        ...store.localTimer,
+        active: true,
+        paused: false,
+        startedAt: now,
+        updatedAt: now,
+      };
+      await chrome.storage.local.set({
+        localTimer: nextLocal,
+        timerStoppedLocallyAt: 0,
+        idleSinceMs: 0,
+      });
+      const nextStore = await getStore();
+      await updateBadgeAndAlert(nextStore, nextStore.activeSession?.domain || null);
+      return {
+        ok: true,
+        forwardedToWeb: true,
+        timerStatus: getEffectiveTimerStatus(nextStore),
+      };
+    }
+  }
+
+  const isResuming = isResumingExt;
   const nextSubject =
     typeof options.subject === "string" && options.subject.trim()
       ? options.subject.trim()
@@ -1156,11 +1262,78 @@ async function pauseExtTimer(opts = {}) {
   const store = await getStore();
   const now = Date.now();
   const prev = store.extTimer || createEmptyExtTimer();
-  if (prev.status !== "running") {
+  const hasRunningExt = prev.status === "running";
+  const hasActiveLocal = Boolean(store.localTimer?.active);
+  const hasActiveCloud = Boolean(store.cloudTimer?.active);
+
+  if (!hasRunningExt && !hasActiveLocal && !hasActiveCloud) {
     return { ok: true, extTimer: prev, timerStatus: getEffectiveTimerStatus(store) };
   }
 
+  const forwardedCount = opts.skipWebForward
+    ? 0
+    : await forwardWebTimerCommand("ST_PAUSE_WEB_TIMER");
+
   await flushElapsedTime(null, { forceCloseAt: now });
+
+  if (!hasRunningExt) {
+    const sourceTimer = hasActiveLocal ? store.localTimer : store.cloudTimer;
+    const baseMs = Math.max(0, Number(sourceTimer?.accumulatedMs) || 0);
+    const startedAt =
+      typeof sourceTimer?.startedAt === "number" && sourceTimer.startedAt > 0
+        ? sourceTimer.startedAt
+        : now;
+    const totalMs = baseMs + Math.max(0, now - startedAt);
+    const nextLocal = {
+      ...(store.localTimer || {}),
+      active: false,
+      paused: totalMs > 0,
+      subject: sourceTimer?.subject || store.localTimer?.subject || null,
+      timerMode:
+        sourceTimer?.timerMode === "pomodoro" ? "pomodoro" : "stopwatch",
+      accumulatedMs: totalMs,
+      startedAt: null,
+      endsAt: null,
+      updatedAt: now,
+    };
+
+    await chrome.storage.local.set({
+      localTimer: nextLocal,
+      cloudTimer: { active: false, subject: null, startedAt: null },
+      timerStoppedLocallyAt: now,
+      activeSession: null,
+    });
+
+    const nextStore = await getStore();
+    await updateBadgeAndAlert(nextStore, null);
+
+    if (forwardedCount === 0 && store.auth) {
+      const auth = await ensureValidAccessToken(store.auth);
+      if (auth) {
+        const pausedCloudSnapshot = {
+          status: "paused",
+          timerMode: nextLocal.timerMode,
+          focusMinutes: Number(sourceTimer?.focusMinutes) || 25,
+          subject: nextLocal.subject || "Study",
+          accumulatedMs: totalMs,
+          startedAt: null,
+          sessionStartedAt: startedAt,
+          pauseCount: 1,
+          studySegments: [],
+          updatedAtMs: now,
+        };
+        void pushExtTimerToCloud(auth, pausedCloudSnapshot, store.extDeviceId, null);
+      }
+    }
+
+    return {
+      ok: true,
+      forwardedCount,
+      extTimer: prev,
+      timerStatus: getEffectiveTimerStatus(nextStore),
+    };
+  }
+
   const segmentEnd = opts.fromIdle && opts.pauseAtMs ? Math.min(now, opts.pauseAtMs) : now;
   const startedAt = typeof prev.startedAt === "number" && prev.startedAt > 0 ? prev.startedAt : now;
   const deltaMs = Math.max(0, segmentEnd - startedAt);
@@ -1182,6 +1355,9 @@ async function pauseExtTimer(opts = {}) {
   await chrome.storage.local.set({
     extTimer: nextExt,
     extDeviceId: store.extDeviceId,
+    localTimer: store.localTimer
+      ? { ...store.localTimer, active: false, startedAt: null, updatedAt: now }
+      : null,
     cloudTimer: { active: false, subject: null, startedAt: null },
     timerStoppedLocallyAt: now,
     activeSession: null,
@@ -1218,6 +1394,31 @@ async function finishExtTimer() {
   const store = await getStore();
   const now = Date.now();
   const prev = store.extTimer || createEmptyExtTimer();
+
+  if (prev.status === "idle" && (store.localTimer?.active || store.localTimer?.paused)) {
+    const forwardedCount = await forwardWebTimerCommand("ST_FINISH_WEB_TIMER");
+    if (forwardedCount > 0) {
+      await flushElapsedTime(null, { forceCloseAt: now });
+      await chrome.storage.local.set({
+        localTimer: null,
+        cloudTimer: { active: false, subject: null, startedAt: null },
+        timerStoppedLocallyAt: now,
+        activeSession: null,
+      });
+      const nextStore = await getStore();
+      await updateBadgeAndAlert(nextStore, null);
+      return {
+        ok: true,
+        forwardedToWeb: true,
+        savedSession: false,
+        durationSeconds: 0,
+        error: "",
+        extTimer: prev,
+        timerStatus: getEffectiveTimerStatus(nextStore),
+      };
+    }
+  }
+
   const totalMs = computeExtTimerElapsedMs(prev, now);
   const durationSeconds = Math.max(0, Math.round(totalMs / 1000));
   const subject = prev.subject || store.userSubjects?.[0]?.name || "Study";
@@ -1326,6 +1527,9 @@ async function resetExtTimer() {
   resetExt.updatedAtMs = now;
 
   await flushElapsedTime(null, { forceCloseAt: now });
+  if (store.localTimer?.active || store.localTimer?.paused) {
+    await forwardWebTimerCommand("ST_RESET_WEB_TIMER");
+  }
   await chrome.storage.local.set({
     extTimer: resetExt,
     localTimer: null,
@@ -2543,8 +2747,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       const raw = message.timerStatus || {};
       const nextLocalTimer = {
         active: Boolean(raw.active),
+        paused: Boolean(raw.paused),
         subject: typeof raw.subject === "string" && raw.subject ? raw.subject : null,
         timerMode: raw.timerMode === "pomodoro" ? "pomodoro" : "stopwatch",
+        accumulatedMs: Math.max(0, Number(raw.accumulatedMs) || 0),
         startedAt: typeof raw.startedAt === "number" ? raw.startedAt : null,
         endsAt: typeof raw.endsAt === "number" ? raw.endsAt : null,
         updatedAt: now,
@@ -2665,38 +2871,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     }
 
     if (message?.type === "PAUSE_WEB_TIMER") {
-      let forwardedCount = 0;
-      try {
-        const tabs = await chrome.tabs.query({});
-        for (const tab of tabs) {
-          const url = String(tab.url || "").toLowerCase();
-          if (
-            tab.id &&
-            (url.includes("studyingtracker.com") ||
-              url.includes("studytracker-e2vs.vercel.app") ||
-              url.includes("localhost:3000"))
-          ) {
-            try {
-              await chrome.tabs.sendMessage(tab.id, { type: "ST_PAUSE_WEB_TIMER" });
-              forwardedCount += 1;
-            } catch {
-              // Tab may not have content bridge loaded
-            }
-          }
-        }
-      } catch {
-        // Ignore tab query errors
-      }
-      if (forwardedCount === 0) {
-        const store = await getStore();
-        await chrome.storage.local.set({
-          localTimer: store.localTimer ? { ...store.localTimer, active: false } : null,
-          timerStoppedLocallyAt: Date.now(),
-        });
-        const refreshed = await getStore();
-        await updateBadgeAndAlert(refreshed, null);
-      }
-      sendResponse({ ok: true, forwardedCount });
+      const result = await pauseExtTimer();
+      sendResponse(result);
       return;
     }
 

@@ -11,8 +11,10 @@
     const now = Date.now();
     const fallback = {
       active: false,
+      paused: false,
       subject: null,
       timerMode: "stopwatch",
+      accumulatedMs: 0,
       startedAt: null,
       endsAt: null,
       updatedAt: now,
@@ -42,11 +44,13 @@
       );
       return {
         active,
+        paused: Boolean(!active && isFocusPhase && accumulatedMs > 0),
         subject:
           typeof parsed?.selectedSubject === "string" && parsed.selectedSubject
             ? parsed.selectedSubject
             : null,
         timerMode,
+        accumulatedMs,
         startedAt: active ? startedAt : null,
         endsAt: active ? endsAt : null,
         updatedAt: now,
@@ -266,17 +270,27 @@
 
   // Sync timer status & initial browser usage when StudyTracker opens
   if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
-    chrome.runtime.onMessage.addListener((msg) => {
-      if (msg?.type === "ST_PAUSE_WEB_TIMER") {
+    const EXT_TO_WEB_TIMER_MAP = {
+      ST_PAUSE_WEB_TIMER: "STUDYTRACKER_EXT_PAUSE_WEB_TIMER",
+      ST_RESUME_WEB_TIMER: "STUDYTRACKER_EXT_RESUME_WEB_TIMER",
+      ST_FINISH_WEB_TIMER: "STUDYTRACKER_EXT_FINISH_WEB_TIMER",
+      ST_RESET_WEB_TIMER: "STUDYTRACKER_EXT_RESET_WEB_TIMER",
+    };
+    chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+      const targetEvent = msg?.type ? EXT_TO_WEB_TIMER_MAP[msg.type] : null;
+      if (targetEvent) {
         try {
           window.postMessage(
-            { type: "STUDYTRACKER_EXT_PAUSE_WEB_TIMER" },
+            { type: targetEvent },
             window.location.origin
           );
+          sendResponse({ ok: true });
         } catch {
-          // Ignore cross-origin post errors
+          sendResponse({ ok: false });
         }
+        return false;
       }
+      return undefined;
     });
   }
 

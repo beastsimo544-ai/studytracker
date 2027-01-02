@@ -679,6 +679,15 @@ export default function TimerPage() {
     startTimer: () => void;
     pauseTimer: () => void;
   }>({ isRunning: false, startTimer: () => {}, pauseTimer: () => {} });
+  const extTimerActionsRef = useRef<{
+    seconds: number;
+    finishSession: () => Promise<void>;
+    confirmResetTimer: () => void;
+  }>({
+    seconds: 0,
+    finishSession: async () => {},
+    confirmResetTimer: () => {},
+  });
   const lastSeenExtDistractionSwitchesRef = useRef<number | null>(null);
   const [showMobileIntention, setShowMobileIntention] = useState(false);
   const targetGoalCelebratedRef = useRef(false);
@@ -2799,6 +2808,16 @@ export default function TimerPage() {
         if (flipActionsRef.current.isRunning) {
           flipActionsRef.current.pauseTimer();
         }
+      } else if (data?.type === "STUDYTRACKER_EXT_RESUME_WEB_TIMER") {
+        if (!flipActionsRef.current.isRunning) {
+          flipActionsRef.current.startTimer();
+        }
+      } else if (data?.type === "STUDYTRACKER_EXT_FINISH_WEB_TIMER") {
+        if (extTimerActionsRef.current.seconds > 0) {
+          void extTimerActionsRef.current.finishSession();
+        }
+      } else if (data?.type === "STUDYTRACKER_EXT_RESET_WEB_TIMER") {
+        extTimerActionsRef.current.confirmResetTimer();
       }
     };
     window.addEventListener("message", handleExtPauseWebTimer);
@@ -4409,6 +4428,14 @@ export default function TimerPage() {
     selectedSubject,
     toast,
   ]);
+
+  useEffect(() => {
+    extTimerActionsRef.current = {
+      seconds,
+      finishSession,
+      confirmResetTimer,
+    };
+  });
 
   useEffect(() => {
     if (

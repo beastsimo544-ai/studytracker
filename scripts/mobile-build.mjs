@@ -42,6 +42,50 @@ const stashTargets = [
     stash: path.resolve(".stashed-StudyTracker-PC-Guard.zip"),
   },
   {
+    src: path.resolve("public/og-image.jpg"),
+    stash: path.resolve(".stashed-og-image.jpg"),
+  },
+  {
+    src: path.resolve("public/playstore-icon-512.png"),
+    stash: path.resolve(".stashed-playstore-icon-512.png"),
+  },
+  {
+    src: path.resolve("public/icons/icon-512x512.png"),
+    stash: path.resolve(".stashed-icon-512x512.png"),
+  },
+  {
+    src: path.resolve("public/icons/icon-512x512-maskable.png"),
+    stash: path.resolve(".stashed-icon-512x512-maskable.png"),
+  },
+  {
+    src: path.resolve("public/apple-touch-icon.png"),
+    stash: path.resolve(".stashed-apple-touch-icon.png"),
+  },
+  {
+    src: path.resolve("public/sw.js"),
+    stash: path.resolve(".stashed-sw.js"),
+  },
+  {
+    src: path.resolve("public/next.svg"),
+    stash: path.resolve(".stashed-next.svg"),
+  },
+  {
+    src: path.resolve("public/vercel.svg"),
+    stash: path.resolve(".stashed-vercel.svg"),
+  },
+  {
+    src: path.resolve("public/file.svg"),
+    stash: path.resolve(".stashed-file.svg"),
+  },
+  {
+    src: path.resolve("public/globe.svg"),
+    stash: path.resolve(".stashed-globe.svg"),
+  },
+  {
+    src: path.resolve("public/window.svg"),
+    stash: path.resolve(".stashed-window.svg"),
+  },
+  {
     src: path.resolve("src/app/api"),
     stash: path.resolve(".stashed-api"),
   },

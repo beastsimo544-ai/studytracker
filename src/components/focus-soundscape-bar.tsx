@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import {
   AMBIENT_BACKGROUND_UPDATED_EVENT,
   loadAmbientBackground,
@@ -29,7 +29,7 @@ const FocusSoundscapeMixer = dynamic(
 
 export const STOP_SOUNDSCAPE_EVENT = "studytracker-stop-soundscape-engine";
 
-export default function FocusSoundscapeBar({
+const FocusSoundscapeBar = memo(function FocusSoundscapeBar({
   userId,
   compact = false,
   isPro = false,
@@ -316,4 +316,6 @@ export default function FocusSoundscapeBar({
       )}
     </div>
   );
-}
+});
+
+export default FocusSoundscapeBar;

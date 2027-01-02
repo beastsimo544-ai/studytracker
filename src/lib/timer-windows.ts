@@ -12,8 +12,10 @@ export type ClosedTimerWindow = {
 
 export type StudyTimerStatus = {
   active: boolean;
+  paused?: boolean;
   subject: string | null;
   timerMode: "stopwatch" | "pomodoro";
+  accumulatedMs?: number;
   startedAt: number | null;
   endsAt: number | null;
   updatedAt: number;
@@ -34,8 +36,10 @@ function parseRawStudyTimer(now: number): {
 } {
   const fallback: StudyTimerStatus = {
     active: false,
+    paused: false,
     subject: null,
     timerMode: "stopwatch",
+    accumulatedMs: 0,
     startedAt: null,
     endsAt: null,
     updatedAt: now,
@@ -92,8 +96,10 @@ function parseRawStudyTimer(now: number): {
     return {
       status: {
         active,
+        paused: Boolean(!active && isFocusPhase && accumulatedMs > 0),
         subject,
         timerMode,
+        accumulatedMs,
         startedAt: active ? startedAt : null,
         endsAt: active ? rawEndsAt : null,
         updatedAt: now,

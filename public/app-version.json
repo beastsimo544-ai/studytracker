@@ -1,8 +1,8 @@
 {
-  "version": "2.2.40",
-  "buildCode": 76,
+  "version": "2.2.41",
+  "buildCode": 77,
   "apkUrl": "https://studyingtracker.com/StudyTracker.apk",
   "downloadPageUrl": "https://studyingtracker.com/download",
-  "notes": "Study Rooms silent lounge (ephemeral reactions & Room Vibe audio), synthesized Lo-Fi Pad & Midnight Desk preset, emerald Deep Flow Aura, post-session Focus Block Timeline & Next Nameplate hint, Study Receipt ink stamp & invite code footer, Exam Confidence Meter & What-If daily pace slider, Weekly Duels auto-notify & W–L rivalry history, live ticking Android Chronometer widget, Realtime egress optimizations, and Chrome Extension v2.3.0 (floating pill quick actions, YouTube lecture timestamp pin, Deep Focus whitelist).",
-  "releasedAt": "2026-12-26T20:30:00Z"
+  "notes": "Performance & battery optimization release: 30fps hidden-tab-pausing ambient canvas, lazy-loaded global overlays, memoized timer soundscape bar, compressed OG image & static cache headers, background-thread Focus Shield with screen-off pause, ~35% leaner Android APK/AAB with full v2.2.40 UI bundled, and Chrome Extension v2.3.2 (2-way web/extension pause, resume, finish & reset sync, exact accumulated time sync, visibility-aware floating timer, narrowed media detector observers, in-memory storage cache, crisp 128px icon).",
+  "releasedAt": "2026-12-27T10:25:00Z"
 }

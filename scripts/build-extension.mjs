@@ -57,7 +57,7 @@ fs.writeFileSync(path.join(extensionDir, "config.js"), configJs, "utf8");
 
 const iconSrc = path.resolve("public/playstore-icon-512.png");
 const iconDest = path.join(extensionDir, "icon.png");
-if (fs.existsSync(iconSrc)) {
+if (!fs.existsSync(iconDest) && fs.existsSync(iconSrc)) {
   fs.copyFileSync(iconSrc, iconDest);
 }
 
